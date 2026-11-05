@@ -16,12 +16,12 @@ import java.sql.SQLException;
 public class DatabaseConnection {
 
     private static final String URL =
-            "jdbc:sqlserver://localhost\\SQL2025;" +
+            "jdbc:sqlserver://localhost:1433;" +
                     "databaseName=QuellenDB;" +
                     "encrypt=true;" +
                     "trustServerCertificate=true;" +
-                    "user=java_test;" +
-                    "password=08-Leo*-12";
+                    "integratedSecurity=true;" +
+                    "authenticationScheme=NativeAuthentication;";
 
     public static Connection getConnection() throws SQLException {
         return DriverManager.getConnection(URL);
