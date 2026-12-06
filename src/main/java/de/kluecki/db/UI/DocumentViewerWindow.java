@@ -267,7 +267,7 @@ public class DocumentViewerWindow {
             boolean sparmodus = result.get() == btnSparmodus;
 
             PrintPdfService service = new PrintPdfService(
-                    "D:\\Postgeschichte_PC\\Postverordnungen",
+                    de.kluecki.db.config.Config.getImageRootPath(),
                     (gebiet, bandJahr, seite) -> null
             );
 
@@ -276,7 +276,7 @@ public class DocumentViewerWindow {
 
         btnPdf.setOnAction(e -> {
             PrintPdfService service = new PrintPdfService(
-                    "D:\\Postgeschichte_PC\\Postverordnungen",
+                    de.kluecki.db.config.Config.getImageRootPath(),
                     (gebiet, bandJahr, seite) -> null
             );
             service.exportSinglePageToPdf(image, titel);

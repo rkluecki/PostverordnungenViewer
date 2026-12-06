@@ -1,5 +1,6 @@
 package de.kluecki.db.repository;
 
+import de.kluecki.ordinata.security.LeseAbfrage;
 import de.kluecki.db.DatabaseConnection;
 import de.kluecki.db.model.HilfeHinweis;
 import de.kluecki.db.model.HilfeSchritt;
@@ -17,12 +18,7 @@ public class HilfeRepository {
     public List<HilfeThema> findAllThemen() {
         List<HilfeThema> liste = new ArrayList<>();
 
-        String sql = """
-        SELECT HilfeThemaID, Titel, Sortierung, IstAktiv
-        FROM dbo.HilfeThema
-        WHERE IstAktiv = 1
-        ORDER BY Sortierung, Titel
-        """;
+        String sql = LeseAbfrage.HILFE_THEMEN_AKTIV.sql();
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql);
@@ -47,13 +43,7 @@ public class HilfeRepository {
     public List<HilfeSchritt> findSchritteByThemaId(int themaId) {
         List<HilfeSchritt> liste = new ArrayList<>();
 
-        String sql = """
-        SELECT HilfeSchrittID, HilfeThemaID, Reihenfolge, Text, IstAktiv
-        FROM dbo.HilfeSchritt
-        WHERE HilfeThemaID = ?
-          AND IstAktiv = 1
-        ORDER BY Reihenfolge, HilfeSchrittID
-        """;
+        String sql = LeseAbfrage.HILFE_SCHRITTE_ZU_THEMA.sql();
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -82,13 +72,7 @@ public class HilfeRepository {
     public List<HilfeHinweis> findHinweiseBySchrittId(int schrittId) {
         List<HilfeHinweis> liste = new ArrayList<>();
 
-        String sql = """
-        SELECT HilfeHinweisID, HilfeSchrittID, Typ, Text, IstAktiv
-        FROM dbo.HilfeHinweis
-        WHERE HilfeSchrittID = ?
-          AND IstAktiv = 1
-        ORDER BY HilfeHinweisID
-        """;
+        String sql = LeseAbfrage.HILFE_HINWEISE_ZU_SCHRITT.sql();
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -117,12 +101,7 @@ public class HilfeRepository {
     public List<HilfeThema> findAlleThemen() {
         List<HilfeThema> liste = new ArrayList<>();
 
-        String sql = """
-            SELECT HilfeThemaID, Titel, Sortierung, IstAktiv
-            FROM HilfeThema
-            WHERE IstAktiv = 1
-            ORDER BY Sortierung, Titel
-            """;
+        String sql = LeseAbfrage.HILFE_THEMEN_AKTIV_EDITOR.sql();
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql);
@@ -147,13 +126,7 @@ public class HilfeRepository {
     public List<HilfeSchritt> findSchritteZuThema(int hilfeThemaId) {
         List<HilfeSchritt> liste = new ArrayList<>();
 
-        String sql = """
-            SELECT HilfeSchrittID, HilfeThemaID, Reihenfolge, Text, IstAktiv
-            FROM HilfeSchritt
-            WHERE HilfeThemaID = ?
-              AND IstAktiv = 1
-            ORDER BY Reihenfolge
-            """;
+        String sql = LeseAbfrage.HILFE_SCHRITTE_ZU_THEMA_EDITOR.sql();
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
@@ -180,6 +153,8 @@ public class HilfeRepository {
     }
 
     public void insertThema(HilfeThema thema) {
+        de.kluecki.ordinata.security.Schreibschutz.pruefe(
+                de.kluecki.ordinata.security.Schreibeinstieg.HILFE_BEARBEITEN);
 
         String sql = """
             INSERT INTO HilfeThema (Titel, Sortierung, IstAktiv)
@@ -201,6 +176,8 @@ public class HilfeRepository {
     }
 
     public void insertSchritt(HilfeSchritt schritt) {
+        de.kluecki.ordinata.security.Schreibschutz.pruefe(
+                de.kluecki.ordinata.security.Schreibeinstieg.HILFE_BEARBEITEN);
 
         String sql = """
             INSERT INTO HilfeSchritt (HilfeThemaID, Reihenfolge, Text, IstAktiv)
@@ -223,6 +200,8 @@ public class HilfeRepository {
     }
 
     public void deleteSchrittById(int hilfeSchrittId) {
+        de.kluecki.ordinata.security.Schreibschutz.pruefe(
+                de.kluecki.ordinata.security.Schreibeinstieg.HILFE_LOESCHEN);
 
         String sql = "DELETE FROM HilfeSchritt WHERE HilfeSchrittID = ?";
 
@@ -238,6 +217,8 @@ public class HilfeRepository {
     }
 
     public void deleteThemaById(int themaId) {
+        de.kluecki.ordinata.security.Schreibschutz.pruefe(
+                de.kluecki.ordinata.security.Schreibeinstieg.HILFE_LOESCHEN);
 
         String sql = "DELETE FROM HilfeThema WHERE HilfeThemaID = ?";
 
@@ -253,6 +234,8 @@ public class HilfeRepository {
     }
 
     public void updateSchritt(HilfeSchritt schritt) {
+        de.kluecki.ordinata.security.Schreibschutz.pruefe(
+                de.kluecki.ordinata.security.Schreibeinstieg.HILFE_BEARBEITEN);
 
         String sql = """
     UPDATE HilfeSchritt
@@ -275,6 +258,8 @@ public class HilfeRepository {
     }
 
     public void insertHinweis(HilfeHinweis hinweis) {
+        de.kluecki.ordinata.security.Schreibschutz.pruefe(
+                de.kluecki.ordinata.security.Schreibeinstieg.HILFE_BEARBEITEN);
 
         String sql = """
         INSERT INTO HilfeHinweis (HilfeSchrittID, Typ, Text, IstAktiv)
@@ -297,6 +282,8 @@ public class HilfeRepository {
     }
 
     public void updateHinweis(HilfeHinweis hinweis) {
+        de.kluecki.ordinata.security.Schreibschutz.pruefe(
+                de.kluecki.ordinata.security.Schreibeinstieg.HILFE_BEARBEITEN);
 
         String sql = """
         UPDATE HilfeHinweis
@@ -318,6 +305,8 @@ public class HilfeRepository {
     }
 
     public void deleteHinweisById(int hinweisId) {
+        de.kluecki.ordinata.security.Schreibschutz.pruefe(
+                de.kluecki.ordinata.security.Schreibeinstieg.HILFE_LOESCHEN);
 
         String sql = "DELETE FROM HilfeHinweis WHERE HilfeHinweisID = ?";
 

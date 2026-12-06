@@ -1,5 +1,7 @@
 package de.kluecki.db.repository;
 
+import de.kluecki.ordinata.security.LeseAbfrage;
+import de.kluecki.ordinata.security.OcrGebietssuche;
 import de.kluecki.db.DatabaseConnection;
 import de.kluecki.db.model.SeitenOCR;
 import de.kluecki.db.model.SeitenOCRSuchtreffer;
@@ -29,26 +31,7 @@ public class SeitenOCRRepository {
 
     public SeitenOCR findByBandIdAndDateiname(int bandId, String dateiname) {
 
-        String sql = """
-                SELECT
-                    SeitenOCRID,
-                    BandID,
-                    BildIndex,
-                    Dateiname,
-                    LogischeSeite,
-                    OCRText,
-                    OCRTextKorrigiert,
-                    OCRKorrekturStatus,
-                    OCRQuelle,
-                    OCRFormat,
-                    ErstelltAm,
-                    GeaendertAm,
-                    KorrigiertAm,
-                    GeprueftAm
-                FROM dbo.SeitenOCR
-                WHERE BandID = ?
-                  AND Dateiname = ?
-                """;
+        String sql = LeseAbfrage.SEITENOCR_NACH_DATEINAME.sql();
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
@@ -101,12 +84,7 @@ public class SeitenOCRRepository {
 
     public boolean existsByBandIdAndDateiname(int bandId, String dateiname) {
 
-        String sql = """
-            SELECT 1
-            FROM dbo.SeitenOCR
-            WHERE BandID = ?
-              AND Dateiname = ?
-            """;
+        String sql = LeseAbfrage.SEITENOCR_VORHANDEN.sql();
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
@@ -146,27 +124,7 @@ public class SeitenOCRRepository {
         int offsetBereinigt = bereinigeOffset(offset);
         int limitBereinigt = bereinigeLimit(limit);
 
-        String sql = """
-            SELECT
-                SeitenOCRID,
-                BandID,
-                BildIndex,
-                Dateiname,
-                LogischeSeite,
-                OCRQuelle,
-                OCRFormat,
-                OCRText,
-                OCRTextKorrigiert
-            FROM dbo.SeitenOCR
-            WHERE BandID = ?
-              AND (
-                    OCRText LIKE ?
-                    OR OCRTextKorrigiert LIKE ?
-                  )
-            ORDER BY BildIndex
-            OFFSET ? ROWS
-            FETCH NEXT ? ROWS ONLY
-            """;
+        String sql = LeseAbfrage.OCRSUCHE_BAND.sql();
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
@@ -290,48 +248,10 @@ public class SeitenOCRRepository {
                 ? suchbegriff.trim().split("\\s+")
                 : new String[0];
 
-        String ocrSuchbedingung = enthaeltAlleWoerter
-                ? baueAlleWoerterSqlBedingung(suchwoerter.length)
-                : "s.OCRText LIKE ? OR s.OCRTextKorrigiert LIKE ?";
-
-        String sql = """
-        SELECT
-            s.SeitenOCRID,
-            s.BandID,
-            s.BildIndex,
-            s.Dateiname,
-            s.LogischeSeite,
-            s.OCRQuelle,
-            s.OCRFormat,
-            s.OCRText,
-            s.OCRTextKorrigiert,
-            q.Land,
-            q.Jahr,
-            q.JahrVon,
-            q.JahrBis
-        FROM dbo.SeitenOCR s
-        INNER JOIN dbo.Quelle q
-            ON q.QuelleID = s.BandID
-        WHERE q.EbeneTyp = 'BAND'
-          AND q.Land = ?
-          AND (
-                ? IS NULL
-                OR COALESCE(q.JahrBis, q.Jahr, q.JahrVon) >= ?
-              )
-          AND (
-                ? IS NULL
-                OR COALESCE(q.JahrVon, q.Jahr, q.JahrBis) <= ?
-              )
-          AND (
-                %s
-                    )
-        ORDER BY
-            q.Jahr,
-            q.JahrVon,
-            s.BildIndex
-        OFFSET ? ROWS
-        FETCH NEXT ? ROWS ONLY
-        """.formatted(ocrSuchbedingung);
+        // ORD-SEC-01a.2: SQL-Text ausschliesslich aus der registrierten dynamischen Form des Abfragekatalogs
+        String sql = enthaeltAlleWoerter
+                ? OcrGebietssuche.alleWoerter(suchwoerter.length).sql()
+                : OcrGebietssuche.einzelmuster().sql();
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
@@ -459,37 +379,7 @@ public class SeitenOCRRepository {
         int offsetBereinigt = bereinigeOffset(offset);
         int limitBereinigt = bereinigeLimit(limit);
 
-        String sql = """
-            SELECT
-                s.SeitenOCRID,
-                s.BandID,
-                s.BildIndex,
-                s.Dateiname,
-                s.LogischeSeite,
-                s.OCRQuelle,
-                s.OCRFormat,
-                s.OCRText,
-                s.OCRTextKorrigiert,
-                q.Land,
-                q.Jahr,
-                q.JahrVon,
-                q.JahrBis
-            FROM dbo.SeitenOCR s
-            INNER JOIN dbo.Quelle q
-                ON q.QuelleID = s.BandID
-            WHERE q.EbeneTyp = 'BAND'
-              AND (
-                    s.OCRText LIKE ?
-                    OR s.OCRTextKorrigiert LIKE ?
-                  )
-            ORDER BY
-                q.Land,
-                q.Jahr,
-                q.JahrVon,
-                s.BildIndex
-            OFFSET ? ROWS
-            FETCH NEXT ? ROWS ONLY
-            """;
+        String sql = LeseAbfrage.OCRSUCHE_ALLE_GEBIETE.sql();
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
@@ -586,33 +476,6 @@ public class SeitenOCRRepository {
         }
 
         return "";
-    }
-
-    private String baueAlleWoerterSqlBedingung(int anzahlWoerter) {
-
-        if (anzahlWoerter <= 0) {
-            return "1 = 0";
-        }
-
-        StringBuilder originalBedingung = new StringBuilder();
-        StringBuilder korrigiertBedingung = new StringBuilder();
-
-        for (int i = 0; i < anzahlWoerter; i++) {
-
-            if (i > 0) {
-                originalBedingung.append(" AND ");
-                korrigiertBedingung.append(" AND ");
-            }
-
-            originalBedingung.append("s.OCRText LIKE ?");
-            korrigiertBedingung.append("s.OCRTextKorrigiert LIKE ?");
-        }
-
-        return "("
-                + originalBedingung
-                + ") OR ("
-                + korrigiertBedingung
-                + ")";
     }
 
     private String baueLikeMuster(String suchbegriff, String suchart) {
@@ -911,6 +774,8 @@ public class SeitenOCRRepository {
     }
 
     public void insertOrUpdate(SeitenOCR ocr) {
+        de.kluecki.ordinata.security.Schreibschutz.pruefe(
+                de.kluecki.ordinata.security.Schreibeinstieg.OCR_IMPORT);
 
         String sql = """
                 IF EXISTS (
@@ -1000,6 +865,8 @@ public class SeitenOCRRepository {
     }
 
     public void ersetzeOriginalOcr(SeitenOCR ocr) {
+        de.kluecki.ordinata.security.Schreibschutz.pruefe(
+                de.kluecki.ordinata.security.Schreibeinstieg.OCR_ORIGINAL_ERSETZEN);
 
         String sql = """
             UPDATE dbo.SeitenOCR
@@ -1033,6 +900,8 @@ public class SeitenOCRRepository {
     }
 
     public void updateKorrigiertenText(int seitenOCRID, String korrigierterText) {
+        de.kluecki.ordinata.security.Schreibschutz.pruefe(
+                de.kluecki.ordinata.security.Schreibeinstieg.OCR_KORREKTUR_SPEICHERN);
 
         String sql = """
             UPDATE dbo.SeitenOCR

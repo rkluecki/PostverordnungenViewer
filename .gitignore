@@ -35,5 +35,12 @@ build/
 ### VS Code ###
 .vscode/
 
+### Ordinata: lokale, benutzerspezifische Einstellungen ###
+konfiguration/*.lokal.txt
+
 ### Mac OS ###
 .DS_Store
+
+### Claude Code: lokale Einstellungen und Sicherungen ###
+.claude/settings.local.json
+.claude/*_backup

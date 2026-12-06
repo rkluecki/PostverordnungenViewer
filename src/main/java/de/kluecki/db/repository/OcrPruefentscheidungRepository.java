@@ -15,6 +15,8 @@ public class OcrPruefentscheidungRepository {
             String gepruefteQuelle,
             boolean istErledigt
     ) {
+        de.kluecki.ordinata.security.Schreibschutz.pruefe(
+                de.kluecki.ordinata.security.Schreibeinstieg.OCR_PRUEFENTSCHEIDUNG);
 
         String sql = """
                 MERGE dbo.OcrPruefentscheidung AS ziel

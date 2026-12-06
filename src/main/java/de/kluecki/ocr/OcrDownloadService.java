@@ -1,5 +1,6 @@
 package de.kluecki.ocr;
 
+import de.kluecki.ordinata.security.LeseAbfrage;
 import de.kluecki.db.DatabaseConnection;
 import de.kluecki.db.model.SeitenOCR;
 import de.kluecki.db.repository.SeitenOCRRepository;
@@ -485,6 +486,8 @@ public class OcrDownloadService {
     }
 
     private String ladeTextVonUrl(String url) throws Exception {
+        // ORD-SEC-01: Netzzugriff nur, wenn der Betriebsmodus ihn zulaesst (NUR_LESEN: gesperrt).
+        de.kluecki.ordinata.security.SicherheitsKontext.aktuell().netzWaechter().pruefe("OCR-Download", url);
 
         HttpClient client = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(20))
@@ -1664,15 +1667,7 @@ public class OcrDownloadService {
 
         List<SeitenMappingInfo> result = new ArrayList<>();
 
-        String sql = """
-                SELECT
-                    BildIndex,
-                    Dateiname,
-                    LogischeSeite
-                FROM dbo.SeitenMapping
-                WHERE BandID = ?
-                ORDER BY BildIndex
-                """;
+        String sql = LeseAbfrage.OCRDOWNLOAD_SEITENMAPPING_ZU_BAND.sql();
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
@@ -1717,6 +1712,8 @@ public class OcrDownloadService {
     }
 
     private String ladeHocr(String url) throws Exception {
+        // ORD-SEC-01: Netzzugriff nur, wenn der Betriebsmodus ihn zulaesst (NUR_LESEN: gesperrt).
+        de.kluecki.ordinata.security.SicherheitsKontext.aktuell().netzWaechter().pruefe("OCR-Download", url);
 
         HttpClient client = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(20))

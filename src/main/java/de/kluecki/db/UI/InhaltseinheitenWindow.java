@@ -245,6 +245,16 @@ public class InhaltseinheitenWindow {
         Button btnSpeichern = new Button("Speichern");
         Button btnLoeschen = new Button("Löschen");
 
+        // ORD-SEC-01: Speichern und Löschen im aktuellen Betriebsmodus sperren
+        btnSpeichern.setDisable(
+                !de.kluecki.ordinata.security.Schreibschutz.istErlaubt(
+                        de.kluecki.ordinata.security.Schreibeinstieg.INHALT_ANLEGEN)
+                && !de.kluecki.ordinata.security.Schreibschutz.istErlaubt(
+                        de.kluecki.ordinata.security.Schreibeinstieg.INHALT_AENDERN));
+        btnLoeschen.setDisable(
+                !de.kluecki.ordinata.security.Schreibschutz.istErlaubt(
+                        de.kluecki.ordinata.security.Schreibeinstieg.INHALT_LOESCHEN));
+
         btnNeu.setOnAction(e -> {
 
             table.getSelectionModel().clearSelection();

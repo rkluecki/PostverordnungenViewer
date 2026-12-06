@@ -1,5 +1,10 @@
 package de.kluecki.db.repository;
 
+import de.kluecki.db.DatabaseConnection;
+import de.kluecki.ordinata.security.LeseAbfrage;
+import de.kluecki.ordinata.security.Schreibeinstieg;
+import de.kluecki.ordinata.security.Schreibschutz;
+
 import de.kluecki.db.model.Heft;
 
 import java.sql.Connection;
@@ -11,24 +16,17 @@ import java.util.List;
 
 public class HeftRepository {
 
-    private final Connection connection;
-
-    public HeftRepository(Connection connection) {
-        this.connection = connection;
-    }
+    // ORD-SEC-01a.3 (E4): keine langlebige Verbindung mehr. Jede Methode oeffnet ueber
+    // DatabaseConnection eine vollstaendig gepruefte Verbindung (Identitaet und Rechte) und
+    // schliesst Connection, Statement und ResultSet per try-with-resources.
 
     public List<Heft> findByBand(int bandID) {
         List<Heft> liste = new ArrayList<>();
 
-        String sql = """
-        SELECT HeftID, BandID, HeftNummer, Titel, AusgabeDatum,
-               SeiteVon, SeiteBis, Ort, Bemerkung, Sortierung, IstAktiv
-        FROM dbo.Heft
-        WHERE BandID = ?
-        ORDER BY Sortierung
-        """;
+        String sql = LeseAbfrage.HEFT_NACH_BAND.sql();
 
-        try (PreparedStatement stmt = connection.prepareStatement(sql)) {
+        try (Connection connection = DatabaseConnection.getConnection();
+             PreparedStatement stmt = connection.prepareStatement(sql)) {
             stmt.setInt(1, bandID);
 
             try (ResultSet rs = stmt.executeQuery()) {
@@ -62,6 +60,7 @@ public class HeftRepository {
     }
 
     public void insert(Heft heft) {
+        Schreibschutz.pruefe(Schreibeinstieg.HEFT_ANLEGEN);
         String sql = """
             INSERT INTO dbo.Heft
                 (BandID, HeftNummer, Titel, AusgabeDatum,
@@ -70,7 +69,8 @@ public class HeftRepository {
                 (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """;
 
-        try (PreparedStatement stmt = connection.prepareStatement(sql)) {
+        try (Connection connection = DatabaseConnection.getConnection();
+             PreparedStatement stmt = connection.prepareStatement(sql)) {
             stmt.setInt(1, heft.getBandID());
             stmt.setString(2, heft.getHeftNummer());
             stmt.setString(3, heft.getTitel());
@@ -96,6 +96,7 @@ public class HeftRepository {
     }
 
     public void update(Heft heft) {
+        Schreibschutz.pruefe(Schreibeinstieg.HEFT_AENDERN);
 
         String sql = """
            UPDATE dbo.Heft
@@ -109,7 +110,8 @@ public class HeftRepository {
            WHERE HeftID = ?
         """;
 
-        try (PreparedStatement stmt = connection.prepareStatement(sql)) {
+        try (Connection connection = DatabaseConnection.getConnection();
+             PreparedStatement stmt = connection.prepareStatement(sql)) {
 
             stmt.setString(1, heft.getHeftNummer());
 
@@ -134,13 +136,10 @@ public class HeftRepository {
 
     public boolean hatHefteZuBand(int bandId) {
 
-        String sql = """
-        SELECT COUNT(*)
-        FROM dbo.Heft
-        WHERE BandID = ?
-        """;
+        String sql = LeseAbfrage.HEFT_ANZAHL_ZU_BAND.sql();
 
-        try (PreparedStatement stmt = connection.prepareStatement(sql)) {
+        try (Connection connection = DatabaseConnection.getConnection();
+             PreparedStatement stmt = connection.prepareStatement(sql)) {
             stmt.setInt(1, bandId);
 
             try (ResultSet rs = stmt.executeQuery()) {
@@ -157,12 +156,14 @@ public class HeftRepository {
     }
 
     public void delete(int heftId) throws SQLException {
+        Schreibschutz.pruefe(Schreibeinstieg.HEFT_LOESCHEN);
         String sql = """
         DELETE FROM dbo.Heft
         WHERE HeftID = ?
     """;
 
-        try (PreparedStatement stmt = connection.prepareStatement(sql)) {
+        try (Connection connection = DatabaseConnection.getConnection();
+             PreparedStatement stmt = connection.prepareStatement(sql)) {
             stmt.setInt(1, heftId);
             stmt.executeUpdate();
         }
@@ -170,9 +171,10 @@ public class HeftRepository {
 
     public Heft findById(int heftId) throws Exception {
 
-        String sql = "SELECT * FROM Heft WHERE HeftID = ?";
+        String sql = LeseAbfrage.HEFT_NACH_ID.sql();
 
-        try (var ps = connection.prepareStatement(sql)) {
+        try (Connection connection = DatabaseConnection.getConnection();
+             var ps = connection.prepareStatement(sql)) {
 
             ps.setInt(1, heftId);
 

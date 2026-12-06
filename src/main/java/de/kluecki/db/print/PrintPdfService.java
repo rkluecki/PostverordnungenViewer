@@ -81,9 +81,10 @@ public class PrintPdfService {
         );
         fileChooser.setInitialFileName(createSafeFileName(titel) + ".pdf");
 
+        setzeExportStartordner(fileChooser);
         File file = fileChooser.showSaveDialog(null);
 
-        if (file == null) {
+        if (file == null || !istErlaubtesExportziel(file)) {
             return;
         }
 
@@ -120,6 +121,34 @@ public class PrintPdfService {
 
         } catch (IOException ex) {
             ex.printStackTrace();
+        }
+    }
+
+    /** ORD-SEC-01: Dateiauswahl im konfigurierten Exportordner beginnen. */
+    private static void setzeExportStartordner(FileChooser fileChooser) {
+        File export = de.kluecki.ordinata.security.SicherheitsKontext.aktuell()
+                .pfadWaechter().exportWurzel().toFile();
+        if (export.isDirectory()) {
+            fileChooser.setInitialDirectory(export);
+        }
+    }
+
+    /**
+     * ORD-SEC-01: PDF-Ausgaben nur in den Exportordner, nie in Bild- oder OCR-Bestände
+     * oder über Verknüpfungen nach außerhalb. Bei Verstoß Hinweis und Abbruch.
+     */
+    private static boolean istErlaubtesExportziel(File datei) {
+        try {
+            de.kluecki.ordinata.security.SicherheitsKontext.aktuell()
+                    .pfadWaechter().pruefeSchreibziel(datei.toPath());
+            return true;
+        } catch (de.kluecki.ordinata.security.SicherheitsAusnahme e) {
+            Alert alert = new Alert(Alert.AlertType.WARNING);
+            alert.setTitle("PDF-Export");
+            alert.setHeaderText("Speicherort nicht zulässig");
+            alert.setContentText(e.getMessage());
+            alert.showAndWait();
+            return false;
         }
     }
 
@@ -160,9 +189,10 @@ public class PrintPdfService {
         );
         fileChooser.setInitialFileName(createSafeFileName(titel) + ".pdf");
 
+        setzeExportStartordner(fileChooser);
         File file = fileChooser.showSaveDialog(null);
 
-        if (file == null) {
+        if (file == null || !istErlaubtesExportziel(file)) {
             return;
         }
 

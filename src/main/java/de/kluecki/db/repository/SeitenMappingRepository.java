@@ -1,5 +1,6 @@
 package de.kluecki.db.repository;
 
+import de.kluecki.ordinata.security.LeseAbfrage;
 import de.kluecki.db.DatabaseConnection;
 import de.kluecki.db.model.SeitenMapping;
 
@@ -16,12 +17,7 @@ public class SeitenMappingRepository {
     public List<SeitenMapping> findByBandId(int bandId) {
         List<SeitenMapping> liste = new ArrayList<>();
 
-        String sql = """
-                SELECT MappingID, bandId, BildIndex, Dateiname, LogischeSeite
-                FROM SeitenMapping
-                WHERE BandID = ?
-                ORDER BY BildIndex
-                """;
+        String sql = LeseAbfrage.SEITENMAPPING_NACH_BAND.sql();
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
@@ -50,11 +46,7 @@ public class SeitenMappingRepository {
 
     public String findLogischeSeiteByBandIdAndBildIndex(int bandId, int bildIndex) {
 
-        String sql = """
-            SELECT LogischeSeite
-            FROM SeitenMapping
-            WHERE bandId = ? AND BildIndex = ?
-            """;
+        String sql = LeseAbfrage.SEITENMAPPING_LOGISCHE_SEITE_NACH_BILDINDEX.sql();
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
@@ -77,11 +69,7 @@ public class SeitenMappingRepository {
 
     public int countByBandId(int bandId) {
 
-        String sql = """
-            SELECT COUNT(*)
-            FROM SeitenMapping
-            WHERE BandID = ?
-            """;
+        String sql = LeseAbfrage.SEITENMAPPING_ANZAHL_ZU_BAND.sql();
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
@@ -106,6 +94,8 @@ public class SeitenMappingRepository {
     }
 
     public void insert(SeitenMapping mapping) {
+        de.kluecki.ordinata.security.Schreibschutz.pruefe(
+                de.kluecki.ordinata.security.Schreibeinstieg.MAPPING_EINTRAG_ANLEGEN);
 
         String sql = """
                 INSERT INTO SeitenMapping (BandID, BildIndex, Dateiname, LogischeSeite)
@@ -128,6 +118,8 @@ public class SeitenMappingRepository {
     }
 
     public void initialisiereGrundmappingFuerBand(int bandId, List<String> dateinamen) {
+        de.kluecki.ordinata.security.Schreibschutz.pruefe(
+                de.kluecki.ordinata.security.Schreibeinstieg.GRUNDMAPPING);
 
         if (bandId <= 0) {
             return;
@@ -180,6 +172,8 @@ public class SeitenMappingRepository {
     }
 
     public void updateLogischeSeite(int bandId, int bildIndex, String logischeSeite) {
+        de.kluecki.ordinata.security.Schreibschutz.pruefe(
+                de.kluecki.ordinata.security.Schreibeinstieg.LOGISCHE_SEITE_AENDERN);
 
         String sql = """
         UPDATE SeitenMapping
@@ -207,12 +201,7 @@ public class SeitenMappingRepository {
 
     public String findLogischeSeiteByBandIdAndDateiname(int bandId, String dateiname) {
 
-        String sql = """
-        SELECT LogischeSeite
-        FROM SeitenMapping
-        WHERE BandID = ?
-          AND Dateiname = ?
-        """;
+        String sql = LeseAbfrage.SEITENMAPPING_LOGISCHE_SEITE_NACH_DATEINAME.sql();
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
@@ -235,12 +224,7 @@ public class SeitenMappingRepository {
 
     public String findDateinameByBandIdAndLogischeSeite(int bandId, String logischeSeite) {
 
-        String sql = """
-        SELECT Dateiname
-        FROM SeitenMapping
-        WHERE BandID = ?
-          AND LogischeSeite = ?
-        """;
+        String sql = LeseAbfrage.SEITENMAPPING_DATEINAME_NACH_LOGISCHER_SEITE.sql();
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
@@ -262,16 +246,14 @@ public class SeitenMappingRepository {
     }
 
     public int erweitereMappingFuerBandFallsNoetig(int bandId, List<String> dateinamen) {
+        de.kluecki.ordinata.security.Schreibschutz.pruefe(
+                de.kluecki.ordinata.security.Schreibeinstieg.MAPPING_ERWEITERN);
 
         if (dateinamen == null || dateinamen.isEmpty()) {
             return 0;
         }
 
-        String sqlVorhanden = """
-            SELECT Dateiname
-            FROM dbo.SeitenMapping
-            WHERE BandID = ?
-            """;
+        String sqlVorhanden = LeseAbfrage.SEITENMAPPING_DATEINAMEN_ZU_BAND.sql();
 
         String sqlInsert = """
             INSERT INTO dbo.SeitenMapping (BandID, BildIndex, Dateiname, LogischeSeite)
@@ -346,11 +328,7 @@ public class SeitenMappingRepository {
             }
         }
 
-        String sql = """
-            SELECT Dateiname
-            FROM dbo.SeitenMapping
-            WHERE BandID = ?
-            """;
+        String sql = LeseAbfrage.SEITENMAPPING_DATEINAMEN_ZU_BAND.sql();
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -394,11 +372,7 @@ public class SeitenMappingRepository {
 
         Set<String> gemappteDateinamen = new HashSet<>();
 
-        String sql = """
-            SELECT Dateiname
-            FROM dbo.SeitenMapping
-            WHERE BandID = ?
-            """;
+        String sql = LeseAbfrage.SEITENMAPPING_DATEINAMEN_ZU_BAND.sql();
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -442,6 +416,8 @@ public class SeitenMappingRepository {
     }
 
     public void deleteByBandIdAndDateiname(int bandId, String dateiname) {
+        de.kluecki.ordinata.security.Schreibschutz.pruefe(
+                de.kluecki.ordinata.security.Schreibeinstieg.MAPPING_EINTRAG_LOESCHEN);
 
         if (bandId <= 0) {
             return;
@@ -471,6 +447,8 @@ public class SeitenMappingRepository {
     }
 
     public int synchronisiereBildIndexNachDateinamen(int bandId, List<String> dateinamen) {
+        de.kluecki.ordinata.security.Schreibschutz.pruefe(
+                de.kluecki.ordinata.security.Schreibeinstieg.BILDINDEX_NEUAUFBAU);
 
         if (bandId <= 0 || dateinamen == null || dateinamen.isEmpty()) {
             return 0;
@@ -518,6 +496,8 @@ public class SeitenMappingRepository {
     public int synchronisiereMappingMitDateiliste(
             int bandId,
             List<String> dateinamen) {
+        de.kluecki.ordinata.security.Schreibschutz.pruefe(
+                de.kluecki.ordinata.security.Schreibeinstieg.MAPPING_SYNCHRONISIEREN);
 
         if (bandId <= 0
                 || dateinamen == null
@@ -525,17 +505,9 @@ public class SeitenMappingRepository {
             return 0;
         }
 
-        String sqlVorhanden = """
-        SELECT Dateiname
-        FROM dbo.SeitenMapping
-        WHERE BandID = ?
-        """;
+        String sqlVorhanden = LeseAbfrage.SEITENMAPPING_DATEINAMEN_ZU_BAND.sql();
 
-        String sqlMaxBildIndex = """
-        SELECT COALESCE(MAX(BildIndex), 0)
-        FROM dbo.SeitenMapping
-        WHERE BandID = ?
-        """;
+        String sqlMaxBildIndex = LeseAbfrage.SEITENMAPPING_MAX_BILDINDEX.sql();
 
         String sqlIndizesVerschieben = """
         UPDATE dbo.SeitenMapping

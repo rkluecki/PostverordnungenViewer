@@ -1,5 +1,6 @@
 package de.kluecki.db.repository;
 
+import de.kluecki.ordinata.security.LeseAbfrage;
 import de.kluecki.db.model.OrdinataOcrKontrolle;
 
 import java.sql.Connection;
@@ -19,49 +20,7 @@ public class OrdinataOcrKontrolleRepository {
 
         List<OrdinataOcrKontrolle> liste = new ArrayList<>();
 
-        String sql = """
-            SELECT
-                OrdinataOcrKontrolleID,
-                QuelleID,
-                GebietBezeichnung,
-                JahrVon,
-                JahrBis,
-                BandJahrAnzeige,
-                UnterbandTitel,
-                QuellenTitel,
-                ArchivName,
-                QuellenUrl,
-                ManifestId,
-                QuellenStatus,
-                Erschliessbarkeit,
-                OcrStatus,
-                ImportStatus,
-                PruefStatus,
-                Prioritaet,
-                SeitenGesamt,
-                SeitenMitOcr,
-                SeitenOhneOcr,
-                NaechsterSchritt,
-                Bemerkung,
-                IstErledigt,
-                ErstelltAm,
-                GeaendertAm,
-                ZuletztGeprueftAm
-            FROM dbo.OrdinataOcrKontrolle
-            ORDER BY
-                IstErledigt,
-                CASE Prioritaet
-                    WHEN 'SEHR_HOCH' THEN 1
-                    WHEN 'HOCH' THEN 2
-                    WHEN 'MITTEL' THEN 3
-                    WHEN 'NIEDRIG' THEN 4
-                    ELSE 5
-                END,
-                GebietBezeichnung,
-                JahrVon,
-                JahrBis,
-                OrdinataOcrKontrolleID
-            """;
+        String sql = LeseAbfrage.OCRKONTROLLE_ALLE.sql();
 
         try (var stmt = connection.prepareStatement(sql);
              ResultSet rs = stmt.executeQuery()) {
@@ -195,6 +154,8 @@ public class OrdinataOcrKontrolleRepository {
     }
 
     public void insert(OrdinataOcrKontrolle eintrag) {
+        de.kluecki.ordinata.security.Schreibschutz.pruefe(
+                de.kluecki.ordinata.security.Schreibeinstieg.KONTROLLLISTE_BEARBEITEN);
 
         String sql = """
             INSERT INTO dbo.OrdinataOcrKontrolle
@@ -298,6 +259,8 @@ public class OrdinataOcrKontrolleRepository {
     }
 
     public void update(OrdinataOcrKontrolle eintrag) {
+        de.kluecki.ordinata.security.Schreibschutz.pruefe(
+                de.kluecki.ordinata.security.Schreibeinstieg.KONTROLLLISTE_BEARBEITEN);
 
         String sql = """
             UPDATE dbo.OrdinataOcrKontrolle
@@ -397,6 +360,8 @@ public class OrdinataOcrKontrolleRepository {
     }
 
     public void delete(int ordinataOcrKontrolleID) {
+        de.kluecki.ordinata.security.Schreibschutz.pruefe(
+                de.kluecki.ordinata.security.Schreibeinstieg.KONTROLLLISTE_LOESCHEN);
 
         String sql = """
             DELETE FROM dbo.OrdinataOcrKontrolle

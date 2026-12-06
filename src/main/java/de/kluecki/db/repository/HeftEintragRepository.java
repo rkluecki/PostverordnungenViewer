@@ -13,6 +13,8 @@
 
 package de.kluecki.db.repository;
 
+import de.kluecki.db.DatabaseConnection;
+import de.kluecki.ordinata.security.LeseAbfrage;
 import de.kluecki.db.model.HeftEintrag;
 
 import java.sql.*;
@@ -22,79 +24,59 @@ import de.kluecki.db.model.HeftEintragTyp;
 
 public class HeftEintragRepository {
 
-    private final Connection connection;
-
-    public HeftEintragRepository(Connection connection) {
-        this.connection = connection;
-    }
+    // ORD-SEC-01a.3 (E4): keine langlebige Verbindung mehr. Jede Methode oeffnet ueber
+    // DatabaseConnection eine vollstaendig gepruefte Verbindung (Identitaet und Rechte) und
+    // schliesst Connection, Statement und ResultSet per try-with-resources.
 
     public List<HeftEintrag> findByHeft(int heftID) {
 
         List<HeftEintrag> liste = new ArrayList<>();
 
-        String sql = """
-            SELECT he.HeftEintragID,
-                   he.HeftID,
-                   he.HeftEintragTypID,
-                   het.Bezeichnung AS TypBezeichnung,
-                   he.Nro,
-                   he.Titel,
-                   he.Datum,
-                   he.SeiteVon,
-                   he.SeiteBis,
-                   he.Sortierung,
-                   he.Bemerkung,
-                   he.Forschungsnotiz,
-                   he.IstAktiv
-            FROM dbo.HeftEintrag he
-            LEFT JOIN dbo.HeftEintragTyp het
-                   ON he.HeftEintragTypID = het.HeftEintragTypID
-            WHERE he.HeftID = ?
-            ORDER BY het.Sortierung,
-                     he.SeiteVon
-            """;
+        String sql = LeseAbfrage.HEFTEINTRAG_NACH_HEFT.sql();
 
-        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+        try (Connection connection = DatabaseConnection.getConnection();
+             PreparedStatement ps = connection.prepareStatement(sql)) {
 
             ps.setInt(1, heftID);
 
-            ResultSet rs = ps.executeQuery();
+            try (ResultSet rs = ps.executeQuery()) {
 
-            while (rs.next()) {
+                while (rs.next()) {
 
-                HeftEintrag he = new HeftEintrag();
+                    HeftEintrag he = new HeftEintrag();
 
-                he.setHeftEintragID(rs.getInt("HeftEintragID"));
-                he.setHeftID(rs.getInt("HeftID"));
-                he.setHeftEintragTypID(rs.getInt("HeftEintragTypID"));
-                he.setTypBezeichnung(rs.getString("TypBezeichnung"));
+                    he.setHeftEintragID(rs.getInt("HeftEintragID"));
+                    he.setHeftID(rs.getInt("HeftID"));
+                    he.setHeftEintragTypID(rs.getInt("HeftEintragTypID"));
+                    he.setTypBezeichnung(rs.getString("TypBezeichnung"));
 
-                he.setNro(rs.getString("Nro"));
-                he.setTitel(rs.getString("Titel"));
+                    he.setNro(rs.getString("Nro"));
+                    he.setTitel(rs.getString("Titel"));
 
-                Date d = rs.getDate("Datum");
+                    Date d = rs.getDate("Datum");
 
-                if (d != null) {
-                    he.setDatum(d.toLocalDate());
+                    if (d != null) {
+                        he.setDatum(d.toLocalDate());
+                    }
+
+                    he.setSeiteVon(rs.getInt("SeiteVon"));
+
+                    int seiteBis = rs.getInt("SeiteBis");
+
+                    if (!rs.wasNull()) {
+                        he.setSeiteBis(seiteBis);
+                    }
+
+                    he.setSortierung(rs.getInt("Sortierung"));
+
+                    he.setBemerkung(rs.getString("Bemerkung"));
+
+                    he.setForschungsnotiz(rs.getString("Forschungsnotiz"));
+
+                    he.setIstAktiv(rs.getBoolean("IstAktiv"));
+
+                    liste.add(he);
                 }
-
-                he.setSeiteVon(rs.getInt("SeiteVon"));
-
-                int seiteBis = rs.getInt("SeiteBis");
-
-                if (!rs.wasNull()) {
-                    he.setSeiteBis(seiteBis);
-                }
-
-                he.setSortierung(rs.getInt("Sortierung"));
-
-                he.setBemerkung(rs.getString("Bemerkung"));
-
-                he.setForschungsnotiz(rs.getString("Forschungsnotiz"));
-
-                he.setIstAktiv(rs.getBoolean("IstAktiv"));
-
-                liste.add(he);
             }
 
         } catch (SQLException e) {
@@ -105,6 +87,8 @@ public class HeftEintragRepository {
     }
 
     public void insert(HeftEintrag eintrag) throws Exception {
+        de.kluecki.ordinata.security.Schreibschutz.pruefe(
+                de.kluecki.ordinata.security.Schreibeinstieg.HEFTEINTRAG_ANLEGEN);
 
         String sql = """
             INSERT INTO HeftEintrag
@@ -112,7 +96,8 @@ public class HeftEintragRepository {
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """;
 
-        try (PreparedStatement stmt = connection.prepareStatement(sql)) {
+        try (Connection connection = DatabaseConnection.getConnection();
+             PreparedStatement stmt = connection.prepareStatement(sql)) {
             stmt.setInt(1, eintrag.getHeftID());
             stmt.setInt(2, eintrag.getHeftEintragTypID());
             stmt.setString(3, eintrag.getNro());
@@ -133,6 +118,8 @@ public class HeftEintragRepository {
     }
 
     public void update(HeftEintrag eintrag) {
+        de.kluecki.ordinata.security.Schreibschutz.pruefe(
+                de.kluecki.ordinata.security.Schreibeinstieg.HEFTEINTRAG_AENDERN);
 
         String sql = """
             UPDATE dbo.HeftEintrag
@@ -147,7 +134,8 @@ public class HeftEintragRepository {
             WHERE HeftEintragID = ?
             """;
 
-        try (PreparedStatement stmt = connection.prepareStatement(sql)) {
+        try (Connection connection = DatabaseConnection.getConnection();
+             PreparedStatement stmt = connection.prepareStatement(sql)) {
 
             stmt.setInt(1, eintrag.getHeftID());
             stmt.setInt(2, eintrag.getHeftEintragTypID());
@@ -175,13 +163,10 @@ public class HeftEintragRepository {
     }
 
     public boolean hatEintraegeZuHeft(int heftId) {
-        String sql = """
-        SELECT COUNT(*)
-        FROM dbo.HeftEintrag
-        WHERE HeftID = ?
-    """;
+        String sql = LeseAbfrage.HEFTEINTRAG_ANZAHL_ZU_HEFT.sql();
 
-        try (PreparedStatement stmt = connection.prepareStatement(sql)) {
+        try (Connection connection = DatabaseConnection.getConnection();
+             PreparedStatement stmt = connection.prepareStatement(sql)) {
             stmt.setInt(1, heftId);
 
             try (ResultSet rs = stmt.executeQuery()) {
@@ -199,46 +184,10 @@ public class HeftEintragRepository {
     public List<HeftEintrag> findByTitelContains(String suchtext) throws SQLException {
         List<HeftEintrag> liste = new ArrayList<>();
 
-        String sql = """
-            SELECT he.HeftEintragID,
-                   he.HeftID,
-                   h.BandID,
-                   he.HeftEintragTypID,
-                   he.Nro,
-                   he.Titel,
-                   he.Datum,
-                   he.SeiteVon,
-                   he.SeiteBis,
-                   he.Sortierung,
-                   he.Bemerkung,
-                   he.Forschungsnotiz,
-                   he.IstAktiv,
-                   q.Jahr AS BandJahr,
-                   q.Land AS GebietAnzeige,
-                   h.HeftNummer
-            FROM dbo.HeftEintrag he
-            INNER JOIN dbo.Heft h
-                ON he.HeftID = h.HeftID
-            INNER JOIN dbo.Quelle q
-                ON h.BandID = q.QuelleID
-            WHERE (
-                LOWER(he.Titel) LIKE LOWER(?)
-                OR LOWER(ISNULL(he.Nro,'')) LIKE LOWER(?)
-            )
-            ORDER BY
-            CASE
-            WHEN LOWER(ISNULL(he.Nro,'')) = LOWER(?) THEN 0
-            WHEN LOWER(ISNULL(he.Nro,'')) LIKE LOWER(?) THEN 1
-            ELSE 2
-            END,
-               q.Land,
-               q.Jahr,
-               h.Sortierung,
-               he.Sortierung,
-               he.SeiteVon
-            """;
+        String sql = LeseAbfrage.HEFTEINTRAG_TITELSUCHE.sql();
 
-        try (PreparedStatement stmt = connection.prepareStatement(sql)) {
+        try (Connection connection = DatabaseConnection.getConnection();
+             PreparedStatement stmt = connection.prepareStatement(sql)) {
             stmt.setString(1, "%" + suchtext + "%");
             stmt.setString(2, "%" + suchtext + "%");
             stmt.setString(3, suchtext);
@@ -284,36 +233,10 @@ public class HeftEintragRepository {
     public List<HeftEintrag> findByTitelContainsAndBandId(String suchtext, int bandId) throws SQLException {
         List<HeftEintrag> liste = new ArrayList<>();
 
-        String sql = """
-            SELECT he.HeftEintragID,
-                   he.HeftID,
-                   h.BandID,
-                   he.HeftEintragTypID,
-                   he.Nro,
-                   he.Titel,
-                   he.Datum,
-                   he.SeiteVon,
-                   he.SeiteBis,
-                   he.Sortierung,
-                   he.Bemerkung,
-                   he.IstAktiv,
-                   q.Jahr AS BandJahr,
-                   q.Land AS GebietAnzeige,
-                   h.HeftNummer
-            FROM dbo.HeftEintrag he
-            INNER JOIN dbo.Heft h
-                ON he.HeftID = h.HeftID
-            INNER JOIN dbo.Quelle q
-                ON h.BandID = q.QuelleID
-            WHERE (
-                LOWER(he.Titel) LIKE LOWER(?)
-                OR LOWER(ISNULL(he.Nro,'')) LIKE LOWER(?)
-            )
-                AND q.QuelleID = ?
-            ORDER BY q.Jahr, h.Sortierung, he.Sortierung, he.SeiteVon
-            """;
+        String sql = LeseAbfrage.HEFTEINTRAG_TITELSUCHE_IM_BAND.sql();
 
-        try (PreparedStatement stmt = connection.prepareStatement(sql)) {
+        try (Connection connection = DatabaseConnection.getConnection();
+             PreparedStatement stmt = connection.prepareStatement(sql)) {
             stmt.setString(1, "%" + suchtext + "%");
             stmt.setString(2, "%" + suchtext + "%");
             stmt.setInt(3, bandId);
@@ -358,37 +281,10 @@ public class HeftEintragRepository {
     public List<HeftEintrag> findByTitelContainsAndGebiet(String suchtext, String gebiet) throws SQLException {
         List<HeftEintrag> liste = new ArrayList<>();
 
-        String sql = """
-            SELECT he.HeftEintragID,
-                   he.HeftID,
-                   h.BandID,
-                   he.HeftEintragTypID,
-                   he.Nro,
-                   he.Titel,
-                   he.Datum,
-                   he.SeiteVon,
-                   he.SeiteBis,
-                   he.Sortierung,
-                   he.Bemerkung,
-                   he.IstAktiv,
-                   q.Jahr AS BandJahr,
-                   q.Land AS GebietAnzeige,
-                   h.HeftNummer        
-            FROM dbo.HeftEintrag he
-            INNER JOIN dbo.Heft h
-                ON he.HeftID = h.HeftID
-            INNER JOIN dbo.Quelle q
-                ON h.BandID = q.QuelleID
-            WHERE (
-                LOWER(he.Titel) LIKE LOWER(?)
-                OR LOWER(ISNULL(he.Nro,'')) LIKE LOWER(?)
-            )
-            AND q.EbeneTyp = 'BAND'
-            AND q.Land = ?
-            ORDER BY q.Jahr, h.Sortierung, he.Sortierung, he.SeiteVon
-            """;
+        String sql = LeseAbfrage.HEFTEINTRAG_TITELSUCHE_IM_GEBIET.sql();
 
-        try (PreparedStatement stmt = connection.prepareStatement(sql)) {
+        try (Connection connection = DatabaseConnection.getConnection();
+             PreparedStatement stmt = connection.prepareStatement(sql)) {
             stmt.setString(1, "%" + suchtext + "%");
             stmt.setString(2, "%" + suchtext + "%");
             stmt.setString(3, gebiet);
@@ -440,15 +336,10 @@ public class HeftEintragRepository {
 
         List<HeftEintragTyp> liste = new ArrayList<>();
 
-        String sql = """
-            SELECT HeftEintragTypID,
-                   Bezeichnung
-            FROM HeftEintragTyp
-            WHERE IstAktiv = 1
-            ORDER BY Sortierung
-        """;
+        String sql = LeseAbfrage.HEFTEINTRAGTYP_AKTIVE.sql();
 
-        try(PreparedStatement stmt = connection.prepareStatement(sql);
+        try (Connection connection = DatabaseConnection.getConnection();
+             PreparedStatement stmt = connection.prepareStatement(sql);
             ResultSet rs = stmt.executeQuery()){
 
             while(rs.next()){

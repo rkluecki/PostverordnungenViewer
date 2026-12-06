@@ -1,6 +1,5 @@
 package de.kluecki.db.UI;
 
-import de.kluecki.db.DatabaseConnection;
 import de.kluecki.db.model.HeftEintrag;
 import de.kluecki.db.repository.HeftEintragRepository;
 import javafx.beans.property.SimpleIntegerProperty;
@@ -241,8 +240,7 @@ public class HeftEintragSucheDialog {
             }
 
             try {
-                HeftEintragRepository repo =
-                        new HeftEintragRepository(DatabaseConnection.getConnection());
+                HeftEintragRepository repo = new HeftEintragRepository();
 
                 table.getItems().clear();
 

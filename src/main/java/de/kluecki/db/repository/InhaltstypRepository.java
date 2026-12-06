@@ -1,5 +1,6 @@
 package de.kluecki.db.repository;
 
+import de.kluecki.ordinata.security.LeseAbfrage;
 import de.kluecki.db.DatabaseConnection;
 
 import java.sql.Connection;
@@ -14,7 +15,7 @@ public class InhaltstypRepository {
     public List<Inhaltstyp> findAllInhaltstypen() {
         List<Inhaltstyp> liste = new ArrayList<>();
 
-        String sql = "SELECT InhaltstypID, Bezeichnung FROM dbo.Inhaltstyp ORDER BY InhaltstypID";
+        String sql = LeseAbfrage.INHALTSTYP_ALLE.sql();
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql);

@@ -1,0 +1,47 @@
+# =====================================================================
+# Ordinata Security Core – Vorlage der externen Konfiguration (ORD-SEC-01)
+#
+# Diese VORLAGE liegt im Repository und enthaelt nur Platzhalter.
+# Die echte Datei gehoert NICHT ins Repository, sondern z. B. nach
+#   ...\Historische_Suite_Projektordner\Ordinata\betrieb\config\ordinata.properties
+# und wird beim Start ueber die Umgebungsvariable ORDINATA_KONFIGURATION
+# (oder -Dordinata.konfiguration=...) angegeben.
+#
+# Regeln:
+# - Alle Schluessel sind Pflicht; unbekannte Schluessel fuehren zum Abbruch.
+# - KEINE Zugangsdaten in dieser Datei (Passwort liegt in der
+#   Windows-Anmeldeinformationsverwaltung, siehe zugangsdaten.ziel).
+# - Pfade mit Schraegstrichen (/) schreiben; ein einzelner Backslash wird
+#   von .properties-Dateien verschluckt. Im Servernamen \\ verwenden.
+# - Identitaetsmerkmale (Servername, GUID, Erstellungsdatum) muessen exakt
+#   dem Ziel entsprechen; jede Abweichung verhindert den Start.
+# =====================================================================
+
+# In der aktuellen Entwicklungsphase nur NUR_LESEN zulaessig
+ordinata.modus=NUR_LESEN
+
+# Verbindung
+db.host=<HOST, z. B. localhost>
+db.port=<PORT, z. B. 1433>
+db.verschluesselung=true
+db.serverzertifikatVertrauen=true
+
+# Positive Identifikation des Ziels (Ergebnis der lesenden Identitaetsabfrage)
+db.servername=<RECHNER>\\<INSTANZ>
+db.name=<DATENBANKNAME>
+db.login=<LESEANMELDUNG>
+db.guid=<database_guid aus sys.database_recovery_status>
+db.erstelltAm=<create_date aus sys.databases, z. B. 2026-01-01T12:00:00.000>
+
+# Zugangsdaten: generischer Eintrag in der Windows-Anmeldeinformationsverwaltung
+zugangsdaten.quelle=WINDOWS_ANMELDEINFORMATIONEN
+zugangsdaten.ziel=Ordinata/<DATENBANKNAME>/<LESEANMELDUNG>
+
+# Pfade (Bild- und OCR-Bestand werden nur gelesen)
+pfad.bilder=<LAUFWERK>:/<Pfad zum Verordnungen-Bildbestand>
+pfad.ocr=<LAUFWERK>:/<Pfad zum OCR-Dateibestand>
+pfad.export=<LAUFWERK>:/<Pfad>/Ordinata/betrieb/export
+pfad.protokoll=<LAUFWERK>:/<Pfad>/Ordinata/betrieb/protokoll
+
+# Netzzugriff (OCR-Download); im Modus NUR_LESEN zwingend false
+netz.erlaubt=false

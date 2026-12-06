@@ -76,6 +76,13 @@ import de.kluecki.db.model.SeitenOCRSuchtreffer;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
 import de.kluecki.db.core.AppInfo;
+import de.kluecki.ordinata.security.SchreibSperre;
+import de.kluecki.ordinata.security.Schreibeinstieg;
+import de.kluecki.ordinata.security.Schreibschutz;
+import de.kluecki.ordinata.security.SicherheitsAusnahme;
+import de.kluecki.ordinata.security.SicherheitsKonfiguration;
+import de.kluecki.ordinata.security.SicherheitsKontext;
+import de.kluecki.ordinata.security.SicherheitsStart;
 import javafx.stage.DirectoryChooser;
 import javafx.scene.control.cell.TextFieldTableCell;
 import javafx.util.Duration;
@@ -259,6 +266,24 @@ public class PostverordnungenApp extends Application {
 
     @Override
     public void start(Stage stage) {
+        installiereFehlerbehandlung();
+
+        // ORD-SEC-01: Gepruefter Start. Ohne gueltige Konfiguration, Zugangsdaten,
+        // bestaetigtes Datenbankziel und passende Rechte startet Ordinata nicht.
+        try {
+            SicherheitsStart.starteStandard();
+        } catch (SicherheitsAusnahme ex) {
+            Alert alert = new Alert(Alert.AlertType.ERROR);
+            alert.setTitle(AppInfo.NAME + " – Start abgebrochen");
+            alert.setHeaderText("Der Ordinata Security Core hat den Start verweigert (" + ex.art() + ").");
+            alert.setContentText(ex.getMessage()
+                    + "\n\nEs wurden keine Daten verändert. Ein Rückfall auf eine andere Verbindung findet nicht statt.");
+            alert.getDialogPane().setMinWidth(560);
+            alert.showAndWait();
+            Platform.exit();
+            return;
+        }
+
         zeigeSplashUndStarteDanach(stage);
     }
 
@@ -306,17 +331,11 @@ public class PostverordnungenApp extends Application {
 
     private void starteHauptfenster(Stage stage) {
 
-        try {
-            heftEintragRepository = new HeftEintragRepository(DatabaseConnection.getConnection());
-            heftRepository = new HeftRepository(DatabaseConnection.getConnection());
-        } catch (Exception e) {
-            e.printStackTrace();
-            showAlert("Datenbankfehler",
-                    "Die Datenbankverbindung konnte nicht aufgebaut werden.\n\n" +
-                            "Bitte SQL-Server-Zugang prüfen.\n\n" +
-                            "Technischer Hinweis:\n" + e.getMessage());
-            return;
-        }
+        // ORD-SEC-01a.3 (E4): Die Repositories halten keine Verbindung mehr; jede Methode oeffnet
+        // eine gepruefte Verbindung und schliesst sie wieder. Die Erreichbarkeit der Datenbank hat
+        // bereits SicherheitsStart mit einer vollstaendig geprueften Verbindung bestaetigt.
+        heftEintragRepository = new HeftEintragRepository();
+        heftRepository = new HeftRepository();
 
         quelleRepository = new QuelleRepository();
 
@@ -432,7 +451,7 @@ public class PostverordnungenApp extends Application {
         );
 
         stage.setMaximized(true);
-        stage.setTitle(AppInfo.TITEL_MIT_VERSION);
+        stage.setTitle(AppInfo.TITEL_MIT_VERSION + "   —   " + SicherheitsKontext.aktuell().modusAnzeige());
 
         stage.getIcons().add(
                 new Image(AppResourcePaths.getIconPngPath().toUri().toString())
@@ -440,6 +459,16 @@ public class PostverordnungenApp extends Application {
 
         stage.setScene(scene);
         stage.show();
+
+        List<String> sicherheitsWarnungen = SicherheitsKontext.aktuell().warnungen();
+        if (!sicherheitsWarnungen.isEmpty()) {
+            Alert warnung = new Alert(Alert.AlertType.WARNING);
+            warnung.initOwner(stage);
+            warnung.setTitle("Ordinata Security Core");
+            warnung.setHeaderText("Hinweise aus der Startprüfung");
+            warnung.setContentText(String.join("\n\n", sicherheitsWarnungen));
+            warnung.show();
+        }
     }
 
     private MenuBar createMenuBar() {
@@ -556,6 +585,9 @@ public class PostverordnungenApp extends Application {
 
         MenuItem miHilfeBearbeiten = new MenuItem("Hilfe bearbeiten");
         miHilfeBearbeiten.setOnAction(e -> {
+            if (!schreibenErlaubt(Schreibeinstieg.HILFE_BEARBEITEN)) {
+                return;
+            }
             Stage stage = (Stage) menuBar.getScene().getWindow();
             HilfeEditorDialog.show(stage);
         });
@@ -599,6 +631,23 @@ public class PostverordnungenApp extends Application {
         menuStammdaten.getItems().add(miGebietLoeschen);
         menuStammdaten.getItems().add(new SeparatorMenuItem());
         menuStammdaten.getItems().add(miSeitenmappingBearbeiten);
+
+        // ORD-SEC-01: Schreibende Menüpunkte im aktuellen Betriebsmodus sperren.
+        sperreMenue(miBackupErstellen, Schreibeinstieg.DATENBANK_SICHERUNG);
+        sperreMenue(miEinstellungen, Schreibeinstieg.EINSTELLUNGEN_SPEICHERN);
+        sperreMenue(miOcrImport, Schreibeinstieg.OCR_IMPORT);
+        sperreMenue(miHilfeBearbeiten, Schreibeinstieg.HILFE_BEARBEITEN);
+        sperreMenue(miBandJahrAnlegen, Schreibeinstieg.BAND_ANLEGEN);
+        sperreMenue(miBandJahrLoeschen, Schreibeinstieg.BAND_LOESCHEN);
+        sperreMenue(mnuGebiet, Schreibeinstieg.GEBIET_ANLEGEN);
+        sperreMenue(miGebietUmbenennen, Schreibeinstieg.GEBIET_UMBENENNEN);
+        sperreMenue(miGebietLoeschen, Schreibeinstieg.GEBIET_LOESCHEN);
+        sperreMenue(miSeitenmappingBearbeiten, Schreibeinstieg.SEITENMAPPING_BEARBEITEN);
+
+        MenuItem miSicherheitsstatus = new MenuItem("Sicherheitsstatus...");
+        miSicherheitsstatus.setOnAction(e -> zeigeSicherheitsstatus());
+        menuDatei.getItems().add(0, miSicherheitsstatus);
+        menuDatei.getItems().add(1, new SeparatorMenuItem());
 
         menuBar.getMenus().addAll(
                 menuDatei,
@@ -1192,6 +1241,9 @@ public class PostverordnungenApp extends Application {
     }
 
     private void oeffneOcrDownloadDialog() {
+        if (!schreibenErlaubt(Schreibeinstieg.OCR_DOWNLOAD)) {
+            return;
+        }
 
         if (grundmappingLaeuft) {
             showAlert(
@@ -1353,6 +1405,9 @@ public class PostverordnungenApp extends Application {
     }
 
     private void oeffneBandJahrLoeschenDialog() {
+        if (!schreibenErlaubt(Schreibeinstieg.BAND_LOESCHEN)) {
+            return;
+        }
 
         Dialog<ButtonType> dialog = new Dialog<>();
         dialog.setTitle("Band/Jahr löschen");
@@ -1590,6 +1645,9 @@ public class PostverordnungenApp extends Application {
     }
 
     private void oeffneGebietLoeschenDialog() {
+        if (!schreibenErlaubt(Schreibeinstieg.GEBIET_LOESCHEN)) {
+            return;
+        }
 
         Dialog<ButtonType> dialog = new Dialog<>();
         dialog.setTitle("Gebiet löschen");
@@ -1673,6 +1731,9 @@ public class PostverordnungenApp extends Application {
     }
 
     private void oeffneGebietUmbenennenDialog() {
+        if (!schreibenErlaubt(Schreibeinstieg.GEBIET_UMBENENNEN)) {
+            return;
+        }
 
         Dialog<ButtonType> dialog = new Dialog<>();
         dialog.setTitle("Gebiet umbenennen");
@@ -1762,6 +1823,9 @@ public class PostverordnungenApp extends Application {
     }
 
     private void oeffneGebietDialog() {
+        if (!schreibenErlaubt(Schreibeinstieg.GEBIET_ANLEGEN)) {
+            return;
+        }
 
         Dialog<ButtonType> dialog = new Dialog<>();
         dialog.setTitle("Gebiet anlegen");
@@ -1853,7 +1917,22 @@ public class PostverordnungenApp extends Application {
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
 
-        HBox statusBar = new HBox(statusLabel, spacer, appInfoLabel);
+        // ORD-SEC-01: Deutliche, dauerhafte Modusanzeige
+        Label modusLabel = new Label(SicherheitsKontext.aktuell().modus().anzeige());
+        modusLabel.setId("betriebsmodusLabel");
+        modusLabel.setStyle("""
+            -fx-background-color: #7a1f1f;
+            -fx-text-fill: white;
+            -fx-font-weight: bold;
+            -fx-padding: 2 10 2 10;
+            -fx-background-radius: 3;
+            -fx-cursor: hand;
+        """);
+        modusLabel.setTooltip(new Tooltip(SicherheitsKontext.aktuell().modusAnzeige()
+                + " – Änderungen sind gesperrt. Klick: Sicherheitsstatus"));
+        modusLabel.setOnMouseClicked(e -> zeigeSicherheitsstatus());
+
+        HBox statusBar = new HBox(10, modusLabel, statusLabel, spacer, appInfoLabel);
         statusBar.setAlignment(Pos.CENTER_LEFT);
 
         statusBar.setStyle(STYLE_STATUS_BAR);
@@ -2520,6 +2599,10 @@ public class PostverordnungenApp extends Application {
         btnHeftEintragPdf.setDisable(true);
         btnHeftEintragAendern.setDisable(true);
 
+        // ORD-SEC-01: Erfassungsschaltflächen im aktuellen Betriebsmodus sperren
+        btnHeftErfassen.setDisable(istGesperrt(Schreibeinstieg.HEFT_ANLEGEN));
+        btnHeftEintragErfassen.setDisable(istGesperrt(Schreibeinstieg.HEFTEINTRAG_ANLEGEN));
+
         btnZoomIn.setOnAction(e -> {
             if (fitToWindow) {
                 zoomFactor = calculateFitZoom();
@@ -2626,6 +2709,9 @@ public class PostverordnungenApp extends Application {
     }
 
     private void heftLoeschen() {
+        if (!schreibenErlaubt(Schreibeinstieg.HEFT_LOESCHEN)) {
+            return;
+        }
 
         Heft heft = heftListView.getSelectionModel().getSelectedItem();
 
@@ -2816,13 +2902,19 @@ public class PostverordnungenApp extends Application {
                 new Tooltip("Extern erzeugten OCR-Text aus einer TXT-Datei übernehmen")
         );
 
+        btnOcrImportieren.setDisable(istGesperrt(Schreibeinstieg.OCR_IMPORT));
+
         btnOcrImportieren.setOnAction(e -> {
+
+            if (!schreibenErlaubt(Schreibeinstieg.OCR_IMPORT)) {
+                return;
+            }
 
             FileChooser fileChooser = new FileChooser();
             fileChooser.setTitle("OCR-TXT-Datei auswählen");
 
             File ocrOrdner =
-                    new File("D:\\Historische_PO_Daten\\OCR");
+                    new File(Config.getOcrPath());
 
             if (ocrOrdner.exists() && ocrOrdner.isDirectory()) {
                 fileChooser.setInitialDirectory(ocrOrdner);
@@ -2970,6 +3062,7 @@ public class PostverordnungenApp extends Application {
 
         Button btnOcrKorrigieren = new Button("Korrigierte Fassung bearbeiten...");
         btnOcrKorrigieren.setTooltip(new Tooltip("Korrigierte OCR-Fassung der aktuellen Seite bearbeiten"));
+        btnOcrKorrigieren.setDisable(istGesperrt(Schreibeinstieg.OCR_KORREKTUR_SPEICHERN));
 
         btnOcrTrefferZurueck = new Button("←");
         btnOcrTrefferWeiter = new Button("→");
@@ -3076,6 +3169,9 @@ public class PostverordnungenApp extends Application {
     }
 
     private void zeigeOcrKorrekturDialog(SeitenOCR ocr) {
+        if (!schreibenErlaubt(Schreibeinstieg.OCR_KORREKTUR_SPEICHERN)) {
+            return;
+        }
 
         if (ocr == null || ocr.getSeitenOCRID() <= 0) {
             zeigeStatusKurz("Keine OCR-Daten zum Bearbeiten vorhanden.");
@@ -3335,7 +3431,22 @@ public class PostverordnungenApp extends Application {
                         MappingStatus mappingStatus =
                                 pruefeMappingStatusFuerAktuellesBand();
 
-                        if (mappingStatus == MappingStatus.NICHT_VORHANDEN) {
+                        if (mappingStatus == MappingStatus.NICHT_VORHANDEN
+                                && istGesperrt(Schreibeinstieg.GRUNDMAPPING)) {
+
+                            // ORD-SEC-01: Kein automatisches Schreiben bei Bandauswahl im Modus NUR LESEN.
+                            SicherheitsKontext.aktuell().schreibSperre()
+                                    .protokolliereAbweisung(Schreibeinstieg.GRUNDMAPPING);
+                            zeigeStatusKurz(
+                                    bilder.size()
+                                            + " Bilder geladen: "
+                                            + anzeige
+                                            + " – Grundmapping fehlt (im Modus "
+                                            + SicherheitsKontext.aktuell().modus().anzeige()
+                                            + " nicht erstellt)"
+                            );
+
+                        } else if (mappingStatus == MappingStatus.NICHT_VORHANDEN) {
 
                             starteInitialMappingImHintergrund(
                                     bandId,
@@ -3574,7 +3685,8 @@ public class PostverordnungenApp extends Application {
         btnHeftEintragDrucken.setDisable(!heftEintragSelected);
         btnHeftEintragPdf.setDisable(!heftEintragSelected);
 
-        btnHeftEintragAendern.setDisable(!heftEintragSelected);
+        btnHeftEintragAendern.setDisable(!heftEintragSelected
+                || istGesperrt(Schreibeinstieg.HEFTEINTRAG_AENDERN));
         btnInhaltseinheiten.setDisable(!heftEintragSelected);
 
         boolean heftSelected =
@@ -3583,8 +3695,94 @@ public class PostverordnungenApp extends Application {
         btnHeftDrucken.setDisable(!heftSelected);
         btnHeftPdf.setDisable(!heftSelected);
 
-        btnHeftAendern.setDisable(!heftSelected);
-        btnHeftLoeschen.setDisable(!heftSelected);
+        btnHeftAendern.setDisable(!heftSelected || istGesperrt(Schreibeinstieg.HEFT_AENDERN));
+        btnHeftLoeschen.setDisable(!heftSelected || istGesperrt(Schreibeinstieg.HEFT_LOESCHEN));
+    }
+
+    // ---------------------------------------------------------------
+    // ORD-SEC-01: Anbindung an den Ordinata Security Core
+    // ---------------------------------------------------------------
+
+    /**
+     * Prüft einen Schreibeinstieg. Ist er gesperrt, wird die Abweisung protokolliert,
+     * ein Hinweis gezeigt und false geliefert. Es werden keine Daten verändert.
+     */
+    private boolean schreibenErlaubt(Schreibeinstieg einstieg) {
+        SchreibSperre sperre = SicherheitsKontext.aktuell().schreibSperre();
+        if (sperre.istErlaubt(einstieg)) {
+            return true;
+        }
+        sperre.protokolliereAbweisung(einstieg);
+        Alert alert = new Alert(Alert.AlertType.INFORMATION);
+        alert.setTitle("Schreibsperre");
+        alert.setHeaderText("Betriebsmodus " + SicherheitsKontext.aktuell().modus().anzeige());
+        alert.setContentText(sperre.meldung(einstieg));
+        alert.showAndWait();
+        return false;
+    }
+
+    private static boolean istGesperrt(Schreibeinstieg einstieg) {
+        return !Schreibschutz.istErlaubt(einstieg);
+    }
+
+    private static void sperreMenue(MenuItem item, Schreibeinstieg einstieg) {
+        if (istGesperrt(einstieg)) {
+            item.setDisable(true);
+        }
+    }
+
+    private void zeigeSicherheitsstatus() {
+        SicherheitsKontext k = SicherheitsKontext.aktuell();
+        SicherheitsKonfiguration c = k.konfiguration();
+        String protokoll = k.protokoll().istVerfuegbar()
+                ? k.protokoll().aktuelleDatei().toString()
+                : "NICHT VERFÜGBAR (" + k.protokoll().grundNichtVerfuegbar() + ")";
+
+        String text = "Betriebsmodus: " + k.modus().anzeige() + "\n"
+                + "Server: " + k.identitaet().servername() + "\n"
+                + "Datenbank: " + k.identitaet().datenbank()
+                + " (database_guid " + k.identitaet().datenbankGuid() + ")\n"
+                + "Anmeldung: " + k.identitaet().anmeldung() + "\n"
+                + "Konfiguration: " + c.quelle() + "\n"
+                + "Bildwurzel (nur lesen): " + c.bilderWurzel() + "\n"
+                + "OCR-Wurzel (nur lesen): " + c.ocrWurzel() + "\n"
+                + "Exportordner: " + c.exportWurzel() + "\n"
+                + "Sicherheitsprotokoll: " + protokoll + "\n"
+                + "Netzzugriff: " + (k.netzWaechter().istErlaubt() ? "erlaubt" : "gesperrt") + "\n\n"
+                + "Hinweis: Der Anwendungsschutz ersetzt keine Dateirechte des Betriebssystems.";
+
+        Alert alert = new Alert(Alert.AlertType.INFORMATION);
+        alert.setTitle("Sicherheitsstatus");
+        alert.setHeaderText("Ordinata Security Core");
+        alert.setContentText(text);
+        alert.getDialogPane().setMinWidth(620);
+        alert.showAndWait();
+    }
+
+    /**
+     * Zeigt Sperren des Security Core, die als ungefangene Ausnahme ankommen, als Hinweis an.
+     * Alle übrigen Fehler werden wie bisher ausgegeben (Fehlerstrategie folgt in SEC-02).
+     */
+    private static void installiereFehlerbehandlung() {
+        Thread.setDefaultUncaughtExceptionHandler((thread, fehler) -> {
+            SicherheitsAusnahme sa = SicherheitsAusnahme.findeIn(fehler);
+            if (sa == null) {
+                fehler.printStackTrace();
+                return;
+            }
+            Runnable anzeigen = () -> {
+                Alert alert = new Alert(Alert.AlertType.WARNING);
+                alert.setTitle("Ordinata Security Core");
+                alert.setHeaderText("Vorgang abgebrochen – es wurden keine Daten verändert");
+                alert.setContentText(sa.getMessage());
+                alert.show();
+            };
+            if (Platform.isFxApplicationThread()) {
+                anzeigen.run();
+            } else {
+                Platform.runLater(anzeigen);
+            }
+        });
     }
 
     private void showAlert(String titel, String text) {
@@ -3608,6 +3806,13 @@ public class PostverordnungenApp extends Application {
 
     private void backupErstellen() {
 
+        // ORD-SEC-01: App-Backup während der Entwicklungsphase deaktiviert (V3, Entscheidung 5).
+        if (!schreibenErlaubt(Schreibeinstieg.DATENBANK_SICHERUNG)) {
+            return;
+        }
+
+        String datenbankName = SicherheitsKontext.aktuell().konfiguration().datenbankName();
+
         try {
 
             Connection conn = DatabaseConnection.getConnection();
@@ -3629,12 +3834,12 @@ public class PostverordnungenApp extends Application {
 
             String backupPfad =
                     backupRoot +
-                            "\\QuellenDB_" +
+                            "\\" + datenbankName + "_" +
                             zeitstempel +
                             ".bak";
 
             String sql =
-                    "BACKUP DATABASE QuellenDB TO DISK = '" +
+                    "BACKUP DATABASE " + datenbankName + " TO DISK = '" +
                             backupPfad +
                             "' WITH INIT";
 
@@ -4512,6 +4717,9 @@ public class PostverordnungenApp extends Application {
     //  ****************************************************************************************
 
     private void oeffneSeitenmappingDialog() {
+        if (!schreibenErlaubt(Schreibeinstieg.SEITENMAPPING_BEARBEITEN)) {
+            return;
+        }
 
         if (aktuellesGebiet == null || aktuellesGebiet.isBlank()
                 || aktuellesBand == null || aktuellesBand.isBlank()) {
@@ -5243,6 +5451,9 @@ public class PostverordnungenApp extends Application {
     }
 
     private void oeffneHeftEintragDialog() {
+        if (!schreibenErlaubt(Schreibeinstieg.HEFTEINTRAG_ANLEGEN)) {
+            return;
+        }
 
         Heft aktuellesHeft = heftListView.getSelectionModel().getSelectedItem();
 
@@ -5391,6 +5602,9 @@ public class PostverordnungenApp extends Application {
     }
 
     private void oeffneHeftEintragDialog(HeftEintrag eintrag) {
+        if (!schreibenErlaubt(Schreibeinstieg.HEFTEINTRAG_AENDERN)) {
+            return;
+        }
 
         Dialog<ButtonType> dialog = new Dialog<>();
         dialog.setTitle("HeftEintrag ändern");
@@ -5583,6 +5797,9 @@ public class PostverordnungenApp extends Application {
     }
 
        private void oeffneHeftDialog(HeftEingabe eingabe) {
+        if (!schreibenErlaubt(eingabe == null ? Schreibeinstieg.HEFT_ANLEGEN : Schreibeinstieg.HEFT_AENDERN)) {
+            return;
+        }
 
         boolean istAendern = eingabe != null;
 
@@ -6064,6 +6281,9 @@ public class PostverordnungenApp extends Application {
     }
 
     private void oeffneBandJahrDialog() {
+        if (!schreibenErlaubt(Schreibeinstieg.BAND_ANLEGEN)) {
+            return;
+        }
 
         Dialog<ButtonType> dialog = new Dialog<>();
         dialog.setTitle("Band/Jahr anlegen");
@@ -6568,6 +6788,9 @@ public class PostverordnungenApp extends Application {
     }
 
     private void oeffneEinstellungenDialog() {
+        if (!schreibenErlaubt(Schreibeinstieg.EINSTELLUNGEN_SPEICHERN)) {
+            return;
+        }
 
         Dialog<Void> dialog = new Dialog<>();
         dialog.setTitle("Einstellungen");

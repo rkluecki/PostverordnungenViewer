@@ -1,5 +1,6 @@
 package de.kluecki.db.repository;
 
+import de.kluecki.ordinata.security.LeseAbfrage;
 import de.kluecki.db.DatabaseConnection;
 import de.kluecki.db.InhaltTabellenEintrag;
 import de.kluecki.db.model.Inhaltstyp;
@@ -21,6 +22,8 @@ public class InhaltseinheitRepository {
             Integer seiteBis,
             String bemerkung
     ) {
+        de.kluecki.ordinata.security.Schreibschutz.pruefe(
+                de.kluecki.ordinata.security.Schreibeinstieg.INHALT_ANLEGEN);
         String sql = """
             INSERT INTO Inhaltseinheit
             (HeftEintragID, LfdNr, Ueberschrift, InhaltstypID, SeiteVon, SeiteBis, Bemerkung, IstUnsicher, ErstelltAm)
@@ -53,7 +56,7 @@ public class InhaltseinheitRepository {
 
     public Integer findInhaltstypIdByName(String name) {
 
-        String sql = "SELECT InhaltstypID FROM Inhaltstyp WHERE Bezeichnung = ?";
+        String sql = LeseAbfrage.INHALTSTYP_ID_NACH_BEZEICHNUNG.sql();
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -77,24 +80,7 @@ public class InhaltseinheitRepository {
 
         List<InhaltTabellenEintrag> liste = new ArrayList<>();
 
-        String sql = """
-           SELECT ie.LfdNr,
-                  ie.Ueberschrift,
-                  ie.SeiteVon,
-                  ie.SeiteBis,
-                  ie.InhaltstypID,
-                  it.Bezeichnung AS Typ,
-                  ie.Bemerkung,
-                  qBand.Region AS Gebiet,
-                  qBand.Jahr AS BandJahr
-         FROM Inhaltseinheit ie
-         INNER JOIN HeftEintrag he ON ie.HeftEintragID = he.HeftEintragID
-         INNER JOIN Heft h ON he.HeftID = h.HeftID
-         INNER JOIN Quelle qBand ON h.BandID = qBand.QuelleID
-         LEFT JOIN Inhaltstyp it ON ie.InhaltstypID = it.InhaltstypID
-         WHERE ie.HeftEintragID = ?
-         ORDER BY ie.LfdNr
-""";
+        String sql = LeseAbfrage.INHALTSEINHEIT_NACH_HEFTEINTRAG.sql();
 
         try (Connection con = DatabaseConnection.getConnection();
              PreparedStatement ps = con.prepareStatement(sql)) {
@@ -146,6 +132,8 @@ public class InhaltseinheitRepository {
     }
 
     public void deleteByHeftEintragIdUndLfdNr(int heftEintragId, int lfdNr) {
+        de.kluecki.ordinata.security.Schreibschutz.pruefe(
+                de.kluecki.ordinata.security.Schreibeinstieg.INHALT_LOESCHEN);
 
         String sql = """
         DELETE FROM Inhaltseinheit
@@ -174,6 +162,8 @@ public class InhaltseinheitRepository {
             Integer seiteBis,
             String bemerkung
          ) {
+        de.kluecki.ordinata.security.Schreibschutz.pruefe(
+                de.kluecki.ordinata.security.Schreibeinstieg.INHALT_AENDERN);
 
         String sql = """
         UPDATE Inhaltseinheit

@@ -1,5 +1,6 @@
 package de.kluecki.ocr;
 
+import de.kluecki.ordinata.security.OcrGebietssuche;
 import de.kluecki.db.model.SeitenOCRSuchtreffer;
 import de.kluecki.db.repository.SeitenOCRRepository;
 import javafx.collections.FXCollections;
@@ -385,6 +386,23 @@ public class OcrSucheDialog {
             String suchbereich = cmbSuchbereich.getValue() != null
                     ? cmbSuchbereich.getValue()
                     : "aktueller Band";
+
+            // ORD-SEC-01a.2: Die Mehrwortsuche ist eine registrierte, endliche Abfrageform.
+            if ("aktuelles Gebiet".equals(suchbereich)
+                    && "enthält alle Wörter".equals(suchart)
+                    && suchbegriff.split("\\s+").length > OcrGebietssuche.MAX_SUCHWOERTER) {
+
+                Alert alert = new Alert(Alert.AlertType.WARNING);
+                alert.setTitle("OCR-Suche");
+                alert.setHeaderText("Zu viele Suchwörter");
+                alert.setContentText("Die Suche „enthält alle Wörter“ ist auf höchstens "
+                        + OcrGebietssuche.MAX_SUCHWOERTER + " Wörter begrenzt.");
+                alert.initOwner(dialog);
+                alert.showAndWait();
+
+                txtSuche.requestFocus();
+                return;
+            }
 
             List<SeitenOCRSuchtreffer> treffer;
 

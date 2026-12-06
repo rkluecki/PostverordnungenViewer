@@ -1,50 +1,51 @@
 package de.kluecki.db.config;
 
-import java.util.prefs.Preferences;
+import de.kluecki.ordinata.security.SicherheitsAusnahme;
+import de.kluecki.ordinata.security.Schreibeinstieg;
+import de.kluecki.ordinata.security.Schreibschutz;
+import de.kluecki.ordinata.security.SicherheitsKontext;
 
+/**
+ * Pfadkonfiguration der Anwendung.
+ *
+ * <p>Seit ORD-SEC-01 stammen alle Pfade ausschliesslich aus der externen,
+ * geprueften Sicherheitskonfiguration. Es gibt keine fest hinterlegten
+ * Standardpfade und keinen Rueckfall auf Java Preferences mehr; fruehere
+ * Preferences-Werte werden beim Start nur noch lesend verglichen.</p>
+ */
 public class Config {
 
-    private static final String KEY_IMAGE_ROOT_PATH = "imageRootPath";
-    private static final String KEY_BACKUP_PATH = "backupPath";
-
-    private static final String DEFAULT_IMAGE_ROOT_PATH =
-            "D:\\Historische_PO_Daten\\Verordnungen";
-
-    private static final String DEFAULT_BACKUP_PATH =
-            "D:\\Historische_PO_Daten\\Backup\\Ordinata";
-
-    private static final Preferences PREFS =
-            Preferences.userNodeForPackage(Config.class);
+    private Config() {
+    }
 
     public static String getImageRootPath() {
-        return PREFS.get(KEY_IMAGE_ROOT_PATH, DEFAULT_IMAGE_ROOT_PATH);
+        return SicherheitsKontext.aktuell().konfiguration().bilderWurzel().toString();
     }
 
-    public static void setImageRootPath(String path) {
-        if (path == null || path.isBlank()) {
-            return;
-        }
-
-        PREFS.put(KEY_IMAGE_ROOT_PATH, path.trim());
+    public static String getOcrPath() {
+        return SicherheitsKontext.aktuell().konfiguration().ocrWurzel().toString();
     }
 
-    public static String getDefaultImageRootPath() {
-        return DEFAULT_IMAGE_ROOT_PATH;
+    public static String getExportPath() {
+        return SicherheitsKontext.aktuell().konfiguration().exportWurzel().toString();
     }
 
+    /**
+     * Das App-Backup ist waehrend der Entwicklungsphase deaktiviert (ORD-QUAL-02d V3,
+     * Entscheidung 5). Es gibt daher keinen konfigurierten Backup-Pfad.
+     */
     public static String getBackupPath() {
-        return PREFS.get(KEY_BACKUP_PATH, DEFAULT_BACKUP_PATH);
+        Schreibschutz.pruefe(Schreibeinstieg.DATENBANK_SICHERUNG);
+        throw new SicherheitsAusnahme(SicherheitsAusnahme.Art.KONFIGURATION, "Kein Backup-Pfad konfiguriert.");
     }
 
+    /** Einstellungen werden ueber die externe Konfiguration verwaltet, nicht mehr in der Anwendung. */
+    public static void setImageRootPath(String path) {
+        Schreibschutz.pruefe(Schreibeinstieg.EINSTELLUNGEN_SPEICHERN);
+    }
+
+    /** Einstellungen werden ueber die externe Konfiguration verwaltet, nicht mehr in der Anwendung. */
     public static void setBackupPath(String path) {
-        if (path == null || path.isBlank()) {
-            return;
-        }
-
-        PREFS.put(KEY_BACKUP_PATH, path.trim());
-    }
-
-    public static String getDefaultBackupPath() {
-        return DEFAULT_BACKUP_PATH;
+        Schreibschutz.pruefe(Schreibeinstieg.EINSTELLUNGEN_SPEICHERN);
     }
 }

@@ -1,0 +1,200 @@
+package de.kluecki.ordinata.security;
+
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * S18: Quelltextregeln, die den Security Core dauerhaft wirksam halten.
+ * Ein Verstoss laesst den Build fehlschlagen.
+ */
+class ArchitekturTest {
+
+    private static final Path QUELLEN = Path.of("src/main/java");
+    private static final String CORE = "de/kluecki/ordinata/security/".replace('/', java.io.File.separatorChar);
+    private static final Map<Path, String> DATEIEN = new LinkedHashMap<>();
+
+    @BeforeAll
+    static void lesen() throws IOException {
+        try (Stream<Path> s = Files.walk(QUELLEN)) {
+            for (Path p : s.filter(x -> x.toString().endsWith(".java")).toList()) {
+                DATEIEN.put(p, Files.readString(p, StandardCharsets.UTF_8));
+            }
+        }
+        assertTrue(DATEIEN.size() > 50, "Quellen nicht gefunden");
+    }
+
+    private static boolean imCore(Path p) {
+        return p.toString().contains(CORE);
+    }
+
+    private static List<String> literale(String code) {
+        List<String> l = new ArrayList<>();
+        Matcher m = Pattern.compile("\"(?:[^\"\\\\\\n]|\\\\.)*\"").matcher(code);
+        while (m.find()) {
+            l.add(m.group());
+        }
+        return l;
+    }
+
+    @Test
+    void nurDerCoreOeffnetDatenbankverbindungen() {
+        DATEIEN.forEach((p, c) -> {
+            if (!imCore(p)) {
+                assertFalse(c.contains("DriverManager"), "DriverManager ausserhalb des Core: " + p);
+            }
+        });
+    }
+
+    @Test
+    void keinFestEingetragenerDatenbanknameOderWindowsAnmeldung() {
+        DATEIEN.forEach((p, c) -> {
+            for (String l : literale(c)) {
+                assertFalse(l.contains("QuellenDB"), "Fester DB-Name in " + p + ": " + l);
+                if (!imCore(p)) {
+                    assertFalse(l.toLowerCase().contains("integratedsecurity"), "Windows-Anmeldung in " + p);
+                    assertFalse(l.toLowerCase().contains("jdbc:"), "JDBC-URL ausserhalb des Core: " + p);
+                }
+            }
+        });
+    }
+
+    @Test
+    void keineFestenLaufwerkspfade() {
+        Pattern laufwerk = Pattern.compile("\"[A-Za-z]:(\\\\\\\\|/)");
+        DATEIEN.forEach((p, c) -> assertFalse(laufwerk.matcher(c).find(), "Fester Laufwerkspfad in " + p));
+    }
+
+    @Test
+    void preferencesNurLesendImCore() {
+        DATEIEN.forEach((p, c) -> {
+            if (c.contains("java.util.prefs")) {
+                assertTrue(p.endsWith(Path.of("SicherheitsStart.java")), "Preferences ausserhalb des Startes: " + p);
+                assertFalse(Pattern.compile("\\.(put\\w*|remove|removeNode|clear|flush|sync)\\(").matcher(c).find(),
+                        "Schreibender Preferences-Zugriff in " + p);
+            }
+        });
+    }
+
+    @Test
+    void keineManuellenProduktivwerkzeugeImBuild() {
+        assertFalse(Files.exists(QUELLEN.resolve("de/kluecki/db/tools")), "db.tools gehoert nicht in src/main");
+    }
+
+    /** Jede Methode der Repository-Schicht, die schreibt, prueft zuerst den Schreibschutz. */
+    @Test
+    void jedeSchreibendeRepositoryMethodeIstGesperrt() {
+        Pattern kopf = Pattern.compile("(public|private|protected)\\s+[\\w<>\\[\\], ]+\\s+(\\w+)\\s*\\(");
+        List<String> verstoesse = new ArrayList<>();
+        int gepruefteMethoden = 0;
+        for (Map.Entry<Path, String> e : DATEIEN.entrySet()) {
+            if (!e.getKey().toString().contains("repository")) {
+                continue;
+            }
+            String c = e.getValue();
+            Matcher m = kopf.matcher(c);
+            while (m.find()) {
+                int start = c.indexOf('{', m.end());
+                if (start < 0) {
+                    continue;
+                }
+                int ende = blockEnde(c, start);
+                String rumpf = c.substring(start, ende);
+                // Schreibend sind auch Anweisungen ueber executeQuery (z. B. INSERT ... OUTPUT INSERTED).
+                boolean schreibt = rumpf.contains("executeUpdate") || rumpf.contains("executeBatch")
+                        || Pattern.compile("\\.execute\\(").matcher(rumpf).find()
+                        || Pattern.compile("(\"\"\"|\")\\s*(INSERT|UPDATE|DELETE|MERGE|IF\\s+EXISTS)\\b",
+                        Pattern.CASE_INSENSITIVE).matcher(rumpf).find();
+                if (!schreibt) {
+                    continue;
+                }
+                gepruefteMethoden++;
+                int sperre = rumpf.indexOf("Schreibschutz.pruefe(");
+                int ersteTry = rumpf.indexOf("try");
+                if (sperre < 0 || (ersteTry >= 0 && sperre > ersteTry)) {
+                    verstoesse.add(e.getKey().getFileName() + "#" + m.group(2));
+                }
+            }
+        }
+        assertEquals(33, gepruefteMethoden, "Anzahl schreibender Repository-Methoden hat sich geaendert - "
+                + "neue Methoden in Schreibeinstieg eintragen und absichern");
+        assertTrue(verstoesse.isEmpty(), "Ohne vorgelagerten Schreibschutz: " + verstoesse);
+    }
+
+    /** Dateisystem-Schreibzugriffe nur an bekannten, abgesicherten Stellen. */
+    @Test
+    void dateisystemSchreibzugriffeNurAnBekanntenStellen() {
+        Pattern schreiben = Pattern.compile("\\.mkdirs?\\(|\\.renameTo\\(|\\.delete\\(\\)|Files\\.(write\\w*|delete\\w*|move|copy|createDirector\\w*)\\("
+                + "|\\.save\\(|new FileOutputStream|new FileWriter|ImageIO\\.write");
+        Map<String, Integer> erlaubt = Map.of(
+                "PostverordnungenApp.java", 6,   // Gebiet/Band anlegen, loeschen, umbenennen - alle hinter Schreibschutz
+                "PrintPdfService.java", 2,        // PDF-Ausgabe - nur nach Pfadpruefung
+                "Sicherheitsprotokoll.java", 1);  // Protokoll
+        DATEIEN.forEach((p, c) -> {
+            Matcher m = schreiben.matcher(c);
+            int anzahl = 0;
+            while (m.find()) {
+                anzahl++;
+            }
+            String name = p.getFileName().toString();
+            assertEquals(erlaubt.getOrDefault(name, 0), anzahl, "Dateisystem-Schreibzugriffe in " + p);
+        });
+    }
+
+    @Test
+    void keineKonfigurationsOderZugangsdatenImRepository() throws IOException {
+        Path wurzel = Path.of("").toAbsolutePath();
+        try (Stream<Path> s = Files.walk(wurzel)) {
+            List<Path> funde = s.filter(Files::isRegularFile)
+                    .filter(p -> !p.toString().contains(java.io.File.separator + "target" + java.io.File.separator))
+                    .filter(p -> !p.toString().contains(java.io.File.separator + ".git" + java.io.File.separator))
+                    .filter(p -> {
+                        String n = p.getFileName().toString().toLowerCase();
+                        return n.equals("ordinata.properties") || n.endsWith(".credentials")
+                                || n.endsWith(".kennwort") || n.endsWith(".passwort");
+                    })
+                    .toList();
+            assertTrue(funde.isEmpty(), "Konfigurations-/Zugangsdateien im Repository: " + funde);
+        }
+    }
+
+    private static int blockEnde(String c, int start) {
+        int tiefe = 0;
+        boolean inText = false;
+        for (int i = start; i < c.length(); i++) {
+            if (c.startsWith("\"\"\"", i)) {
+                inText = !inText;
+                i += 2;
+                continue;
+            }
+            if (inText) {
+                continue;
+            }
+            char z = c.charAt(i);
+            if (z == '{') {
+                tiefe++;
+            } else if (z == '}') {
+                tiefe--;
+                if (tiefe == 0) {
+                    return i + 1;
+                }
+            }
+        }
+        return c.length();
+    }
+}

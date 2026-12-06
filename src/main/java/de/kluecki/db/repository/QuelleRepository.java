@@ -1,5 +1,6 @@
 package de.kluecki.db.repository;
 
+import de.kluecki.ordinata.security.LeseAbfrage;
 import java.sql.*;
 import java.util.ArrayList;
 import java.util.List;
@@ -13,15 +14,11 @@ public class QuelleRepository {
     public List<Quelle> findAll() {
         List<Quelle> quellen = new ArrayList<>();
 
-        String sql = """
-        SELECT QuelleID, ParentQuelleID, QuelleTypID, EbeneTyp, Titel, SeiteVon, SeiteBis
-        FROM Quelle
-        ORDER BY QuelleID
-        """;
+        String sql = LeseAbfrage.QUELLE_ALLE.sql();
 
         try (Connection conn = DatabaseConnection.getConnection();
-             Statement stmt = conn.createStatement();
-             ResultSet rs = stmt.executeQuery(sql)) {
+             PreparedStatement stmt = conn.prepareStatement(sql);
+             ResultSet rs = stmt.executeQuery()) {
 
             while (rs.next()) {
                 int quelleID = rs.getInt("QuelleID");
@@ -57,24 +54,9 @@ public class QuelleRepository {
         boolean istZeitraum = band != null && band.matches("\\d{4}-\\d{4}");
 
         if (istZeitraum) {
-            sql = """
-        SELECT TOP 1 QuelleID
-        FROM Quelle
-        WHERE EbeneTyp = 'BAND'
-          AND Land = ?
-          AND JahrVon = ?
-          AND JahrBis = ?
-        ORDER BY QuelleID
-        """;
+            sql = LeseAbfrage.BAND_ID_NACH_ZEITRAUM.sql();
         } else {
-            sql = """
-        SELECT TOP 1 QuelleID
-        FROM Quelle
-        WHERE EbeneTyp = 'BAND'
-          AND Land = ?
-          AND Jahr = ?
-        ORDER BY QuelleID
-        """;
+            sql = LeseAbfrage.BAND_ID_NACH_JAHR.sql();
         }
 
         try (Connection conn = DatabaseConnection.getConnection();
@@ -110,26 +92,9 @@ public class QuelleRepository {
                 band != null && band.matches("\\d{4}-\\d{4}");
 
         if (istZeitraum) {
-            sql = """
-            SELECT TOP 1 QuelleID
-            FROM Quelle
-            WHERE EbeneTyp = 'BAND'
-              AND ParentQuelleID IS NULL
-              AND Land = ?
-              AND JahrVon = ?
-              AND JahrBis = ?
-            ORDER BY QuelleID
-            """;
+            sql = LeseAbfrage.HAUPTBAND_ID_NACH_ZEITRAUM.sql();
         } else {
-            sql = """
-            SELECT TOP 1 QuelleID
-            FROM Quelle
-            WHERE EbeneTyp = 'BAND'
-              AND ParentQuelleID IS NULL
-              AND Land = ?
-              AND Jahr = ?
-            ORDER BY QuelleID
-            """;
+            sql = LeseAbfrage.HAUPTBAND_ID_NACH_JAHR.sql();
         }
 
         try (Connection conn = DatabaseConnection.getConnection();
@@ -162,15 +127,7 @@ public class QuelleRepository {
     public List<String> findBandTitelByGebiet(String gebiet) {
         List<String> liste = new ArrayList<>();
 
-        String sql = """
-            SELECT Jahr, JahrVon, JahrBis
-            FROM Quelle
-            WHERE EbeneTyp = 'BAND'
-              AND ParentQuelleID IS NULL
-              AND Land = ?
-              AND Jahr IS NOT NULL
-            ORDER BY Jahr
-            """;
+        String sql = LeseAbfrage.HAUPTBAND_JAHRE_IM_GEBIET.sql();
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
@@ -208,26 +165,7 @@ public class QuelleRepository {
 
         List<BandNavigationEintrag> liste = new ArrayList<>();
 
-        String sql = """
-        SELECT
-            QuelleID,
-            ParentQuelleID,
-            Jahr,
-            Titel,
-            BandOrdner
-        FROM Quelle
-        WHERE EbeneTyp = 'BAND'
-          AND Land = ?
-          AND Jahr IS NOT NULL
-        ORDER BY
-            Jahr,
-            CASE
-                WHEN ParentQuelleID IS NULL THEN 0
-                ELSE 1
-            END,
-            Titel,
-            QuelleID
-        """;
+        String sql = LeseAbfrage.BAND_NAVIGATION_IM_GEBIET.sql();
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
@@ -270,20 +208,7 @@ public class QuelleRepository {
 
         List<BandNavigationEintrag> liste = new ArrayList<>();
 
-        String sql = """
-            SELECT
-                QuelleID,
-                ParentQuelleID,
-                Jahr,
-                Titel,
-                BandOrdner
-            FROM Quelle
-            WHERE EbeneTyp = 'BAND'
-              AND ParentQuelleID IS NULL
-              AND Land = ?
-              AND Jahr IS NOT NULL
-            ORDER BY Jahr, QuelleID
-            """;
+        String sql = LeseAbfrage.HAUPTBAENDE_IM_GEBIET.sql();
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
@@ -324,18 +249,7 @@ public class QuelleRepository {
 
         List<BandNavigationEintrag> liste = new ArrayList<>();
 
-        String sql = """
-        SELECT
-            QuelleID,
-            ParentQuelleID,
-            Jahr,
-            Titel,
-            BandOrdner
-        FROM Quelle
-        WHERE EbeneTyp = 'BAND'
-          AND ParentQuelleID = ?
-        ORDER BY Titel, QuelleID
-        """;
+        String sql = LeseAbfrage.UNTERBAENDE_ZU_BAND.sql();
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
@@ -376,13 +290,7 @@ public class QuelleRepository {
 
         List<String> liste = new ArrayList<>();
 
-        String sql = """
-            SELECT Titel
-            FROM Quelle
-            WHERE EbeneTyp = 'BAND'
-              AND ParentQuelleID = ?
-            ORDER BY Titel
-            """;
+        String sql = LeseAbfrage.UNTERBAND_TITEL_ZU_BAND.sql();
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
@@ -404,12 +312,7 @@ public class QuelleRepository {
 
     public boolean hatUnterbaende(int parentQuelleId) {
 
-        String sql = """
-            SELECT COUNT(*)
-            FROM Quelle
-            WHERE EbeneTyp = 'BAND'
-              AND ParentQuelleID = ?
-            """;
+        String sql = LeseAbfrage.UNTERBAND_ANZAHL_ZU_BAND.sql();
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
@@ -438,13 +341,7 @@ public class QuelleRepository {
             int parentQuelleId,
             String titel) {
 
-        String sql = """
-        SELECT COUNT(*)
-        FROM Quelle
-        WHERE EbeneTyp = 'BAND'
-          AND ParentQuelleID = ?
-          AND LOWER(Titel) = LOWER(?)
-        """;
+        String sql = LeseAbfrage.UNTERBAND_ANZAHL_NACH_TITEL.sql();
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
@@ -471,6 +368,8 @@ public class QuelleRepository {
     }
 
     public void insertBand(String gebiet, int jahr) {
+        de.kluecki.ordinata.security.Schreibschutz.pruefe(
+                de.kluecki.ordinata.security.Schreibeinstieg.BAND_ANLEGEN);
         String sql = """
             INSERT INTO Quelle (QuelleTypID, StatusID, EbeneTyp, Jahr, Titel, Land)
             VALUES (1, 1, 'BAND', ?, ?, ?)
@@ -497,6 +396,8 @@ public class QuelleRepository {
             int jahr,
             String titel,
             String bandOrdner) {
+        de.kluecki.ordinata.security.Schreibschutz.pruefe(
+                de.kluecki.ordinata.security.Schreibeinstieg.UNTERBAND_ANLEGEN);
 
         String sql = """
             INSERT INTO Quelle
@@ -553,13 +454,7 @@ public class QuelleRepository {
 
     public boolean bandExistiert(String gebiet, int jahr) {
 
-        String sql = """
-            SELECT COUNT(*)
-            FROM Quelle
-            WHERE EbeneTyp = 'BAND'
-            AND Land = ?
-            AND Jahr = ?
-            """;
+        String sql = LeseAbfrage.BAND_ANZAHL_NACH_JAHR.sql();
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
@@ -582,12 +477,7 @@ public class QuelleRepository {
 
     public boolean hatBaenderZuGebiet(String gebiet) {
 
-        String sql = """
-            SELECT COUNT(*)
-            FROM Quelle
-            WHERE EbeneTyp = 'BAND'
-              AND Land = ?
-            """;
+        String sql = LeseAbfrage.BAND_ANZAHL_IM_GEBIET.sql();
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
@@ -608,6 +498,8 @@ public class QuelleRepository {
     }
 
     public void deleteBand(int bandID) throws SQLException {
+        de.kluecki.ordinata.security.Schreibschutz.pruefe(
+                de.kluecki.ordinata.security.Schreibeinstieg.BAND_LOESCHEN);
 
         String sql = """
         DELETE FROM dbo.Quelle

@@ -3,28 +3,25 @@
  *
  * Liefert Connection für alle Repository Klassen.
  *
- * Wichtig:
- * Änderungen hier wirken sich auf gesamte DB Schicht aus.
+ * Seit ORD-SEC-01 delegiert diese Klasse ausschliesslich an die
+ * VerbindungsFabrik des Ordinata Security Core. Es gibt keine fest
+ * hinterlegte Verbindung und keinen Rueckfall: Ohne geprueften Start
+ * (SicherheitsKontext) ist kein Datenbankzugriff moeglich.
  */
 
 package de.kluecki.db;
 
+import de.kluecki.ordinata.security.SicherheitsKontext;
+
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.SQLException;
 
 public class DatabaseConnection {
 
-    private static final String URL =
-            "jdbc:sqlserver://localhost:1433;" +
-                    "databaseName=QuellenDB;" +
-                    "encrypt=true;" +
-                    "trustServerCertificate=true;" +
-                    "integratedSecurity=true;" +
-                    "authenticationScheme=NativeAuthentication;";
+    private DatabaseConnection() {
+    }
 
     public static Connection getConnection() throws SQLException {
-        return DriverManager.getConnection(URL);
+        return SicherheitsKontext.aktuell().verbindungsFabrik().oeffne();
     }
 }
-
