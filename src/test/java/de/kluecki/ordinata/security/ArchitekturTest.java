@@ -143,7 +143,8 @@ class ArchitekturTest {
                 + "|\\.save\\(|new FileOutputStream|new FileWriter|ImageIO\\.write");
         Map<String, Integer> erlaubt = Map.of(
                 "PostverordnungenApp.java", 6,   // Gebiet/Band anlegen, loeschen, umbenennen - alle hinter Schreibschutz
-                "PrintPdfService.java", 2,        // PDF-Ausgabe - nur nach Pfadpruefung
+                "PrintPdfService.java", 3,        // PDF-Ausgabe nur nach Pfadpruefung: Teildatei speichern,
+                                                  // auf das geprueftes Ziel umbenennen, bei Fehler loeschen
                 "Sicherheitsprotokoll.java", 1);  // Protokoll
         DATEIEN.forEach((p, c) -> {
             Matcher m = schreiben.matcher(c);

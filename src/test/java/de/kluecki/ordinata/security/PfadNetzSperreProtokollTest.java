@@ -72,6 +72,22 @@ class PfadNetzSperreProtokollTest {
         assertThrows(SicherheitsAusnahme.class, () -> waechter(t).pruefeWurzeln());
     }
 
+    /** ORD-SEC-01b: Der Protokollordner ist kein Ausgabeziel; Export und Protokoll muessen getrennt sein. */
+    @Test
+    void protokollordnerIstKeinAusgabezielUndNichtImExport() throws Exception {
+        TestKonfiguration t = new TestKonfiguration(tmp);
+        SicherheitsAusnahme e = assertThrows(SicherheitsAusnahme.class,
+                () -> waechter(t).pruefeSchreibziel(t.protokoll.resolve("protokoll.pdf")));
+        assertEquals(SicherheitsAusnahme.Art.PFAD, e.art());
+        assertDoesNotThrow(() -> waechter(t).pruefeWurzeln());
+
+        Path imExport = Files.createDirectories(t.export.resolve("protokoll"));
+        t.setze("pfad.protokoll", TestKonfiguration.slash(imExport));
+        PfadWaechter w = new PfadWaechter(t.lade(), null);
+        assertThrows(SicherheitsAusnahme.class, w::pruefeWurzeln);
+        assertThrows(SicherheitsAusnahme.class, () -> w.pruefeSchreibziel(imExport.resolve("x.pdf")));
+    }
+
     @Test
     void netzzugriffIstOhneFreigabeGesperrt() {
         NetzWaechter w = new NetzWaechter(false, null);

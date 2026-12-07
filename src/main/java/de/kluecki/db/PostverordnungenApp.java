@@ -3640,12 +3640,20 @@ public class PostverordnungenApp extends Application {
         String jahr = aktuellesBand != null ? aktuellesBand : "";
         String typ = "Seite " + (aktuellerBildIndex >= 0 ? (aktuellerBildIndex + 1) : "-");
 
+        // PDF-Vorschlag: Gebiet, Band/Jahr und historische Seite laut Mapping (nicht die Bildposition)
+        String logisch = ermittleLogischeSeiteZumAktuellenBild();
+        String pdfVorschlag = (aktuellesGebiet != null && aktuellesBand != null)
+                ? PrintPdfService.vorschlagsname(aktuellesGebiet, aktuellesBand,
+                        PrintPdfService.seitenangabe(logisch, logisch), null)
+                : null;
+
         DocumentViewerWindow.open(
                 currentImage,
                 titel,
                 quelle,
                 jahr,
-                typ
+                typ,
+                pdfVorschlag
         );
     }
 
@@ -4340,6 +4348,24 @@ public class PostverordnungenApp extends Application {
         );
     }
 
+    /**
+     * Historische Seitenangabe fuer PDF-Dateinamen: Bildpositionen (1-basiert, wie SeiteVon/SeiteBis)
+     * werden ueber das Seitenmapping in logische Seiten umgesetzt. Fehlt eine Zuordnung: null.
+     */
+    private String logischeSeitenangabe(Integer bildVon, Integer bildBis) {
+        if (aktuellesGebiet == null || aktuellesBand == null || bildVon == null || bildBis == null
+                || bildVon < 1 || bildBis < 1) {
+            return null;
+        }
+        int bandId = ermittleBandId(aktuellesGebiet, aktuellesBand);
+        if (bandId <= 0) {
+            return null;
+        }
+        return PrintPdfService.seitenangabe(
+                seitenMappingRepository.findLogischeSeiteByBandIdAndBildIndex(bandId, bildVon),
+                seitenMappingRepository.findLogischeSeiteByBandIdAndBildIndex(bandId, bildBis));
+    }
+
     private void exportSelectedInhaltToPdf() {
 
         InhaltTabellenEintrag selected =
@@ -4356,7 +4382,8 @@ public class PostverordnungenApp extends Application {
                 aktuellesBand,
                 selected.getSeiteVon(),
                 selected.getSeiteBis(),
-                selected.getTitel()
+                selected.getTitel(),
+                logischeSeitenangabe(selected.getSeiteVon(), selected.getSeiteBis())
         );
     }
 
@@ -4377,7 +4404,8 @@ public class PostverordnungenApp extends Application {
                 aktuellesBand,
                 selected.getSeiteVon(),
                 selected.getSeiteBis(),
-                "Heft " + selected.getHeftNummer()
+                "Heft " + selected.getHeftNummer(),
+                logischeSeitenangabe(selected.getSeiteVon(), selected.getSeiteBis())
         );
 
     }
@@ -4399,7 +4427,8 @@ public class PostverordnungenApp extends Application {
                 aktuellesBand,
                 selected.getSeiteVon(),
                 selected.getSeiteBis(),
-                selected.getTitel()
+                selected.getTitel(),
+                logischeSeitenangabe(selected.getSeiteVon(), selected.getSeiteBis())
         );
 
     }

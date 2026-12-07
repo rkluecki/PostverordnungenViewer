@@ -19,6 +19,11 @@ import java.util.Optional;
 public class DocumentViewerWindow {
 
     public static void open(Image image, String titel, String quelle, String jahr, String typ) {
+        open(image, titel, quelle, jahr, typ, null);
+    }
+
+    /** @param pdfVorschlag vorgeschlagener PDF-Dateiname (ohne Endung); null = aus dem Titel */
+    public static void open(Image image, String titel, String quelle, String jahr, String typ, String pdfVorschlag) {
 
         Stage stage = new Stage();
         stage.setTitle("Dokumentansicht");
@@ -279,7 +284,7 @@ public class DocumentViewerWindow {
                     de.kluecki.db.config.Config.getImageRootPath(),
                     (gebiet, bandJahr, seite) -> null
             );
-            service.exportSinglePageToPdf(image, titel);
+            service.exportSinglePageToPdf(image, pdfVorschlag != null ? pdfVorschlag : titel);
         });
 
         scrollPane.viewportBoundsProperty().addListener((obs, oldBounds, newBounds) -> {

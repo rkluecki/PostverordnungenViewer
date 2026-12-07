@@ -56,6 +56,12 @@ public final class PfadWaechter {
                 throw pfad("Schreibordner " + schreib + " ueberschneidet sich mit Bild- oder OCR-Wurzel.");
             }
         }
+        // ORD-SEC-01b: Export- und Protokollordner getrennt, damit Ausgaben das Protokoll nicht ueberschreiben
+        Path exportPfad = Files.isDirectory(export) ? real(export) : export.toAbsolutePath().normalize();
+        Path protokollPfad = Files.isDirectory(protokoll) ? real(protokoll) : protokoll.toAbsolutePath().normalize();
+        if (ueberschneiden(exportPfad, protokollPfad)) {
+            throw pfad("Exportordner " + export + " ueberschneidet sich mit dem Protokollordner " + protokoll + ".");
+        }
         return warnungen;
     }
 
@@ -82,8 +88,12 @@ public final class PfadWaechter {
         if (unter(aufgeloest, real(bilder)) || (Files.isDirectory(ocr) && unter(aufgeloest, real(ocr)))) {
             throw verletzung("Schreibziel liegt im geschuetzten Bild- oder OCR-Bestand: " + roh);
         }
-        boolean erlaubt = (Files.isDirectory(export) && unter(aufgeloest, real(export)))
-                || (Files.isDirectory(protokoll) && unter(aufgeloest, real(protokoll)));
+        // ORD-SEC-01b: Ausgaben (PDF) nur in den Exportordner; der Protokollordner wird ausschliesslich
+        // vom Sicherheitsprotokoll beschrieben und ist kein Ausgabeziel.
+        if (Files.isDirectory(protokoll) && unter(aufgeloest, real(protokoll))) {
+            throw verletzung("Schreibziel liegt im Protokollordner: " + roh);
+        }
+        boolean erlaubt = Files.isDirectory(export) && unter(aufgeloest, real(export));
         if (!erlaubt) {
             throw verletzung("Schreibziel liegt ausserhalb des Exportordners (" + export + "): " + roh);
         }

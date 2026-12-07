@@ -73,7 +73,9 @@ public class PrintPdfService {
     }
 
     public void exportSinglePageToPdf(Image image, String titel) {
-
+        if (exportBereitsAktiv()) {
+            return;
+        }
         FileChooser fileChooser = new FileChooser();
         fileChooser.setTitle("Seite als PDF speichern");
         fileChooser.getExtensionFilters().add(
@@ -88,39 +90,181 @@ public class PrintPdfService {
             return;
         }
 
-        BufferedImage bufferedImage = SwingFXUtils.fromFXImage(image, null);
+        // ORD-SEC-01c: PDF-Erstellung im Hintergrund mit Fortschritt (keine Blockade der Oberflaeche)
+        starteExport(file, 1, i -> image);
+    }
 
-        try (PDDocument document = new PDDocument()) {
+    // ------------------------------------------------------------------------------------------
+    // ORD-SEC-01c: PDF-Erstellung im Hintergrund
+    // ------------------------------------------------------------------------------------------
 
-            PDPage page = new PDPage(PDRectangle.A4);
-            document.addPage(page);
+    /** Es laeuft hoechstens ein PDF-Export gleichzeitig. */
+    private static final java.util.concurrent.atomic.AtomicBoolean EXPORT_LAEUFT =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
 
-            PDImageXObject pdImage = LosslessFactory.createFromImage(document, bufferedImage);
+    /** Fortschrittsrueckmeldung je fertiggestellter Position (1-basiert). */
+    interface Fortschritt {
+        void melde(int erledigt, int gesamt);
+    }
 
-            float pageWidth = page.getMediaBox().getWidth();
-            float pageHeight = page.getMediaBox().getHeight();
+    /** Ergebnis eines vollstaendig geschriebenen PDFs. */
+    record ExportErgebnis(int seiten, int fehlendeBilder) {
+    }
 
-            float imageWidth = pdImage.getWidth();
-            float imageHeight = pdImage.getHeight();
+    /** Zeigt einen Hinweis, wenn bereits ein Export laeuft. */
+    private static boolean exportBereitsAktiv() {
+        if (!EXPORT_LAEUFT.get()) {
+            return false;
+        }
+        zeigeMeldung(Alert.AlertType.INFORMATION, "PDF-Export laeuft bereits",
+                "Bitte warten, bis der laufende PDF-Export beendet ist.");
+        return true;
+    }
 
-            float scale = Math.min(pageWidth / imageWidth, pageHeight / imageHeight);
-
-            float drawWidth = imageWidth * scale;
-            float drawHeight = imageHeight * scale;
-
-            float x = (pageWidth - drawWidth) / 2;
-            float y = (pageHeight - drawHeight) / 2;
-
-            try (var contentStream = new org.apache.pdfbox.pdmodel.PDPageContentStream(document, page)) {
-                contentStream.drawImage(pdImage, x, y, drawWidth, drawHeight);
+    /**
+     * Erstellt das PDF in einem Hintergrund-Task mit Fortschrittsdialog. Der Zielpfad ist bereits durch
+     * den Pfadschutz geprueft. Erfolg oder Fehler werden angezeigt; bei Fehler oder Abbruch bleibt keine
+     * (unvollstaendige) Zieldatei zurueck.
+     */
+    private static void starteExport(File ziel, int anzahl, java.util.function.IntFunction<Image> seitenbild) {
+        if (!EXPORT_LAEUFT.compareAndSet(false, true)) {
+            exportBereitsAktiv();
+            return;
+        }
+        javafx.concurrent.Task<ExportErgebnis> task = new javafx.concurrent.Task<>() {
+            @Override
+            protected ExportErgebnis call() throws Exception {
+                updateMessage("Vorbereitung ...");
+                return schreibePdfAtomar(ziel.toPath(), anzahl,
+                        i -> {
+                            Image bild = seitenbild.apply(i);
+                            return bild == null ? null : SwingFXUtils.fromFXImage(bild, null);
+                        },
+                        (erledigt, gesamt) -> {
+                            updateProgress(erledigt, gesamt);
+                            updateMessage("Seite " + erledigt + " von " + gesamt);
+                        },
+                        this::isCancelled);
             }
+        };
 
-            document.save(file);
+        javafx.scene.control.ProgressBar balken = new javafx.scene.control.ProgressBar();
+        balken.setPrefWidth(320);
+        balken.progressProperty().bind(task.progressProperty());
+        Label text = new Label();
+        text.textProperty().bind(task.messageProperty());
+        javafx.scene.control.Button abbrechen = new javafx.scene.control.Button("Abbrechen");
+        abbrechen.setOnAction(e -> task.cancel());
+        javafx.scene.layout.VBox inhalt = new javafx.scene.layout.VBox(10,
+                new Label("Ziel: " + ziel.getName()), balken, text, abbrechen);
+        inhalt.setPadding(new javafx.geometry.Insets(15));
+        javafx.stage.Stage dialog = new javafx.stage.Stage(StageStyle.UTILITY);
+        dialog.initModality(Modality.APPLICATION_MODAL);
+        dialog.setTitle("PDF wird erstellt");
+        dialog.setScene(new javafx.scene.Scene(inhalt));
+        dialog.setOnCloseRequest(e -> {
+            task.cancel();
+            e.consume();
+        });
 
-            System.out.println("PDF gespeichert: " + file.getAbsolutePath());
+        Runnable ende = () -> {
+            EXPORT_LAEUFT.set(false);
+            dialog.setOnCloseRequest(null);
+            dialog.close();
+        };
+        task.setOnSucceeded(e -> {
+            ende.run();
+            ExportErgebnis r = task.getValue();
+            zeigeMeldung(Alert.AlertType.INFORMATION, "PDF gespeichert",
+                    ziel.getAbsolutePath() + "\n" + r.seiten() + " Seite(n)"
+                            + (r.fehlendeBilder() > 0 ? ", " + r.fehlendeBilder()
+                            + " Seitenbild(er) nicht gefunden und ausgelassen" : ""));
+        });
+        task.setOnCancelled(e -> {
+            ende.run();
+            zeigeMeldung(Alert.AlertType.INFORMATION, "PDF-Export abgebrochen",
+                    "Es wurde keine PDF-Datei gespeichert.");
+        });
+        task.setOnFailed(e -> {
+            ende.run();
+            Throwable t = task.getException();
+            zeigeMeldung(Alert.AlertType.ERROR, "PDF-Export fehlgeschlagen",
+                    (t == null || t.getMessage() == null ? "Unbekannter Fehler" : t.getMessage())
+                            + "\nEs wurde keine PDF-Datei gespeichert.");
+        });
 
-        } catch (IOException ex) {
-            ex.printStackTrace();
+        Thread thread = new Thread(task, "PDF-Export");
+        thread.setDaemon(true);
+        dialog.show();
+        thread.start();
+    }
+
+    private static void zeigeMeldung(Alert.AlertType typ, String kopf, String text) {
+        Alert alert = new Alert(typ);
+        alert.setTitle("PDF-Export");
+        alert.setHeaderText(kopf);
+        alert.setContentText(text);
+        alert.showAndWait();
+    }
+
+    /**
+     * Schreibt das PDF zuerst in eine temporaere Datei im Zielordner und ersetzt die Zieldatei erst nach
+     * vollstaendigem Speichern. Fehler oder Abbruch entfernen die temporaere Datei; eine bestehende
+     * Zieldatei bleibt dann unveraendert. Fehlende Seitenbilder werden ausgelassen und gezaehlt; ohne
+     * ein einziges Seitenbild wird nichts geschrieben.
+     */
+    static ExportErgebnis schreibePdfAtomar(java.nio.file.Path ziel, int anzahl,
+                                            java.util.function.IntFunction<BufferedImage> seitenbild,
+                                            Fortschritt fortschritt,
+                                            java.util.function.BooleanSupplier abgebrochen) throws IOException {
+        java.nio.file.Path temp = ziel.resolveSibling(ziel.getFileName() + ".teil");
+        boolean fertig = false;
+        try (PDDocument document = new PDDocument()) {
+            int fehlend = 0;
+            for (int i = 0; i < anzahl; i++) {
+                if (abgebrochen.getAsBoolean()) {
+                    throw new java.util.concurrent.CancellationException("abgebrochen");
+                }
+                BufferedImage bild = seitenbild.apply(i);
+                if (bild == null) {
+                    fehlend++;
+                } else {
+                    fuegeSeiteHinzu(document, bild);
+                }
+                fortschritt.melde(i + 1, anzahl);
+            }
+            if (document.getNumberOfPages() == 0) {
+                throw new IOException("Keine Seitenbilder gefunden - es wurde kein PDF erstellt.");
+            }
+            if (abgebrochen.getAsBoolean()) {
+                throw new java.util.concurrent.CancellationException("abgebrochen");
+            }
+            document.save(temp.toFile());
+            if (abgebrochen.getAsBoolean()) {
+                throw new java.util.concurrent.CancellationException("abgebrochen");
+            }
+            java.nio.file.Files.move(temp, ziel, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            fertig = true;
+            return new ExportErgebnis(document.getNumberOfPages(), fehlend);
+        } finally {
+            if (!fertig) {
+                java.nio.file.Files.deleteIfExists(temp);
+            }
+        }
+    }
+
+    private static void fuegeSeiteHinzu(PDDocument document, BufferedImage bild) throws IOException {
+        PDPage page = new PDPage(PDRectangle.A4);
+        document.addPage(page);
+        PDImageXObject pdImage = LosslessFactory.createFromImage(document, bild);
+        float pageWidth = page.getMediaBox().getWidth();
+        float pageHeight = page.getMediaBox().getHeight();
+        float scale = Math.min(pageWidth / pdImage.getWidth(), pageHeight / pdImage.getHeight());
+        float drawWidth = pdImage.getWidth() * scale;
+        float drawHeight = pdImage.getHeight() * scale;
+        try (var contentStream = new org.apache.pdfbox.pdmodel.PDPageContentStream(document, page)) {
+            contentStream.drawImage(pdImage, (pageWidth - drawWidth) / 2, (pageHeight - drawHeight) / 2,
+                    drawWidth, drawHeight);
         }
     }
 
@@ -152,13 +296,41 @@ public class PrintPdfService {
         }
     }
 
-    private String createSafeFileName(String text) {
+    /**
+     * Vorschlag fuer den PDF-Dateinamen aus den vorhandenen Angaben (Gebiet, Band/Jahr, Seitenangabe,
+     * Titel). Fehlende Angaben entfallen; doppelte werden nur einmal aufgenommen. Der Benutzer kann den
+     * Namen im Speicherdialog aendern.
+     */
+    public static String vorschlagsname(String gebiet, String bandJahr, String seitenangabe, String titel) {
+        java.util.List<String> teile = new java.util.ArrayList<>();
+        for (String t : new String[]{gebiet, bandJahr, seitenangabe, titel}) {
+            if (t != null && !t.isBlank() && !teile.contains(t.trim())) {
+                teile.add(t.trim());
+            }
+        }
+        return createSafeFileName(String.join(" - ", teile));
+    }
+
+    /**
+     * Seitenangabe aus historischen (logischen) Seiten laut Seitenmapping, nie aus Bildpositionen.
+     * Fehlt eine der beiden Angaben, entfaellt die Seitenangabe ganz (kein halber Bereich).
+     */
+    public static String seitenangabe(String logischVon, String logischBis) {
+        if (logischVon == null || logischVon.isBlank() || logischBis == null || logischBis.isBlank()) {
+            return null;
+        }
+        String von = logischVon.trim();
+        String bis = logischBis.trim();
+        return von.equals(bis) ? "S. " + von : "S. " + von + "-" + bis;
+    }
+
+    static String createSafeFileName(String text) {
 
         if (text == null || text.isBlank()) {
             return "dokument";
         }
 
-        String safe = text;
+        String safe = text.replaceAll("\\p{Cntrl}", " ");
 
         safe = safe.replace("/", "-");
         safe = safe.replace("\\", "-");
@@ -170,13 +342,30 @@ public class PrintPdfService {
         safe = safe.replace(">", "");
         safe = safe.replace("|", "-");
 
-        safe = safe.trim();
+        safe = safe.replaceAll("\\s+", " ").trim();
+        if (safe.length() > 150) {
+            safe = safe.substring(0, 150).trim();
+        }
+        // Windows: keine Punkte oder Leerzeichen am Namensende
+        safe = safe.replaceAll("[. ]+$", "");
 
-        return safe;
+        return safe.isEmpty() ? "dokument" : safe;
     }
 
     public void exportRangeToPdf(String gebiet, String bandJahr, int seiteVon, int seiteBis, String titel) {
+        exportRangeToPdf(gebiet, bandJahr, seiteVon, seiteBis, titel, null);
+    }
 
+    /**
+     * @param seiteVon     erste Bildposition (1-basiert) im Band
+     * @param seiteBis     letzte Bildposition (1-basiert) im Band
+     * @param seitenangabe historische Seitenangabe fuer den Dateinamen (siehe {@link #seitenangabe}); null = keine
+     */
+    public void exportRangeToPdf(String gebiet, String bandJahr, int seiteVon, int seiteBis, String titel,
+                                 String seitenangabe) {
+        if (exportBereitsAktiv()) {
+            return;
+        }
         if (gebiet == null || gebiet.isBlank() || bandJahr == null || bandJahr.isBlank()) {
             System.out.println("Gebiet oder BandJahr fehlt");
             return;
@@ -187,7 +376,7 @@ public class PrintPdfService {
         fileChooser.getExtensionFilters().add(
                 new FileChooser.ExtensionFilter("PDF-Dateien", "*.pdf")
         );
-        fileChooser.setInitialFileName(createSafeFileName(titel) + ".pdf");
+        fileChooser.setInitialFileName(vorschlagsname(gebiet, bandJahr, seitenangabe, titel) + ".pdf");
 
         setzeExportStartordner(fileChooser);
         File file = fileChooser.showSaveDialog(null);
@@ -196,52 +385,9 @@ public class PrintPdfService {
             return;
         }
 
-        try (PDDocument document = new PDDocument()) {
-
-            for (int seite = seiteVon; seite <= seiteBis; seite++) {
-
-                Image image = pageImageProvider.loadPageImage(gebiet, bandJahr, seite);
-
-                if (image == null) {
-                    System.out.println("Kein Bild für Seite " + seite);
-                    continue;
-                }
-
-                PDPage page = new PDPage(PDRectangle.A4);
-                document.addPage(page);
-
-                BufferedImage bufferedImage = SwingFXUtils.fromFXImage(image, null);
-                PDImageXObject pdImage = LosslessFactory.createFromImage(document, bufferedImage);
-
-                float pageWidth = page.getMediaBox().getWidth();
-                float pageHeight = page.getMediaBox().getHeight();
-
-                float imageWidth = pdImage.getWidth();
-                float imageHeight = pdImage.getHeight();
-
-                float scale = Math.min(pageWidth / imageWidth, pageHeight / imageHeight);
-
-                float drawWidth = imageWidth * scale;
-                float drawHeight = imageHeight * scale;
-
-                float x = (pageWidth - drawWidth) / 2;
-                float y = (pageHeight - drawHeight) / 2;
-
-                try (var contentStream =
-                             new org.apache.pdfbox.pdmodel.PDPageContentStream(document, page)) {
-
-                    contentStream.drawImage(pdImage, x, y, drawWidth, drawHeight);
-                }
-
-                System.out.println("Seite geladen: " + seite);
-            }
-
-            document.save(file);
-            System.out.println("PDF gespeichert: " + file.getAbsolutePath());
-
-        } catch (IOException ex) {
-            ex.printStackTrace();
-        }
+        // ORD-SEC-01c: PDF-Erstellung im Hintergrund mit Fortschritt (keine Blockade der Oberflaeche)
+        int anzahl = Math.max(0, seiteBis - seiteVon + 1);
+        starteExport(file, anzahl, i -> pageImageProvider.loadPageImage(gebiet, bandJahr, seiteVon + i));
     }
 
     public void printRange(String gebiet,
