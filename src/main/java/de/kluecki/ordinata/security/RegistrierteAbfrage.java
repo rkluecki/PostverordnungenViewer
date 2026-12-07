@@ -58,4 +58,19 @@ public record RegistrierteAbfrage(String kennung, String sql, List<ParameterTyp>
         Objects.requireNonNull(zugriffsart, "zugriffsart");
         Objects.requireNonNull(bereich, "bereich");
     }
+
+    /** ORD-SEC-01a.4: Zeitlimit fachlicher Abfragen in Sekunden. */
+    public static final int ZEITLIMIT_STANDARD_SEKUNDEN = 15;
+    /** ORD-SEC-01a.4: Zeitlimit der OCR-Volltextsuche (LIKE ueber SeitenOCR) in Sekunden. */
+    public static final int ZEITLIMIT_OCR_SUCHE_SEKUNDEN = 30;
+
+    /**
+     * Abfragezeitlimit, das die Schutzhuelle beim Vorbereiten setzt. Bei Ueberschreitung bricht der
+     * Treiber die Anweisung am Server ab (SQLTimeoutException); die Verbindung wird vom Aufrufer
+     * geschlossen. Gelingt der Abbruch nicht, schliesst der Treiber die Verbindung
+     * ({@code cancelQueryTimeout}, siehe {@link VerbindungsFabrik}).
+     */
+    public int zeitlimitSekunden() {
+        return kennung.startsWith("OCRSUCHE.") ? ZEITLIMIT_OCR_SUCHE_SEKUNDEN : ZEITLIMIT_STANDARD_SEKUNDEN;
+    }
 }

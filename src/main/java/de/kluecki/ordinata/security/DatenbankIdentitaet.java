@@ -36,8 +36,26 @@ public record DatenbankIdentitaet(
             WHERE d.database_id = DB_ID()
             """;
 
+    /** ORD-SEC-01a.4: Zeitlimit der Identitaetsabfrage in Sekunden (Abfrage ist trivial; Ueberschreitung = Abweisung). */
+    static final int ZEITLIMIT_SEKUNDEN = 5;
+
+    private static PreparedStatement vorbereitet(Connection verbindung) throws SQLException {
+        PreparedStatement ps = verbindung.prepareStatement(ABFRAGE);
+        try {
+            ps.setQueryTimeout(ZEITLIMIT_SEKUNDEN);
+            return ps;
+        } catch (SQLException | RuntimeException e) {
+            try {
+                ps.close();
+            } catch (SQLException | RuntimeException schliessfehler) {
+                e.addSuppressed(schliessfehler);
+            }
+            throw e;
+        }
+    }
+
     public static DatenbankIdentitaet lese(Connection verbindung) throws SQLException {
-        try (PreparedStatement ps = verbindung.prepareStatement(ABFRAGE);
+        try (PreparedStatement ps = vorbereitet(verbindung);
              ResultSet rs = ps.executeQuery()) {
             if (!rs.next()) {
                 return new DatenbankIdentitaet(null, null, null, null, null, null, null);

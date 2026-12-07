@@ -119,6 +119,31 @@ class SqlAbfrageKatalogTest {
         }
     }
 
+    /** ORD-SEC-01a.4 (E3): Das Leserechteprofil umfasst genau die vom Katalog referenzierten Tabellen. */
+    @Test
+    void sollTabellenDesRechteprofilsEntsprechenDemInventar() {
+        assertEquals(new TreeSet<>(ERWARTET_OBJEKTE), new TreeSet<>(EffektiveRechte.SOLL_TABELLEN));
+        assertEquals(ERWARTET_OBJEKTE.size(), EffektiveRechte.SOLL_TABELLEN.size());
+    }
+
+    /** ORD-SEC-01a.4: Die Schutzhuelle setzt je Katalogeintrag das Abfragezeitlimit (15 s, OCR-Suche 30 s). */
+    @Test
+    void schutzhuelleSetztZeitlimitJeKatalogeintrag() throws Exception {
+        FakeJdbc treiber = new FakeJdbc();
+        Connection c = SchreibgeschuetzteVerbindung.umhuelle(treiber.verbindung(), s -> { });
+        for (RegistrierteAbfrage a : K.alle()) {
+            if (a.bereich() != RegistrierteAbfrage.Bereich.ANWENDUNG) {
+                continue;
+            }
+            int erwartet = a.kennung().startsWith("OCRSUCHE.") ? 30 : 15;
+            assertEquals(erwartet, a.zeitlimitSekunden(), a.kennung());
+            try (java.sql.PreparedStatement ps = c.prepareStatement(a.sql())) {
+                assertEquals(erwartet, treiber.zeitlimits.get(a.sql()), a.kennung());
+            }
+        }
+        assertTrue(K.alle().stream().anyMatch(a -> a.zeitlimitSekunden() == 30), "OCR-Suche vorhanden");
+    }
+
     /** Keine Leseabfrage steht ausserhalb des Katalogs; jede Anwendungsabfrage wird verwendet. */
     @Test
     void keineLeseabfrageAusserhalbDesKatalogsUndKeineVerwaistenEintraege() throws Exception {

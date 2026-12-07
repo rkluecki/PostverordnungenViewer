@@ -165,12 +165,48 @@ class ZielUndRechteTest {
             assertTrue(zulassung.contains(e), e);
         }
         long anzahlLiterale = zulassung.chars().filter(c -> c == '\'').count() / 2;
-        // 6 Rechte + Klassennamen SERVER, DATABASE, SCHEMA, OBJECT, COLUMN + SELECT der Objektklassen
-        assertEquals(12, anzahlLiterale, "Profil enthaelt unerwartete zusaetzliche Werte: " + zulassung);
+        // ORD-SEC-01a.4: SERVER(3) + DATABASE(4) + OBJECT/SELECT/dbo.(3) + COLUMN/SELECT/dbo./.(4)
+        assertEquals(14, anzahlLiterale, "Profil enthaelt unerwartete zusaetzliche Werte: " + zulassung);
+        // E3: kein datenbank- oder schemaweites SELECT mehr im Profil
+        assertFalse(zulassung.contains("N'SCHEMA'"), "SCHEMA SELECT darf nicht zugelassen sein");
+        String datenbankTeil = zulassung.substring(zulassung.indexOf("Klasse = N'DATABASE'"),
+                zulassung.indexOf("Klasse = N'OBJECT'"));
+        assertFalse(datenbankTeil.contains("N'SELECT'"), "DATABASE SELECT darf nicht zugelassen sein");
+        // OBJECT/COLUMN SELECT nur auf den Soll-Tabellen im Schema dbo
+        assertTrue(zulassung.contains("EXISTS (SELECT 1 FROM Soll AS s WHERE Objekt = N'dbo.' + s.Name)"));
+        assertTrue(zulassung.contains("WHERE LEFT(Objekt, LEN(s.Name) + 5) = N'dbo.' + s.Name + N'.')"));
         assertEquals(java.util.List.of("SERVER CONNECT SQL", "SERVER VIEW ANY DATABASE", "DATABASE CONNECT",
-                "DATABASE SELECT", "DATABASE VIEW ANY COLUMN ENCRYPTION KEY DEFINITION",
-                "DATABASE VIEW ANY COLUMN MASTER KEY DEFINITION", "SCHEMA SELECT", "OBJECT SELECT", "COLUMN SELECT"),
+                "DATABASE VIEW ANY COLUMN ENCRYPTION KEY DEFINITION",
+                "DATABASE VIEW ANY COLUMN MASTER KEY DEFINITION", "OBJECT SELECT", "COLUMN SELECT"),
                 EffektiveRechte.PROFIL);
+    }
+
+    /** ORD-SEC-01a.4: Zeitlimits der Pruefabfragen (Identitaet 5 s, Rechte 30 s) und Abbruchsicherung der URL. */
+    @Test
+    void pruefabfragenHabenZeitlimitUndUrlSichertAbbruch() throws Exception {
+        FakeJdbc treiber = new FakeJdbc();
+        DatenbankIdentitaet.lese(treiber.verbindung());
+        EffektiveRechte.lese(treiber.verbindung());
+        assertEquals(5, treiber.zeitlimits.get(DatenbankIdentitaet.ABFRAGE));
+        assertEquals(30, treiber.zeitlimits.get(EffektiveRechte.ABFRAGE));
+    }
+
+    /** ORD-SEC-01a.4 (E3): Leserecht wird je Soll-Tabelle gefordert, nicht mehr als DATABASE SELECT. */
+    @Test
+    void leserechtWirdJeSollTabelleGeprueft() {
+        String q = EffektiveRechte.ABFRAGE;
+        assertFalse(q.contains("HAS_PERMS_BY_NAME(DB_NAME(), N'DATABASE', N'SELECT')"));
+        assertTrue(q.contains("MAX(l.DarfLesen) AS DarfLesen"));
+        assertTrue(q.contains("HAS_PERMS_BY_NAME(N'dbo.' + QUOTENAME(s.Name),"));
+        String soll = q.substring(q.indexOf("WITH Soll AS ("), q.indexOf("Lesen AS ("));
+        assertEquals(EffektiveRechte.SOLL_TABELLEN.size(), soll.split("N'", -1).length - 1, soll);
+        for (String t : EffektiveRechte.SOLL_TABELLEN) {
+            assertTrue(soll.contains("N'" + t + "'"), t);
+        }
+        // fehlendes Leserecht auf eine Soll-Tabelle (DarfLesen 0) wird abgewiesen
+        SicherheitsAusnahme e = assertThrows(SicherheitsAusnahme.class,
+                () -> new EffektiveRechte(0, 0, 30, 80, 25, 0, 0, null).pruefeFuer(Betriebsmodus.NUR_LESEN));
+        assertTrue(e.getMessage().contains("Ordinata-Tabellen"), e.getMessage());
     }
 
     /** Das administrative Referenzskript enthaelt die Ordinata-Rechteabfrage unveraendert (kein Auseinanderlaufen). */

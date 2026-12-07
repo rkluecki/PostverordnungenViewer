@@ -76,7 +76,15 @@ DECLARE @erwarteteGuid       varchar(36)   = '<DB_GUID_AUS_KONFIGURATION>';
 DECLARE @erwartetErstellt    varchar(30)   = '<ERSTELLT_AM_AUS_KONFIGURATION yyyy-mm-ddThh:mi:ss.mmm>';
 
 DECLARE @ausgangsLogin       sysname       = SUSER_SNAME();
-DECLARE @cookie              varbinary(8100);
+/* Identitaet ueber SIDs, nicht ueber Namensgleichheit: ORIGINAL_LOGIN() und SUSER_SNAME() koennen bei
+   regulaerer Windows-Anmeldung abweichen (z. B. Microsoft-Konto gegenueber lokalem Kontonamen). */
+DECLARE @ausgangsSid         varbinary(85) = SUSER_SID();      -- SID des aktuellen Kontexts zu Beginn
+DECLARE @ursprungsLogin      sysname       = ORIGINAL_LOGIN(); -- nur mit sich selbst verglichen
+DECLARE @sitzungOrigSid      varbinary(85);                    -- sys.dm_exec_sessions.original_security_id
+DECLARE @sitzungAktSid       varbinary(85);                    -- sys.dm_exec_sessions.security_id
+SELECT @sitzungOrigSid = s.original_security_id, @sitzungAktSid = s.security_id
+FROM sys.dm_exec_sessions AS s WHERE s.session_id = @@SPID;
+DECLARE @cookie              varbinary(8000);
 DECLARE @kontextGewechselt   bit           = 0;
 DECLARE @loginSid            varbinary(85);
 DECLARE @loginId             int;
@@ -90,8 +98,11 @@ BEGIN TRY
     /* ---------- V: Vorabpruefung von Ausgangskontext, Ziel und Login ---------- */
     IF @erwarteterServer LIKE N'<%' OR @erwarteteGuid LIKE '<%' OR @erwartetErstellt LIKE '<%'
         THROW 50001, N'Platzhalter im Abschnitt Festlegungen nicht ersetzt.', 1;
-    IF ORIGINAL_LOGIN() <> SUSER_SNAME()
-        THROW 50002, N'Sitzung ist bereits in einem fremden Sicherheitskontext. Neue Sitzung verwenden.', 1;
+    IF @ausgangsSid IS NULL OR @ausgangsLogin IS NULL OR @ursprungsLogin IS NULL
+       OR @sitzungOrigSid IS NULL OR @sitzungAktSid IS NULL
+        THROW 50002, N'Identitaet der Sitzung nicht bestimmbar (SID oder Name fehlt). Neue Sitzung verwenden.', 1;
+    IF NOT (@sitzungAktSid = @sitzungOrigSid AND @ausgangsSid = @sitzungOrigSid)
+        THROW 50002, N'Sitzung ist bereits in einem fremden Sicherheitskontext (SID weicht ab). Neue Sitzung verwenden.', 1;
     IF @@TRANCOUNT <> 0
         THROW 50003, N'Offene Transaktion in dieser Sitzung. Neue Sitzung verwenden.', 1;
     IF UPPER(@@SERVERNAME) <> UPPER(@erwarteterServer)
@@ -134,7 +145,7 @@ BEGIN TRY
         FROM sys.server_role_members AS m
         WHERE m.member_principal_id = @loginId
         UNION ALL
-        SELECT m.role_principal_id, CAST(r.Weg + N' > ' + rp.name AS nvarchar(1000)), r.Ebene + 1
+        SELECT m.role_principal_id, CAST(r.Weg + N' > ' + rp.name COLLATE DATABASE_DEFAULT AS nvarchar(1000)), r.Ebene + 1
         FROM sys.server_role_members AS m
         JOIN SRollen AS r ON m.member_principal_id = r.RolleId
         JOIN sys.server_principals AS rp ON rp.principal_id = r.RolleId
@@ -249,7 +260,7 @@ BEGIN TRY
     /* ---------- Kontextwechsel (bestaetigt, mit Cookie) ---------- */
     EXECUTE AS LOGIN = @login WITH COOKIE INTO @cookie;
     SET @kontextGewechselt = 1;
-    IF SUSER_SNAME() <> @login OR ORIGINAL_LOGIN() <> @ausgangsLogin
+    IF NOT (SUSER_SNAME() = @login AND SUSER_SID() = @loginSid AND ORIGINAL_LOGIN() = @ursprungsLogin)
         THROW 50011, N'Kontextwechsel nicht bestaetigt.', 1;
     SELECT N'K Kontextwechsel' AS Teil, N'BESTAETIGT' AS Status, SUSER_SNAME() AS Kontext,
            ORIGINAL_LOGIN() AS Ursprung;
@@ -267,21 +278,36 @@ BEGIN TRY
     SET @start = SYSDATETIME();
 
 -- BEGINN EffektiveRechte.ABFRAGE (unveraendert; Gleichheit wird durch einen automatisierten Test geprueft)
-WITH Pruefung AS (
-    SELECT N'SERVER' AS Klasse, CAST(N'' AS nvarchar(512)) AS Objekt, p.permission_name AS Recht,
+WITH Soll AS (
+    SELECT CAST(N'Heft' AS nvarchar(128)) COLLATE DATABASE_DEFAULT AS Name
+    UNION ALL SELECT N'HeftEintrag' UNION ALL SELECT N'HeftEintragTyp' UNION ALL SELECT N'HilfeHinweis'
+    UNION ALL SELECT N'HilfeSchritt' UNION ALL SELECT N'HilfeThema' UNION ALL SELECT N'Inhaltseinheit'
+    UNION ALL SELECT N'Inhaltstyp' UNION ALL SELECT N'OcrPruefentscheidung'
+    UNION ALL SELECT N'OrdinataOcrKontrolle' UNION ALL SELECT N'Quelle'
+    UNION ALL SELECT N'SeitenMapping' UNION ALL SELECT N'SeitenOCR'
+),
+Lesen AS (
+    SELECT CASE WHEN COUNT(*) = SUM(CASE WHEN HAS_PERMS_BY_NAME(N'dbo.' + QUOTENAME(s.Name),
+                                                               N'OBJECT', N'SELECT') = 1
+                                         THEN 1 ELSE 0 END)
+                THEN 1 ELSE 0 END AS DarfLesen
+    FROM Soll AS s
+),
+Pruefung AS (
+    SELECT N'SERVER' AS Klasse, CAST(N'' AS nvarchar(512)) COLLATE DATABASE_DEFAULT AS Objekt, p.permission_name COLLATE DATABASE_DEFAULT AS Recht,
            HAS_PERMS_BY_NAME(NULL, NULL, p.permission_name) AS Hat
     FROM sys.fn_builtin_permissions(N'SERVER') AS p
     UNION ALL
-    SELECT N'DATABASE', CAST(DB_NAME() AS nvarchar(512)), p.permission_name,
+    SELECT N'DATABASE', CAST(DB_NAME() AS nvarchar(512)) COLLATE DATABASE_DEFAULT, p.permission_name COLLATE DATABASE_DEFAULT,
            HAS_PERMS_BY_NAME(DB_NAME(), N'DATABASE', p.permission_name)
     FROM sys.fn_builtin_permissions(N'DATABASE') AS p
     UNION ALL
-    SELECT N'SCHEMA', CAST(s.name AS nvarchar(512)), p.permission_name,
+    SELECT N'SCHEMA', CAST(s.name AS nvarchar(512)) COLLATE DATABASE_DEFAULT, p.permission_name COLLATE DATABASE_DEFAULT,
            HAS_PERMS_BY_NAME(s.name, N'SCHEMA', p.permission_name)
     FROM sys.schemas AS s
     CROSS JOIN sys.fn_builtin_permissions(N'SCHEMA') AS p
     UNION ALL
-    SELECT N'OBJECT', CAST(SCHEMA_NAME(o.schema_id) + N'.' + o.name AS nvarchar(512)), p.permission_name,
+    SELECT N'OBJECT', CAST(SCHEMA_NAME(o.schema_id) + N'.' + o.name AS nvarchar(512)) COLLATE DATABASE_DEFAULT, p.permission_name COLLATE DATABASE_DEFAULT,
            HAS_PERMS_BY_NAME(QUOTENAME(SCHEMA_NAME(o.schema_id)) + N'.' + QUOTENAME(o.name),
                              N'OBJECT', p.permission_name)
     FROM sys.objects AS o
@@ -289,8 +315,8 @@ WITH Pruefung AS (
     WHERE o.is_ms_shipped = 0
       AND o.type IN ('U', 'V', 'P', 'PC', 'X', 'FN', 'IF', 'TF', 'FS', 'FT', 'AF', 'SN', 'SO', 'SQ')
     UNION ALL
-    SELECT N'COLUMN', CAST(SCHEMA_NAME(o.schema_id) + N'.' + o.name + N'.' + c.name AS nvarchar(512)),
-           p.Recht,
+    SELECT N'COLUMN', CAST(SCHEMA_NAME(o.schema_id) + N'.' + o.name + N'.' + c.name AS nvarchar(512)) COLLATE DATABASE_DEFAULT,
+           p.Recht COLLATE DATABASE_DEFAULT,
            HAS_PERMS_BY_NAME(QUOTENAME(SCHEMA_NAME(o.schema_id)) + N'.' + QUOTENAME(o.name),
                              N'OBJECT', p.Recht, c.name, N'COLUMN')
     FROM sys.objects AS o
@@ -300,14 +326,14 @@ WITH Pruefung AS (
     WHERE o.is_ms_shipped = 0
       AND o.type IN ('U', 'V')
     UNION ALL
-    SELECT N'TYPE', CAST(SCHEMA_NAME(t.schema_id) + N'.' + t.name AS nvarchar(512)), p.permission_name,
+    SELECT N'TYPE', CAST(SCHEMA_NAME(t.schema_id) + N'.' + t.name AS nvarchar(512)) COLLATE DATABASE_DEFAULT, p.permission_name COLLATE DATABASE_DEFAULT,
            HAS_PERMS_BY_NAME(QUOTENAME(SCHEMA_NAME(t.schema_id)) + N'.' + QUOTENAME(t.name),
                              N'TYPE', p.permission_name)
     FROM sys.types AS t
     CROSS JOIN sys.fn_builtin_permissions(N'TYPE') AS p
     WHERE t.is_user_defined = 1
     UNION ALL
-    SELECT N'USER', CAST(dp.name AS nvarchar(512)), p.permission_name,
+    SELECT N'USER', CAST(dp.name AS nvarchar(512)) COLLATE DATABASE_DEFAULT, p.permission_name COLLATE DATABASE_DEFAULT,
            HAS_PERMS_BY_NAME(dp.name, N'USER', p.permission_name)
     FROM sys.database_principals AS dp
     CROSS JOIN sys.fn_builtin_permissions(N'USER') AS p
@@ -315,19 +341,19 @@ WITH Pruefung AS (
       AND dp.principal_id > 4
       AND dp.principal_id <> DATABASE_PRINCIPAL_ID()
     UNION ALL
-    SELECT N'ROLE', CAST(dp.name AS nvarchar(512)), p.permission_name,
+    SELECT N'ROLE', CAST(dp.name AS nvarchar(512)) COLLATE DATABASE_DEFAULT, p.permission_name COLLATE DATABASE_DEFAULT,
            HAS_PERMS_BY_NAME(dp.name, N'ROLE', p.permission_name)
     FROM sys.database_principals AS dp
     CROSS JOIN sys.fn_builtin_permissions(N'ROLE') AS p
     WHERE dp.type = 'R' AND dp.principal_id > 0
     UNION ALL
-    SELECT N'APPLICATION ROLE', CAST(dp.name AS nvarchar(512)), p.permission_name,
+    SELECT N'APPLICATION ROLE', CAST(dp.name AS nvarchar(512)) COLLATE DATABASE_DEFAULT, p.permission_name COLLATE DATABASE_DEFAULT,
            HAS_PERMS_BY_NAME(dp.name, N'APPLICATION ROLE', p.permission_name)
     FROM sys.database_principals AS dp
     CROSS JOIN sys.fn_builtin_permissions(N'APPLICATION ROLE') AS p
     WHERE dp.type = 'A'
     UNION ALL
-    SELECT N'LOGIN', CAST(sp.name AS nvarchar(512)), p.permission_name,
+    SELECT N'LOGIN', CAST(sp.name AS nvarchar(512)) COLLATE DATABASE_DEFAULT, p.permission_name COLLATE DATABASE_DEFAULT,
            HAS_PERMS_BY_NAME(sp.name, N'LOGIN', p.permission_name)
     FROM sys.server_principals AS sp
     CROSS JOIN sys.fn_builtin_permissions(N'LOGIN') AS p
@@ -341,17 +367,21 @@ Bewertet AS (
                WHEN Hat IS NULL THEN N'UNBESTIMMT'
                WHEN Hat = 1 AND NOT (
                       (Klasse = N'SERVER' AND Recht IN (N'CONNECT SQL', N'VIEW ANY DATABASE'))
-                   OR (Klasse = N'DATABASE' AND Recht IN (N'CONNECT', N'SELECT',
+                   OR (Klasse = N'DATABASE' AND Recht IN (N'CONNECT',
                           N'VIEW ANY COLUMN ENCRYPTION KEY DEFINITION',
                           N'VIEW ANY COLUMN MASTER KEY DEFINITION'))
-                   OR (Klasse IN (N'SCHEMA', N'OBJECT', N'COLUMN') AND Recht = N'SELECT'))
+                   OR (Klasse = N'OBJECT' AND Recht = N'SELECT'
+                       AND EXISTS (SELECT 1 FROM Soll AS s WHERE Objekt = N'dbo.' + s.Name))
+                   OR (Klasse = N'COLUMN' AND Recht = N'SELECT'
+                       AND EXISTS (SELECT 1 FROM Soll AS s
+                                   WHERE LEFT(Objekt, LEN(s.Name) + 5) = N'dbo.' + s.Name + N'.')))
                    THEN N'VERSTOSS'
            END AS Befund
     FROM Pruefung
 )
 SELECT
     IS_SRVROLEMEMBER(N'sysadmin') AS IstSysadmin,
-    HAS_PERMS_BY_NAME(DB_NAME(), N'DATABASE', N'SELECT') AS DarfLesen,
+    MAX(l.DarfLesen) AS DarfLesen,
     SUM(CASE WHEN b.Klasse = N'SERVER' THEN 1 ELSE 0 END) AS GeprueftServer,
     SUM(CASE WHEN b.Klasse = N'DATABASE' THEN 1 ELSE 0 END) AS GeprueftDatenbank,
     SUM(CASE WHEN b.Klasse = N'OBJECT' THEN 1 ELSE 0 END) AS GeprueftObjekte,
@@ -361,6 +391,7 @@ SELECT
                          THEN b.Befund + N' ' + b.Klasse + N' ' + b.Objekt + N' ' + b.Recht END
                     AS nvarchar(max)), N', ') AS Befunde
 FROM Bewertet AS b
+CROSS JOIN Lesen AS l
 ;
 -- ENDE EffektiveRechte.ABFRAGE
 
@@ -390,7 +421,15 @@ END CATCH;
 
 /* ---------- Z: Pruefung des Ausgangskontexts nach REVERT ---------- */
 SELECT N'Z ABSCHLUSS' AS Teil,
-       CASE WHEN @kontextGewechselt = 0 AND SUSER_SNAME() = @ausgangsLogin AND ORIGINAL_LOGIN() = @ausgangsLogin
+       CASE WHEN @kontextGewechselt = 0
+                 AND SUSER_SNAME() = @ausgangsLogin AND SUSER_SID() = @ausgangsSid
+                 AND ORIGINAL_LOGIN() = @ursprungsLogin
+                 AND s.original_security_id = @sitzungOrigSid AND s.security_id = s.original_security_id
             THEN N'KONTEXT_WIEDERHERGESTELLT'
             ELSE N'KONTEXT_NICHT_BESTAETIGT - Abfragefenster sofort schliessen' END AS Status,
-       SUSER_SNAME() AS AktuellerKontext, @ausgangsLogin AS Ausgangskontext;
+       CASE WHEN @kontextGewechselt = 0 THEN N'nein' ELSE N'JA - REVERT nicht bestaetigt' END AS KontextNochGewechselt,
+       SUSER_SNAME() AS AktuellerKontext, @ausgangsLogin AS Ausgangskontext, ORIGINAL_LOGIN() AS Ursprungsanmeldung,
+       CASE WHEN SUSER_SID() = @ausgangsSid THEN N'gleich' ELSE N'ABWEICHEND/UNBEKANNT' END AS KontextSidZuBeginn,
+       CASE WHEN s.security_id = s.original_security_id THEN N'gleich' ELSE N'ABWEICHEND/UNBEKANNT' END AS SitzungsSid
+FROM (SELECT 1 AS Zeile) AS z
+LEFT JOIN sys.dm_exec_sessions AS s ON s.session_id = @@SPID;

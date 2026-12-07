@@ -14,7 +14,9 @@ import java.util.List;
  * SQL-Texten der Anwendung und des Security Core):</p>
  * <ul>
  *   <li>Anmelden: Server {@code CONNECT SQL}, Datenbank {@code CONNECT}.</li>
- *   <li>Lesen der Fachtabellen (dbo.Quelle, dbo.Heft, dbo.SeitenOCR ...): {@code SELECT}.</li>
+ *   <li>Lesen der Fachtabellen: {@code SELECT} je Objekt ausschliesslich auf den 13 Katalogtabellen
+ *       dbo.* ({@link #SOLL_TABELLEN}, ORD-SEC-01a.4/E3). Alle muessen lesbar sein. {@code SELECT}
+ *       auf Datenbank, Schema oder andere Objekte gilt als Verstoss.</li>
  *   <li>Identitaetspruefung ({@code sys.databases}, {@code sys.database_recovery_status}):
  *       Server {@code VIEW ANY DATABASE} (Standardrecht der Serverrolle public).</li>
  *   <li>Keine weiteren Rechte. Insbesondere werden UNMASK (Aufhebung der
@@ -63,34 +65,61 @@ public record EffektiveRechte(
     /** Zeitlimit der Rechteabfrage je Verbindung in Sekunden. */
     static final int ZEITLIMIT_SEKUNDEN = 30;
 
-    /** Minimalprofil: zulaessige Rechte je Klasse (Klasse + " " + Recht). */
+    /**
+     * Minimalprofil: zulaessige Rechte je Klasse (Klasse + " " + Recht). Seit ORD-SEC-01a.4 (E3)
+     * objektbezogen: OBJECT/COLUMN SELECT nur auf {@link #SOLL_TABELLEN} im Schema dbo;
+     * DATABASE SELECT und SCHEMA SELECT gelten als Verstoss.
+     */
     static final List<String> PROFIL = List.of(
             "SERVER CONNECT SQL",
             "SERVER VIEW ANY DATABASE",
             "DATABASE CONNECT",
-            "DATABASE SELECT",
             "DATABASE VIEW ANY COLUMN ENCRYPTION KEY DEFINITION",
             "DATABASE VIEW ANY COLUMN MASTER KEY DEFINITION",
-            "SCHEMA SELECT",
             "OBJECT SELECT",
             "COLUMN SELECT");
 
+    /**
+     * ORD-SEC-01a.4: die von den Anwendungsabfragen referenzierten Tabellen (alle dbo, am Server
+     * nachgewiesen in Erhebung 07.12.2026, O2/R1). Muss mit dem Abfragekatalog uebereinstimmen
+     * (SqlAbfrageKatalogTest) und steht textgleich im Block {@code Soll} der Abfrage.
+     */
+    static final List<String> SOLL_TABELLEN = List.of(
+            "Heft", "HeftEintrag", "HeftEintragTyp", "HilfeHinweis", "HilfeSchritt", "HilfeThema",
+            "Inhaltseinheit", "Inhaltstyp", "OcrPruefentscheidung", "OrdinataOcrKontrolle", "Quelle",
+            "SeitenMapping", "SeitenOCR");
+
     static final String ABFRAGE = """
-            WITH Pruefung AS (
-                SELECT N'SERVER' AS Klasse, CAST(N'' AS nvarchar(512)) AS Objekt, p.permission_name AS Recht,
+            WITH Soll AS (
+                SELECT CAST(N'Heft' AS nvarchar(128)) COLLATE DATABASE_DEFAULT AS Name
+                UNION ALL SELECT N'HeftEintrag' UNION ALL SELECT N'HeftEintragTyp' UNION ALL SELECT N'HilfeHinweis'
+                UNION ALL SELECT N'HilfeSchritt' UNION ALL SELECT N'HilfeThema' UNION ALL SELECT N'Inhaltseinheit'
+                UNION ALL SELECT N'Inhaltstyp' UNION ALL SELECT N'OcrPruefentscheidung'
+                UNION ALL SELECT N'OrdinataOcrKontrolle' UNION ALL SELECT N'Quelle'
+                UNION ALL SELECT N'SeitenMapping' UNION ALL SELECT N'SeitenOCR'
+            ),
+            Lesen AS (
+                SELECT CASE WHEN COUNT(*) = SUM(CASE WHEN HAS_PERMS_BY_NAME(N'dbo.' + QUOTENAME(s.Name),
+                                                                           N'OBJECT', N'SELECT') = 1
+                                                     THEN 1 ELSE 0 END)
+                            THEN 1 ELSE 0 END AS DarfLesen
+                FROM Soll AS s
+            ),
+            Pruefung AS (
+                SELECT N'SERVER' AS Klasse, CAST(N'' AS nvarchar(512)) COLLATE DATABASE_DEFAULT AS Objekt, p.permission_name COLLATE DATABASE_DEFAULT AS Recht,
                        HAS_PERMS_BY_NAME(NULL, NULL, p.permission_name) AS Hat
                 FROM sys.fn_builtin_permissions(N'SERVER') AS p
                 UNION ALL
-                SELECT N'DATABASE', CAST(DB_NAME() AS nvarchar(512)), p.permission_name,
+                SELECT N'DATABASE', CAST(DB_NAME() AS nvarchar(512)) COLLATE DATABASE_DEFAULT, p.permission_name COLLATE DATABASE_DEFAULT,
                        HAS_PERMS_BY_NAME(DB_NAME(), N'DATABASE', p.permission_name)
                 FROM sys.fn_builtin_permissions(N'DATABASE') AS p
                 UNION ALL
-                SELECT N'SCHEMA', CAST(s.name AS nvarchar(512)), p.permission_name,
+                SELECT N'SCHEMA', CAST(s.name AS nvarchar(512)) COLLATE DATABASE_DEFAULT, p.permission_name COLLATE DATABASE_DEFAULT,
                        HAS_PERMS_BY_NAME(s.name, N'SCHEMA', p.permission_name)
                 FROM sys.schemas AS s
                 CROSS JOIN sys.fn_builtin_permissions(N'SCHEMA') AS p
                 UNION ALL
-                SELECT N'OBJECT', CAST(SCHEMA_NAME(o.schema_id) + N'.' + o.name AS nvarchar(512)), p.permission_name,
+                SELECT N'OBJECT', CAST(SCHEMA_NAME(o.schema_id) + N'.' + o.name AS nvarchar(512)) COLLATE DATABASE_DEFAULT, p.permission_name COLLATE DATABASE_DEFAULT,
                        HAS_PERMS_BY_NAME(QUOTENAME(SCHEMA_NAME(o.schema_id)) + N'.' + QUOTENAME(o.name),
                                          N'OBJECT', p.permission_name)
                 FROM sys.objects AS o
@@ -98,8 +127,8 @@ public record EffektiveRechte(
                 WHERE o.is_ms_shipped = 0
                   AND o.type IN ('U', 'V', 'P', 'PC', 'X', 'FN', 'IF', 'TF', 'FS', 'FT', 'AF', 'SN', 'SO', 'SQ')
                 UNION ALL
-                SELECT N'COLUMN', CAST(SCHEMA_NAME(o.schema_id) + N'.' + o.name + N'.' + c.name AS nvarchar(512)),
-                       p.Recht,
+                SELECT N'COLUMN', CAST(SCHEMA_NAME(o.schema_id) + N'.' + o.name + N'.' + c.name AS nvarchar(512)) COLLATE DATABASE_DEFAULT,
+                       p.Recht COLLATE DATABASE_DEFAULT,
                        HAS_PERMS_BY_NAME(QUOTENAME(SCHEMA_NAME(o.schema_id)) + N'.' + QUOTENAME(o.name),
                                          N'OBJECT', p.Recht, c.name, N'COLUMN')
                 FROM sys.objects AS o
@@ -109,14 +138,14 @@ public record EffektiveRechte(
                 WHERE o.is_ms_shipped = 0
                   AND o.type IN ('U', 'V')
                 UNION ALL
-                SELECT N'TYPE', CAST(SCHEMA_NAME(t.schema_id) + N'.' + t.name AS nvarchar(512)), p.permission_name,
+                SELECT N'TYPE', CAST(SCHEMA_NAME(t.schema_id) + N'.' + t.name AS nvarchar(512)) COLLATE DATABASE_DEFAULT, p.permission_name COLLATE DATABASE_DEFAULT,
                        HAS_PERMS_BY_NAME(QUOTENAME(SCHEMA_NAME(t.schema_id)) + N'.' + QUOTENAME(t.name),
                                          N'TYPE', p.permission_name)
                 FROM sys.types AS t
                 CROSS JOIN sys.fn_builtin_permissions(N'TYPE') AS p
                 WHERE t.is_user_defined = 1
                 UNION ALL
-                SELECT N'USER', CAST(dp.name AS nvarchar(512)), p.permission_name,
+                SELECT N'USER', CAST(dp.name AS nvarchar(512)) COLLATE DATABASE_DEFAULT, p.permission_name COLLATE DATABASE_DEFAULT,
                        HAS_PERMS_BY_NAME(dp.name, N'USER', p.permission_name)
                 FROM sys.database_principals AS dp
                 CROSS JOIN sys.fn_builtin_permissions(N'USER') AS p
@@ -124,19 +153,19 @@ public record EffektiveRechte(
                   AND dp.principal_id > 4
                   AND dp.principal_id <> DATABASE_PRINCIPAL_ID()
                 UNION ALL
-                SELECT N'ROLE', CAST(dp.name AS nvarchar(512)), p.permission_name,
+                SELECT N'ROLE', CAST(dp.name AS nvarchar(512)) COLLATE DATABASE_DEFAULT, p.permission_name COLLATE DATABASE_DEFAULT,
                        HAS_PERMS_BY_NAME(dp.name, N'ROLE', p.permission_name)
                 FROM sys.database_principals AS dp
                 CROSS JOIN sys.fn_builtin_permissions(N'ROLE') AS p
                 WHERE dp.type = 'R' AND dp.principal_id > 0
                 UNION ALL
-                SELECT N'APPLICATION ROLE', CAST(dp.name AS nvarchar(512)), p.permission_name,
+                SELECT N'APPLICATION ROLE', CAST(dp.name AS nvarchar(512)) COLLATE DATABASE_DEFAULT, p.permission_name COLLATE DATABASE_DEFAULT,
                        HAS_PERMS_BY_NAME(dp.name, N'APPLICATION ROLE', p.permission_name)
                 FROM sys.database_principals AS dp
                 CROSS JOIN sys.fn_builtin_permissions(N'APPLICATION ROLE') AS p
                 WHERE dp.type = 'A'
                 UNION ALL
-                SELECT N'LOGIN', CAST(sp.name AS nvarchar(512)), p.permission_name,
+                SELECT N'LOGIN', CAST(sp.name AS nvarchar(512)) COLLATE DATABASE_DEFAULT, p.permission_name COLLATE DATABASE_DEFAULT,
                        HAS_PERMS_BY_NAME(sp.name, N'LOGIN', p.permission_name)
                 FROM sys.server_principals AS sp
                 CROSS JOIN sys.fn_builtin_permissions(N'LOGIN') AS p
@@ -150,17 +179,21 @@ public record EffektiveRechte(
                            WHEN Hat IS NULL THEN N'UNBESTIMMT'
                            WHEN Hat = 1 AND NOT (
                                   (Klasse = N'SERVER' AND Recht IN (N'CONNECT SQL', N'VIEW ANY DATABASE'))
-                               OR (Klasse = N'DATABASE' AND Recht IN (N'CONNECT', N'SELECT',
+                               OR (Klasse = N'DATABASE' AND Recht IN (N'CONNECT',
                                       N'VIEW ANY COLUMN ENCRYPTION KEY DEFINITION',
                                       N'VIEW ANY COLUMN MASTER KEY DEFINITION'))
-                               OR (Klasse IN (N'SCHEMA', N'OBJECT', N'COLUMN') AND Recht = N'SELECT'))
+                               OR (Klasse = N'OBJECT' AND Recht = N'SELECT'
+                                   AND EXISTS (SELECT 1 FROM Soll AS s WHERE Objekt = N'dbo.' + s.Name))
+                               OR (Klasse = N'COLUMN' AND Recht = N'SELECT'
+                                   AND EXISTS (SELECT 1 FROM Soll AS s
+                                               WHERE LEFT(Objekt, LEN(s.Name) + 5) = N'dbo.' + s.Name + N'.')))
                                THEN N'VERSTOSS'
                        END AS Befund
                 FROM Pruefung
             )
             SELECT
                 IS_SRVROLEMEMBER(N'sysadmin') AS IstSysadmin,
-                HAS_PERMS_BY_NAME(DB_NAME(), N'DATABASE', N'SELECT') AS DarfLesen,
+                MAX(l.DarfLesen) AS DarfLesen,
                 SUM(CASE WHEN b.Klasse = N'SERVER' THEN 1 ELSE 0 END) AS GeprueftServer,
                 SUM(CASE WHEN b.Klasse = N'DATABASE' THEN 1 ELSE 0 END) AS GeprueftDatenbank,
                 SUM(CASE WHEN b.Klasse = N'OBJECT' THEN 1 ELSE 0 END) AS GeprueftObjekte,
@@ -170,6 +203,7 @@ public record EffektiveRechte(
                                      THEN b.Befund + N' ' + b.Klasse + N' ' + b.Objekt + N' ' + b.Recht END
                                 AS nvarchar(max)), N', ') AS Befunde
             FROM Bewertet AS b
+            CROSS JOIN Lesen AS l
             """;
 
     public static EffektiveRechte lese(Connection verbindung) throws SQLException {
@@ -220,7 +254,7 @@ public record EffektiveRechte(
             throw rechte(unbestimmt + " Rechtepruefung(en) lieferten NULL (unbestimmt): " + kurz(befunde));
         }
         if (darfLesen != 1) {
-            throw rechte("Die Anmeldung hat kein Leserecht auf die Datenbank.");
+            throw rechte("Die Anmeldung hat nicht auf alle Ordinata-Tabellen (dbo) Leserecht.");
         }
         if (istSysadmin != 0) {
             throw rechte("Die Anmeldung ist Mitglied der Serverrolle sysadmin. "

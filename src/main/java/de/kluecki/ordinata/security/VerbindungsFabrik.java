@@ -11,8 +11,8 @@ import java.util.Properties;
  *
  * <p>Die URL wird aus validierten Einzelwerten gebaut (kein Freitext, keine
  * Windows-Authentifizierung, Passwort nur in den Verbindungseigenschaften).
- * Jede Verbindung wird vor der Rueckgabe vollstaendig auf Identitaet und
- * effektive Rechte geprueft und im Modus NUR_LESEN schreibgeschuetzt umhuellt.</p>
+ * Jede Verbindung wird vor der Rueckgabe auf Identitaet geprueft (effektive Rechte
+ * einmal je Programmlauf, ORD-SEC-01a.4) und im Modus NUR_LESEN schreibgeschuetzt umhuellt.</p>
  */
 public final class VerbindungsFabrik {
 
@@ -29,6 +29,8 @@ public final class VerbindungsFabrik {
     private final Verbinder verbinder;
     private final Sicherheitsprotokoll log;
     private final String url;
+    /** Ergebnis der bestandenen Rechtepruefung dieses Programmlaufs; null bis zur ersten Verbindung. */
+    private volatile EffektiveRechte gepruefteRechte;
 
     public VerbindungsFabrik(SicherheitsKonfiguration k, Zugangsdaten zugangsdaten,
                              Verbinder verbinder, Sicherheitsprotokoll log) {
@@ -54,7 +56,10 @@ public final class VerbindungsFabrik {
                 .append(";loginTimeout=15")
                 // ORD-SEC-01a.1 B02: keine transparente Wiederverbindung (Connection Resiliency,
                 // Treiber-Standard 1). Jede neue physische Sitzung entsteht nur ueber oeffneGeprueft().
-                .append(";connectRetryCount=0");
+                .append(";connectRetryCount=0")
+                // ORD-SEC-01a.4: Wird ein Abbruch nach Abfragezeitlimit nicht binnen 10 s bestaetigt,
+                // schliesst der Treiber die Verbindung.
+                .append(";cancelQueryTimeout=10");
         if (k.modus() == Betriebsmodus.NUR_LESEN) {
             sb.append(";applicationIntent=ReadOnly");
         }
@@ -74,11 +79,13 @@ public final class VerbindungsFabrik {
     }
 
     /**
-     * ORD-SEC-01a, B02: Jede neue Verbindung wird vor der Freigabe vollstaendig
+     * ORD-SEC-01a, B02: Jede neue Verbindung wird vor der Freigabe auf ihre Identitaet
      * geprueft (Servername, Datenbank, Anmeldung, urspruengliche Anmeldung,
-     * database_id, database_guid, create_date sowie effektive Rechte gegen das
-     * minimale Leseprofil). Abweichende oder unbestimmte Ergebnisse schliessen die
-     * Verbindung; der Aufrufer erhaelt eine SQLException mit SicherheitsAusnahme.
+     * database_id, database_guid, create_date). Die effektiven Rechte gegen das minimale
+     * Leseprofil werden seit ORD-SEC-01a.4 einmal je Programmlauf bei der ersten Verbindung
+     * (Programmstart) geprueft; die Anmeldung ist durch die Identitaetspruefung je Verbindung
+     * dieselbe. Abweichende oder unbestimmte Ergebnisse schliessen die Verbindung; der
+     * Aufrufer erhaelt eine SQLException mit SicherheitsAusnahme.
      */
     public GepruefteVerbindung oeffneGeprueft() throws SQLException {
         if (konfiguration.modus() != Betriebsmodus.NUR_LESEN) {
@@ -105,11 +112,17 @@ public final class VerbindungsFabrik {
             } catch (SicherheitsAusnahme sa) {
                 throw abgewiesen("ZIEL_ABGEWIESEN", sa);
             }
-            EffektiveRechte rechte = EffektiveRechte.lese(echt);
-            try {
-                rechte.pruefeFuer(konfiguration.modus());
-            } catch (SicherheitsAusnahme sa) {
-                throw abgewiesen("RECHTE_ABGEWIESEN", sa);
+            // ORD-SEC-01a.4: umfassende Rechtepruefung einmal je Programmlauf (erste Verbindung, d. h. beim
+            // Start in SicherheitsStart). Identitaet und Anmeldung werden weiterhin je Verbindung geprueft.
+            EffektiveRechte rechte = gepruefteRechte;
+            if (rechte == null) {
+                rechte = EffektiveRechte.lese(echt);
+                try {
+                    rechte.pruefeFuer(konfiguration.modus());
+                } catch (SicherheitsAusnahme sa) {
+                    throw abgewiesen("RECHTE_ABGEWIESEN", sa);
+                }
+                gepruefteRechte = rechte;
             }
             Connection geschuetzt = SchreibgeschuetzteVerbindung.umhuelle(echt,
                     grund -> log.schreibe("SCHREIBSPERRE_JDBC", grund));

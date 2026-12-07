@@ -17,9 +17,28 @@
         <junit.version>5.13.4</junit.version>
 
         <!-- Lesende Integrationstests gegen die produktive QuellenDB laufen nur
-             auf ausdruecklichen Aufruf (-DexcludedGroups= -Dgroups=produktivLesend). -->
-        <ordinata.test.ausgeschlossen>produktivLesend</ordinata.test.ausgeschlossen>
+             auf ausdruecklichen Aufruf (-Dordinata.test.ausgeschlossen= -Dgroups=produktivLesend bzw. produktivMessung). -->
+        <ordinata.test.ausgeschlossen>produktivLesend,produktivMessung</ordinata.test.ausgeschlossen>
+
+        <!-- Externe Sicherheitskonfiguration fuer javafx:run (BAT-Start und IntelliJ gleich).
+             Vorrang: Umgebungsvariable ORDINATA_KONFIGURATION (Profil unten), sonst die feste
+             Ablage relativ zum Projekt, wie im Startskript: <Ordinata>\betrieb\config. -->
+        <ordinata.konfiguration.start>${project.basedir}/../../betrieb/config/ordinata.properties</ordinata.konfiguration.start>
     </properties>
+
+    <profiles>
+        <profile>
+            <id>konfiguration-aus-umgebung</id>
+            <activation>
+                <property>
+                    <name>env.ORDINATA_KONFIGURATION</name>
+                </property>
+            </activation>
+            <properties>
+                <ordinata.konfiguration.start>${env.ORDINATA_KONFIGURATION}</ordinata.konfiguration.start>
+            </properties>
+        </profile>
+    </profiles>
 
     <dependencyManagement>
         <dependencies>
@@ -128,6 +147,11 @@
                 <version>0.0.8</version>
                 <configuration>
                     <mainClass>de.kluecki.db.PostverordnungenApp</mainClass>
+                    <!-- Der Anwendungsprozess erhaelt die Konfiguration ausdruecklich, unabhaengig davon,
+                         ob die IDE Umgebungsvariablen an ihn weiterreicht (ORD-SEC-01a.4). -->
+                    <options>
+                        <option>-Dordinata.konfiguration=${ordinata.konfiguration.start}</option>
+                    </options>
                 </configuration>
             </plugin>
         </plugins>

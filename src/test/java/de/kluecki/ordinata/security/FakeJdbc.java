@@ -20,6 +20,8 @@ import java.util.Map;
 final class FakeJdbc {
 
     final List<String> aufrufe = new ArrayList<>();
+    /** ORD-SEC-01a.4: zuletzt gesetztes Abfragezeitlimit je SQL-Text. */
+    final Map<String, Integer> zeitlimits = new java.util.HashMap<>();
     /** Alle beim Treiber angekommenen Aufrufe als "Schnittstelle.signatur". */
     final List<String> signaturen = new ArrayList<>();
     /** Vollstaendige SQL-Texte, die prepareStatement am Treiber erreicht haben. */
@@ -132,6 +134,9 @@ final class FakeJdbc {
         return Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{typ},
                 (proxy, m, args) -> {
                     aufrufe.add("anweisung." + m.getName());
+                    if (m.getName().equals("setQueryTimeout")) {
+                        zeitlimits.put(sql, (Integer) args[0]);
+                    }
                     signaturen.add((sql == null ? "Statement." : "PreparedStatement.") + SchreibgeschuetzteVerbindung.signatur(m));
                     if (bindungsFehler != null && m.getName().equals("clearParameters")) {
                         throw bindungsFehler;

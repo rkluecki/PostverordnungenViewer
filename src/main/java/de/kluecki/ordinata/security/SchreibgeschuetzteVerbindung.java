@@ -282,6 +282,17 @@ public final class SchreibgeschuetzteVerbindung {
                         throw sperre(ablehnung, "Abfrage " + abfrage.kennung() + " ist in der Anwendung nicht zulaessig");
                     }
                     PreparedStatement ps = (PreparedStatement) rufe(echt, methode, args);
+                    try {
+                        // ORD-SEC-01a.4: zentrales Abfragezeitlimit je Katalogeintrag
+                        ps.setQueryTimeout(abfrage.zeitlimitSekunden());
+                    } catch (SQLException | RuntimeException e) {
+                        try {
+                            ps.close();
+                        } catch (SQLException | RuntimeException schliessfehler) {
+                            e.addSuppressed(schliessfehler);
+                        }
+                        throw e;
+                    }
                     return umhuelleAnweisung(ps, abfrage);
                 }
                 case "createStatement()", "createStatement(int,int)", "createStatement(int,int,int)" -> {

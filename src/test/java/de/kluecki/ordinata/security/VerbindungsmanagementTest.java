@@ -103,8 +103,9 @@ class VerbindungsmanagementTest {
         eintraege.hatEintraegeZuHeft(1);
         eintraege.findByTitelContains("Post");
         eintraege.findAllTypen();
-        // je Aufruf: 1 Verbindung, Identitaets- und Rechtepruefung (2 Anweisungen) + 1 Anwendungsabfrage
-        assertEquals(new Stand(7, 7, 21, 21, 21, 21, 7, 7), differenz(vorher, stand()));
+        // je Aufruf: 1 Verbindung, Identitaetspruefung + 1 Anwendungsabfrage (Rechte einmal beim Start, ORD-SEC-01a.4)
+        // ORD-SEC-01a.4: jede Anweisung erhaelt ein Zeitlimit (Identitaet 5 s, Rechte 30 s, Anwendung 15 s)
+        assertEquals(new Stand(7, 7, 14, 14, 14, 14, 7, 14), differenz(vorher, stand()));
         assertFalse(protokoll().contains("SCHREIBSPERRE_JDBC"));
     }
 
@@ -115,7 +116,7 @@ class VerbindungsmanagementTest {
             hefte.findByBand(i);
             eintraege.findByHeft(i);
         }
-        assertEquals(new Stand(10, 10, 30, 30, 30, 30, 10, 10), differenz(vorher, stand()));
+        assertEquals(new Stand(10, 10, 20, 20, 20, 20, 10, 20), differenz(vorher, stand()));
     }
 
     @Test
@@ -137,21 +138,6 @@ class VerbindungsmanagementTest {
     }
 
     @Test
-    void abgewieseneRechtepruefungGibtKeineVerbindungFrei() throws Exception {
-        treiber.antwort(EffektiveRechte.ABFRAGE, FakeJdbc.rechte(0, 1, 30, 80, 1, 0, "ALTER auf DATABASE"));
-        int sql = treiber.sqlTexte.size();
-        Stand vorher = stand();
-        assertThrows(Exception.class, () -> hefte.findById(1));
-        assertTrue(eintraege.findByHeft(1).isEmpty());
-        Stand d = differenz(vorher, stand());
-        assertEquals(2, d.geoeffnet());
-        assertEquals(2, d.geschlossen(), "abgewiesene Verbindung nicht geschlossen");
-        assertEquals(d.vorbereitet(), d.anweisungZu());
-        assertFalse(anwendungsabfrageErreicht(sql), "Anwendungsabfrage trotz abgewiesener Rechte");
-        assertTrue(protokoll().contains("| RECHTE_ABGEWIESEN |"));
-    }
-
-    @Test
     void fehlerBeiVorbereitungBindungUndAbfrageGebenAlleRessourcenFrei() {
         SQLException vorbereitung = new SQLException("Vorbereitung");
         SQLException bindung = new SQLException("Bindung");
@@ -160,25 +146,25 @@ class VerbindungsmanagementTest {
         treiber.vorbereitungsFehler = vorbereitung;
         Stand vorher = stand();
         assertSame(vorbereitung, assertThrows(SQLException.class, () -> hefte.findById(1)));
-        // 3 vorbereitet (2 Pruefungen + 1 fehlgeschlagen), 2 Anweisungen entstanden und geschlossen
-        assertEquals(new Stand(1, 1, 3, 2, 2, 2, 1, 1), differenz(vorher, stand()));
+        // 2 vorbereitet (Identitaet + 1 fehlgeschlagen), 1 Anweisung entstanden und geschlossen
+        assertEquals(new Stand(1, 1, 2, 1, 1, 1, 1, 1), differenz(vorher, stand()));
         treiber.vorbereitungsFehler = null;
 
         treiber.bindungsFehler = bindung;
         vorher = stand();
         assertSame(bindung, assertThrows(SQLException.class, () -> hefte.findById(1)));
-        assertEquals(new Stand(1, 1, 3, 3, 2, 2, 1, 1), differenz(vorher, stand()));
+        assertEquals(new Stand(1, 1, 2, 2, 1, 1, 1, 2), differenz(vorher, stand()));
         treiber.bindungsFehler = null;
 
         treiber.ausfuehrungsFehler = abfrage;
         vorher = stand();
         assertSame(abfrage, assertThrows(SQLException.class, () -> eintraege.findByTitelContains("Post")));
         // executeQuery der Anwendungsabfrage erreichte den Treiber und schlug fehl: kein ResultSet
-        assertEquals(new Stand(1, 1, 3, 3, 3, 2, 1, 1), differenz(vorher, stand()));
+        assertEquals(new Stand(1, 1, 2, 2, 2, 1, 1, 2), differenz(vorher, stand()));
         // Methoden, die Fehler bisher protokollieren und leer zurueckgeben, behalten dieses Verhalten
         vorher = stand();
         assertTrue(hefte.findByBand(1).isEmpty());
-        assertEquals(new Stand(1, 1, 3, 3, 3, 2, 1, 1), differenz(vorher, stand()));
+        assertEquals(new Stand(1, 1, 2, 2, 2, 1, 1, 2), differenz(vorher, stand()));
         treiber.ausfuehrungsFehler = null;
     }
 

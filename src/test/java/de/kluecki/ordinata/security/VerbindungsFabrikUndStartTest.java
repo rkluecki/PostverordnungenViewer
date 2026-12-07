@@ -58,6 +58,7 @@ class VerbindungsFabrikUndStartTest {
     void transparenteWiederverbindungIstAbgeschaltet() throws Exception {
         String url = VerbindungsFabrik.baueUrl(new TestKonfiguration(tmp).lade());
         assertTrue(url.contains(";connectRetryCount=0;"), url);
+        assertTrue(url.contains(";cancelQueryTimeout=10;"), "ORD-SEC-01a.4: Abbruchsicherung: " + url);
         assertEquals(1, url.split("(?i)connectRetryCount=", -1).length - 1, "genau eine Angabe: " + url);
         assertFalse(url.toLowerCase().contains("connectretryinterval"), url);
     }
@@ -181,9 +182,9 @@ class VerbindungsFabrikUndStartTest {
 
     /** B02/B03: Rechteaenderung nach dem Start oder unbestimmte Rechtepruefung sperrt neue Verbindungen. */
     @Test
-    void rechteaenderungOderUnbestimmteRechteNachStartWerdenAbgewiesen() throws Exception {
-        FakeJdbc ziel = korrektesZiel();
-        SicherheitsKontext k = gestartet(ziel);
+    void unzulaessigeOderUnbestimmteRechteWerdenBeiDerErstenVerbindungAbgewiesen() throws Exception {
+        SicherheitsKonfiguration konf = new TestKonfiguration(tmp).lade();
+        Sicherheitsprotokoll log = new Sicherheitsprotokoll(tmp, Clock.systemDefaultZone());
         List<Map<String, Object>> faelle = List.of(
                 FakeJdbc.rechte(0, 1, 30, 80, 1, 0, "VERSTOSS OBJECT dbo.Heft UPDATE"),
                 FakeJdbc.rechte(0, 1, 30, 80, 1, 0, "VERSTOSS OBJECT dbo.Prozedur EXECUTE"),
@@ -192,18 +193,48 @@ class VerbindungsFabrikUndStartTest {
                 FakeJdbc.rechte(0, null, 30, 80, 0, 0, null),
                 FakeJdbc.rechte(null, 1, 30, 80, 0, 0, null),
                 FakeJdbc.rechte(0, 1, null, null, null, null, null));
+        FakeJdbc ohneZeile = korrektesZiel();
+        ohneZeile.antworten.remove(EffektiveRechte.ABFRAGE);
+        List<FakeJdbc> ziele = new java.util.ArrayList<>();
         for (Map<String, Object> rechte : faelle) {
-            ziel.antwort(EffektiveRechte.ABFRAGE, rechte);
-            ziel.geschlossen = false;
-            SQLException e = assertThrows(SQLException.class, () -> k.verbindungsFabrik().oeffne(), rechte.toString());
-            assertEquals(SicherheitsAusnahme.Art.RECHTE, SicherheitsAusnahme.findeIn(e).art(), rechte.toString());
-            assertTrue(ziel.geschlossen, rechte.toString());
+            ziele.add(korrektesZiel().antwort(EffektiveRechte.ABFRAGE, rechte));
         }
-        ziel.antworten.remove(EffektiveRechte.ABFRAGE);
-        SQLException e = assertThrows(SQLException.class, () -> k.verbindungsFabrik().oeffne());
-        assertEquals(SicherheitsAusnahme.Art.RECHTE, SicherheitsAusnahme.findeIn(e).art(), "keine Ergebniszeile");
-        String protokoll = Files.readString(k.protokoll().aktuelleDatei(), StandardCharsets.UTF_8);
+        ziele.add(ohneZeile);
+        for (FakeJdbc ziel : ziele) {
+            VerbindungsFabrik f = new VerbindungsFabrik(konf, new Zugangsdaten(TestKonfiguration.LOGIN,
+                    "pw".toCharArray()), (url, p) -> ziel.verbindung(), log);
+            // ORD-SEC-01a.4: abgewiesen wird die erste Verbindung (Programmstart); auch jede weitere,
+            // solange keine Rechtepruefung bestanden ist
+            for (int versuch = 0; versuch < 2; versuch++) {
+                ziel.geschlossen = false;
+                SQLException e = assertThrows(SQLException.class, f::oeffne, ziel.antworten.toString());
+                assertEquals(SicherheitsAusnahme.Art.RECHTE, SicherheitsAusnahme.findeIn(e).art());
+                assertTrue(ziel.geschlossen);
+            }
+        }
+        String protokoll = Files.readString(log.aktuelleDatei(), StandardCharsets.UTF_8);
         assertTrue(protokoll.contains("| RECHTE_ABGEWIESEN |"));
+    }
+
+    /** ORD-SEC-01a.4: Rechte einmal je Programmlauf, Identitaet weiterhin je Verbindung. */
+    @Test
+    void rechteEinmalJeProgrammlaufIdentitaetJeVerbindung() throws Exception {
+        FakeJdbc ziel = korrektesZiel();
+        SicherheitsKontext k = gestartet(ziel);
+        long rechteVorher = ziel.sqlTexte.stream().filter(EffektiveRechte.ABFRAGE::equals).count();
+        long identitaetVorher = ziel.sqlTexte.stream().filter(DatenbankIdentitaet.ABFRAGE::equals).count();
+        assertEquals(1, rechteVorher, "Rechtepruefung beim Start");
+        for (int i = 0; i < 3; i++) {
+            k.verbindungsFabrik().oeffne().close();
+        }
+        assertEquals(rechteVorher, ziel.sqlTexte.stream().filter(EffektiveRechte.ABFRAGE::equals).count());
+        assertEquals(identitaetVorher + 3, ziel.sqlTexte.stream().filter(DatenbankIdentitaet.ABFRAGE::equals).count());
+        // abweichende Identitaet wird auch nach dem Start je Verbindung abgewiesen
+        Map<String, Object> fremd = new java.util.HashMap<>(ziel.antworten.get(DatenbankIdentitaet.ABFRAGE));
+        fremd.put("Anmeldung", "sa");
+        ziel.antwort(DatenbankIdentitaet.ABFRAGE, fremd);
+        SQLException e = assertThrows(SQLException.class, () -> k.verbindungsFabrik().oeffne());
+        assertEquals(SicherheitsAusnahme.Art.ZIEL, SicherheitsAusnahme.findeIn(e).art());
     }
 
     /** B02: Ein Fehler waehrend der Pruefung (unbestimmt) schliesst die Verbindung ohne Freigabe. */
