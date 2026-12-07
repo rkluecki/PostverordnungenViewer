@@ -1,6 +1,8 @@
 package de.kluecki.db.repository;
 
 import de.kluecki.ordinata.security.LeseAbfrage;
+import de.kluecki.ordinata.security.Schreibeinstieg;
+import de.kluecki.ordinata.security.Schreibvorgang;
 import java.sql.*;
 import java.util.ArrayList;
 import java.util.List;
@@ -367,27 +369,39 @@ public class QuelleRepository {
         return false;
     }
 
-    public void insertBand(String gebiet, int jahr) {
+    /**
+     * Legt einen Band an und liefert seine QuelleID. ORD-SEC-02b: Dublettenschutz (Land, Jahr) in
+     * derselben Anweisung mit Bereichssperre, da kein eindeutiger Index existiert.
+     */
+    public int insertBand(String gebiet, int jahr) {
         de.kluecki.ordinata.security.Schreibschutz.pruefe(
                 de.kluecki.ordinata.security.Schreibeinstieg.BAND_ANLEGEN);
         String sql = """
             INSERT INTO Quelle (QuelleTypID, StatusID, EbeneTyp, Jahr, Titel, Land)
-            VALUES (1, 1, 'BAND', ?, ?, ?)
+            OUTPUT INSERTED.QuelleID
+            SELECT 1, 1, 'BAND', ?, ?, ?
+            WHERE NOT EXISTS (SELECT 1 FROM Quelle WITH (UPDLOCK, HOLDLOCK)
+                              WHERE EbeneTyp = 'BAND' AND Land = ? AND Jahr = ?)
             """;
 
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)) {
-
-            stmt.setInt(1, jahr);
-            stmt.setString(2, String.valueOf(jahr));
-            stmt.setString(3, gebiet);
-
-            stmt.executeUpdate();
-
-        } catch (Exception e) {
-            e.printStackTrace();
-            throw new RuntimeException("Band/Jahr konnte nicht gespeichert werden.", e);
-        }
+        return Schreibvorgang.ausfuehren(Schreibeinstieg.BAND_ANLEGEN, "Band " + gebiet + " " + jahr, v -> {
+            try (PreparedStatement stmt = v.verbindung().prepareStatement(sql)) {
+                stmt.setInt(1, jahr);
+                stmt.setString(2, String.valueOf(jahr));
+                stmt.setString(3, gebiet);
+                stmt.setString(4, gebiet);
+                stmt.setInt(5, jahr);
+                try (ResultSet rs = stmt.executeQuery()) {
+                    if (!rs.next()) {
+                        throw new Schreibvorgang.FachlicheAblehnung(
+                                "Band/Jahr " + jahr + " existiert im Gebiet " + gebiet + " bereits.");
+                    }
+                    int id = rs.getInt(1);
+                    v.detail("neu: QuelleID " + id);
+                    return id;
+                }
+            }
+        });
     }
 
     public int insertUnterband(
@@ -412,44 +426,36 @@ public class QuelleRepository {
                 BandOrdner
             )
             OUTPUT INSERTED.QuelleID
-            VALUES
-            (
-                ?,
-                1,
-                1,
-                'BAND',
-                ?,
-                ?,
-                ?,
-                ?
-            )
+            SELECT ?, 1, 1, 'BAND', ?, ?, ?, ?
+            WHERE EXISTS (SELECT 1 FROM Quelle WITH (UPDLOCK, HOLDLOCK) WHERE QuelleID = ?)
+              AND NOT EXISTS (SELECT 1 FROM Quelle WITH (UPDLOCK, HOLDLOCK)
+                              WHERE EbeneTyp = 'BAND' AND ParentQuelleID = ? AND LOWER(Titel) = LOWER(?))
             """;
 
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)) {
+        return Schreibvorgang.ausfuehren(Schreibeinstieg.UNTERBAND_ANLEGEN,
+                "Unterband " + titel + " zu " + parentQuelleId, v -> {
+            try (PreparedStatement stmt = v.verbindung().prepareStatement(sql)) {
 
-            stmt.setInt(1, parentQuelleId);
-            stmt.setInt(2, jahr);
-            stmt.setString(3, titel);
-            stmt.setString(4, gebiet);
-            stmt.setString(5, bandOrdner);
+                stmt.setInt(1, parentQuelleId);
+                stmt.setInt(2, jahr);
+                stmt.setString(3, titel);
+                stmt.setString(4, gebiet);
+                stmt.setString(5, bandOrdner);
+                stmt.setInt(6, parentQuelleId);
+                stmt.setInt(7, parentQuelleId);
+                stmt.setString(8, titel);
 
-            try (ResultSet rs = stmt.executeQuery()) {
-                if (rs.next()) {
-                    return rs.getInt("QuelleID");
+                try (ResultSet rs = stmt.executeQuery()) {
+                    if (!rs.next()) {
+                        throw new Schreibvorgang.FachlicheAblehnung("Der Unterband existiert bereits "
+                                + "oder der Hauptband ist nicht (mehr) vorhanden.");
+                    }
+                    int id = rs.getInt("QuelleID");
+                    v.detail("neu: QuelleID " + id + ", Ordner " + bandOrdner);
+                    return id;
                 }
             }
-
-        } catch (Exception e) {
-            e.printStackTrace();
-
-            throw new RuntimeException(
-                    "Unterband konnte nicht gespeichert werden.",
-                    e
-            );
-        }
-
-        return 0;
+        });
     }
 
     public boolean bandExistiert(String gebiet, int jahr) {
@@ -462,17 +468,18 @@ public class QuelleRepository {
             stmt.setString(1, gebiet);
             stmt.setInt(2, jahr);
 
-            ResultSet rs = stmt.executeQuery();
-
-            if (rs.next()) {
-                return rs.getInt(1) > 0;
+            try (ResultSet rs = stmt.executeQuery()) {
+                if (rs.next()) {
+                    return rs.getInt(1) > 0;
+                }
             }
 
-        } catch (Exception e) {
-            e.printStackTrace();
+        } catch (SQLException e) {
+            // ORD-SEC-02b (ORD-006): fail closed
+            throw new IllegalStateException("Band/Jahr konnte nicht auf Dubletten geprueft werden.", e);
         }
 
-        return false;
+        throw new IllegalStateException("Band/Jahr konnte nicht auf Dubletten geprueft werden (keine Ergebniszeile).");
     }
 
     public boolean hatBaenderZuGebiet(String gebiet) {
@@ -490,29 +497,71 @@ public class QuelleRepository {
                 }
             }
 
-        } catch (Exception e) {
-            e.printStackTrace();
+        } catch (SQLException e) {
+            // ORD-SEC-02b (ORD-006): fail closed
+            throw new IllegalStateException("Baende zum Gebiet konnten nicht geprueft werden.", e);
         }
 
-        return false;
+        throw new IllegalStateException("Baende zum Gebiet konnten nicht geprueft werden (keine Ergebniszeile).");
     }
 
+    /**
+     * ORD-SEC-02b.1 (K1): Eng begrenzter Ausgleich einer Band- bzw. Unterbandanlage. Zulaessig nur
+     * innerhalb des uebergeordneten Anlagevorgangs und nur fuer genau den Datensatz, den dieser Vorgang
+     * nachweislich angelegt hat; ausgefuehrt unter der Anlagefreigabe (keine Loeschfreigabe noetig).
+     * Es gelten dieselben Abhaengigkeitspruefungen wie beim Loeschen.
+     */
+    public void nimmBandAnlageZurueck(Schreibvorgang.Gesamtvorgang vorgang, int neueId) {
+        if (vorgang == null || vorgang != Schreibvorgang.Gesamtvorgang.aktuell()
+                || (vorgang.einstieg() != Schreibeinstieg.BAND_ANLEGEN
+                && vorgang.einstieg() != Schreibeinstieg.UNTERBAND_ANLEGEN)
+                || !vorgang.istAngelegt(neueId)) {
+            throw new IllegalStateException("Ausgleich nur fuer den im laufenden Anlagevorgang angelegten Band zulaessig.");
+        }
+        loescheBand(neueId, vorgang.einstieg(), "Ausgleich der Anlage QuelleID " + neueId);
+    }
+
+    /**
+     * Loescht einen Band nur ohne abhaengige Datensaetze. ORD-SEC-02b (ORD-006): Die Pruefung auf
+     * Unterbaende, Hefte, Seitenmapping, Seiten-OCR und OCR-Pruefentscheidungen erfolgt in derselben
+     * Anweisung mit Bereichssperren und haengt nicht von (teils fehlenden) Fremdschluesseln ab.
+     * Weitere Abhaengigkeiten mit FK (z. B. Inhaltseinheit, OrdinataOcrKontrolle) verhindert die Datenbank.
+     */
     public void deleteBand(int bandID) throws SQLException {
         de.kluecki.ordinata.security.Schreibschutz.pruefe(
                 de.kluecki.ordinata.security.Schreibeinstieg.BAND_LOESCHEN);
+        loescheBand(bandID, Schreibeinstieg.BAND_LOESCHEN, "Band " + bandID);
+    }
 
+    private void loescheBand(int bandID, Schreibeinstieg einstieg, String beschreibung) {
+        // gleiche Sperrpruefung fuer Loeschen (BAND_LOESCHEN) und eng begrenzten Ausgleich (Anlagefreigabe)
+        de.kluecki.ordinata.security.Schreibschutz.pruefe(einstieg);
         String sql = """
         DELETE FROM dbo.Quelle
         WHERE QuelleID = ?
-        AND EbeneTyp = 'BAND'
+          AND EbeneTyp = 'BAND'
+          AND NOT EXISTS (SELECT 1 FROM dbo.Quelle WITH (UPDLOCK, HOLDLOCK) WHERE ParentQuelleID = ?)
+          AND NOT EXISTS (SELECT 1 FROM dbo.Heft WITH (UPDLOCK, HOLDLOCK) WHERE BandID = ?)
+          AND NOT EXISTS (SELECT 1 FROM dbo.SeitenMapping WITH (UPDLOCK, HOLDLOCK) WHERE BandID = ?)
+          AND NOT EXISTS (SELECT 1 FROM dbo.SeitenOCR WITH (UPDLOCK, HOLDLOCK) WHERE BandID = ?)
+          AND NOT EXISTS (SELECT 1 FROM dbo.OcrPruefentscheidung WITH (UPDLOCK, HOLDLOCK) WHERE BandID = ?)
     """;
 
-        try (Connection conn = DatabaseConnection.getConnection();
-        PreparedStatement stmt = conn.prepareStatement(sql)) {
-
-            stmt.setInt(1, bandID);
-
-            stmt.executeUpdate();
-        }
+        Schreibvorgang.ausfuehren(einstieg, beschreibung, v -> {
+            if (v.vorher("dbo.Quelle", "QuelleID = ? AND EbeneTyp = 'BAND'", bandID) != 1) {
+                throw new Schreibvorgang.FachlicheAblehnung("Der Band ist nicht (mehr) vorhanden.");
+            }
+            try (PreparedStatement stmt = v.verbindung().prepareStatement(sql)) {
+                for (int i = 1; i <= 6; i++) {
+                    stmt.setInt(i, bandID);
+                }
+                if (stmt.executeUpdate() != 1) {
+                    throw new Schreibvorgang.FachlicheAblehnung("Der Band hat noch abhaengige Datensaetze "
+                            + "(Unterbaende, Hefte, Seitenmapping, Seiten-OCR oder OCR-Pruefentscheidungen) "
+                            + "und wurde nicht geloescht.");
+                }
+            }
+            return null;
+        });
     }
 }

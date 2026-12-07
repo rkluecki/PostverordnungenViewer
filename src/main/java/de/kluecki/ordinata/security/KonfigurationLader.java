@@ -8,7 +8,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.EnumSet;
 import java.time.format.DateTimeParseException;
 import java.util.HexFormat;
 import java.util.LinkedHashSet;
@@ -46,10 +48,18 @@ public final class KonfigurationLader {
     static final String K_EXPORT = "pfad.export";
     static final String K_PROTOKOLL = "pfad.protokoll";
     static final String K_NETZ = "netz.erlaubt";
+    // ORD-SEC-02b: Schreibbetrieb (nur in schreibenden Modi ausgewertet)
+    static final String K_LOGIN_SCHREIBEN = "db.login.schreiben";
+    static final String K_ZZ_SCHREIBEN = "zugangsdaten.ziel.schreiben";
+    static final String K_FREIGABE_EINSTIEGE = "freigabe.einstiege";
+    static final String K_FREIGABE_BIS = "freigabe.bis";
 
     static final Set<String> ERLAUBTE_SCHLUESSEL = Set.of(
             K_MODUS, K_HOST, K_PORT, K_SERVERNAME, K_NAME, K_LOGIN, K_GUID, K_ERSTELLT,
-            K_ENCRYPT, K_TRUST, K_ZQ, K_ZZ, K_BILDER, K_OCR, K_EXPORT, K_PROTOKOLL, K_NETZ);
+            K_ENCRYPT, K_TRUST, K_ZQ, K_ZZ, K_BILDER, K_OCR, K_EXPORT, K_PROTOKOLL, K_NETZ,
+            K_LOGIN_SCHREIBEN, K_ZZ_SCHREIBEN, K_FREIGABE_EINSTIEGE, K_FREIGABE_BIS);
+    /** Schluessel, die nur in schreibenden Modi zulaessig sind. */
+    static final Set<String> NUR_SCHREIBMODUS = Set.of(K_LOGIN_SCHREIBEN, K_ZZ_SCHREIBEN, K_FREIGABE_EINSTIEGE, K_FREIGABE_BIS);
 
     public static final String ZUGANGSDATEN_WINDOWS = "WINDOWS_ANMELDEINFORMATIONEN";
 
@@ -146,8 +156,66 @@ public final class KonfigurationLader {
             throw fehler("Im Modus NUR_LESEN muss " + K_NETZ + "=false gesetzt sein.");
         }
 
+        String loginSchreiben = null;
+        String zzSchreiben = null;
+        Set<Schreibeinstieg> freigabe = EnumSet.noneOf(Schreibeinstieg.class);
+        LocalDate freigabeBis = null;
+        if (modus.istSchreibend()) {
+            loginSchreiben = muster(p, K_LOGIN_SCHREIBEN, LOGIN);
+            if (loginSchreiben.equalsIgnoreCase(login)) {
+                throw fehler(K_LOGIN_SCHREIBEN + " muss sich von " + K_LOGIN
+                        + " unterscheiden (getrennte Lese- und Schreibanmeldung, ORD-SEC-02b E1).");
+            }
+            zzSchreiben = muster(p, K_ZZ_SCHREIBEN, ZIEL);
+            if (zzSchreiben.equals(zz)) {
+                throw fehler(K_ZZ_SCHREIBEN + " muss sich von " + K_ZZ + " unterscheiden.");
+            }
+            freigabe = einstiege(p.getProperty(K_FREIGABE_EINSTIEGE));
+            String bis = p.getProperty(K_FREIGABE_BIS);
+            if (bis != null && !bis.isBlank()) {
+                freigabeBis = datum(bis.trim());
+            }
+            if (modus == Betriebsmodus.KORREKTUR && (freigabe.isEmpty() || freigabeBis == null)) {
+                throw fehler("Im Modus KORREKTUR sind " + K_FREIGABE_EINSTIEGE + " (nicht leer) und "
+                        + K_FREIGABE_BIS + " Pflicht.");
+            }
+        } else {
+            for (String s : NUR_SCHREIBMODUS) {
+                if (p.getProperty(s) != null) {
+                    throw fehler("Schluessel " + s + " ist im Modus " + modus + " unzulaessig.");
+                }
+            }
+        }
         return new SicherheitsKonfiguration(quelle, pruefsumme, modus, host, port, servername, dbName,
-                login, guid, erstellt, encrypt, trust, zq, zz, bilder, ocr, export, protokoll, netz);
+                login, guid, erstellt, encrypt, trust, zq, zz, bilder, ocr, export, protokoll, netz,
+                loginSchreiben, zzSchreiben, freigabe, freigabeBis);
+    }
+
+    private static Set<Schreibeinstieg> einstiege(String wert) {
+        Set<Schreibeinstieg> ergebnis = EnumSet.noneOf(Schreibeinstieg.class);
+        if (wert == null || wert.isBlank()) {
+            return ergebnis;
+        }
+        for (String teil : wert.split(",")) {
+            String name = teil.trim();
+            if (name.isEmpty()) {
+                continue;
+            }
+            try {
+                ergebnis.add(Schreibeinstieg.valueOf(name));
+            } catch (IllegalArgumentException e) {
+                throw fehler("Unbekannter Schreibeinstieg in " + K_FREIGABE_EINSTIEGE + ": '" + name + "'.");
+            }
+        }
+        return ergebnis;
+    }
+
+    private static LocalDate datum(String wert) {
+        try {
+            return LocalDate.parse(wert);
+        } catch (DateTimeParseException e) {
+            throw fehler("Ungueltiges Datum fuer " + K_FREIGABE_BIS + ": '" + wert + "'. Erwartet JJJJ-MM-TT.");
+        }
     }
 
     private static Betriebsmodus modus(String wert) {
@@ -159,7 +227,7 @@ public final class KonfigurationLader {
         }
         if (!modus.istInAktuellerPhaseAktivierbar()) {
             throw fehler("Betriebsmodus " + modus + " ist in der aktuellen Entwicklungsphase nicht aktivierbar "
-                    + "(ORD-SEC-01: nur NUR_LESEN).");
+                    + "(TEMPTEST ist nicht aktivierbar).");
         }
         return modus;
     }

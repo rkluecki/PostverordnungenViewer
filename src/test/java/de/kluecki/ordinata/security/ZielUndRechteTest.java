@@ -246,7 +246,9 @@ class ZielUndRechteTest {
     }
 
     @Test
-    void andereModiSindInSec01NichtFreigeschaltet() {
+    void leseprofilGiltNurFuerNurLesen() {
+        // ORD-SEC-02b: KORREKTUR/REGELBETRIEB aktivierbar, TEMPTEST nicht; die Schreibanmeldung prueft pruefeSchreibprofil()
+        assertFalse(Betriebsmodus.TEMPTEST.istInAktuellerPhaseAktivierbar());
         for (Betriebsmodus m : Betriebsmodus.values()) {
             if (m == Betriebsmodus.NUR_LESEN) {
                 assertTrue(m.istInAktuellerPhaseAktivierbar());

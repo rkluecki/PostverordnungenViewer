@@ -45,13 +45,34 @@ public final class SicherheitsStart {
                 + k.quelle() + ", SHA-256 " + k.pruefsummeSha256());
 
         Zugangsdaten zugang = null;
+        Zugangsdaten schreibZugang = null;
+        Schreibjournal journal = null;
         try {
             PfadWaechter pfadWaechter = new PfadWaechter(k, protokoll);
             warnungen.addAll(pfadWaechter.pruefeWurzeln());
             warnungen.addAll(praeferenzAbweichungen(k));
 
             zugang = zugangsdatenQuelle.lese(k.zugangsdatenZiel());
-            VerbindungsFabrik fabrik = new VerbindungsFabrik(k, zugang, verbinder, protokoll);
+            // ORD-SEC-02b: Schreibjournal (in allen Modi gelesen, damit offene Vorgaenge sichtbar sind).
+            // ORD-SEC-02b.1 (K2): schreibende Modi setzen vor dem Lesen die exklusive Instanzsperre.
+            journal = k.modus().istSchreibend()
+                    ? Schreibjournal.oeffneExklusiv(k.protokollWurzel(), uhr, k.datenbankGuid())
+                    : new Schreibjournal(k.protokollWurzel(), uhr);
+            String startSperrgrund = null;
+            if (k.modus().istSchreibend()) {
+                if (!protokoll.istVerfuegbar()) {
+                    startSperrgrund = "Sicherheitsprotokoll nicht verfuegbar (" + protokoll.grundNichtVerfuegbar() + ").";
+                }
+                try {
+                    schreibZugang = zugangsdatenQuelle.lese(k.zugangsdatenZielSchreiben());
+                } catch (SicherheitsAusnahme e) {
+                    startSperrgrund = "Schreib-Zugangsdaten nicht lesbar: " + e.getMessage();
+                }
+            }
+            if (k.modus().istSchreibend() ? journal.istGesperrt() : !journal.sperrendeVorgaenge().isEmpty()) {
+                warnungen.add(journal.sperrgrund());
+            }
+            VerbindungsFabrik fabrik = new VerbindungsFabrik(k, zugang, schreibZugang, verbinder, protokoll);
 
             DatenbankIdentitaet identitaet;
             // Identitaet und Rechte prueft die Fabrik bei jeder Verbindung (ORD-SEC-01a, B02).
@@ -78,20 +99,42 @@ public final class SicherheitsStart {
             }
             protokoll.schreibe("ZIEL_BESTAETIGT", identitaet.servername() + " / " + identitaet.datenbank()
                     + " / " + identitaet.anmeldung() + " / GUID " + identitaet.datenbankGuid());
-            protokoll.schreibe("RECHTE_BESTAETIGT", "Leserecht vorhanden, keine effektiven Schreibrechte");
+            protokoll.schreibe("RECHTE_BESTAETIGT", "Leseanmeldung: Leserecht vorhanden, keine effektiven Schreibrechte");
+            if (k.modus().istSchreibend() && startSperrgrund == null) {
+                // Rechtepruefung der Schreibanmeldung beim Programmstart (Identitaet + Schreibprofil)
+                try (Connection c = fabrik.oeffneSchreibend()) {
+                    protokoll.schreibe("ZIEL_BESTAETIGT_SCHREIBEN", k.anmeldungSchreiben());
+                } catch (SQLException | RuntimeException e) {
+                    startSperrgrund = "Schreibanmeldung abgewiesen: " + e.getMessage();
+                }
+            }
+            if (startSperrgrund != null) {
+                warnungen.add(startSperrgrund + " Alle Schreibeinstiege bleiben gesperrt.");
+            }
+            if (k.modus().istSchreibend()) {
+                protokoll.schreibe("FREIGABE", "Einstiege " + k.freigabeEinstiege() + ", gueltig bis "
+                        + (k.freigabeBis() == null ? "unbefristet" : k.freigabeBis()));
+            }
             for (String w : warnungen) {
                 protokoll.schreibe("WARNUNG", w);
             }
 
             SicherheitsKontext kontext = new SicherheitsKontext(k, identitaet, protokoll,
-                    new SchreibSperre(k.modus(), protokoll), pfadWaechter,
-                    new NetzWaechter(k.netzErlaubt(), protokoll), fabrik, warnungen);
+                    new SchreibSperre(k.modus(), protokoll, k.freigabeEinstiege(), k.freigabeBis(), uhr, journal,
+                            startSperrgrund), pfadWaechter,
+                    new NetzWaechter(k.netzErlaubt(), protokoll), fabrik, warnungen, journal);
             SicherheitsKontext.setze(kontext);
             protokoll.schreibe("BEREIT", "Betriebsmodus " + k.modus().anzeige());
             return kontext;
         } catch (SicherheitsAusnahme e) {
             if (zugang != null) {
                 zugang.loeschen();
+            }
+            if (schreibZugang != null) {
+                schreibZugang.loeschen();
+            }
+            if (journal != null) {
+                journal.freigeben();
             }
             protokoll.schreibe("START_ABGEBROCHEN", e.art() + ": " + e.getMessage());
             throw e;

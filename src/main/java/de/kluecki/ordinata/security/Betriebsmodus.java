@@ -3,30 +3,33 @@ package de.kluecki.ordinata.security;
 /**
  * Betriebsmodi des Ordinata Security Core (ORD-QUAL-02d V3, Abschnitt 2.1).
  *
- * <p>In der aktuellen Entwicklungsphase (ORD-SEC-01) ist ausschliesslich
- * {@link #NUR_LESEN} aktivierbar. Die uebrigen Modi sind vorbereitet, werden
- * aber beim Laden der Konfiguration abgewiesen.</p>
+ * <p>Seit ORD-SEC-02b sind {@link #NUR_LESEN}, {@link #KORREKTUR} und {@link #REGELBETRIEB}
+ * aktivierbar. Schreibende Modi benoetigen eine eigene Schreibanmeldung, ein verfuegbares
+ * Sicherheitsprotokoll und ein Schreibjournal ohne offene Vorgaenge (sonst bleiben alle
+ * Schreibeinstiege gesperrt). {@link #TEMPTEST} bleibt beim Laden abgewiesen.</p>
  */
 public enum Betriebsmodus {
 
-    /** Standard der Entwicklungsphase: nur lesen, DB-seitig ueber eine Leseanmeldung erzwungen. */
-    NUR_LESEN("NUR LESEN", true),
+    /** Standard: nur lesen, DB-seitig ueber eine Leseanmeldung erzwungen. */
+    NUR_LESEN("NUR LESEN", true, false),
 
-    /** Zeitlich und fachlich begrenzte, freigegebene Bestandsaenderung (Freischaltung in SEC-02). */
-    KORREKTUR("KORREKTUR", false),
+    /** Zeitlich und fachlich begrenzte, freigegebene Aenderungen (Einstiegsliste mit Ablaufdatum). */
+    KORREKTUR("KORREKTUR", true, true),
 
-    /** Destruktive Tests ausschliesslich gegen eine temporaere Testdatenbank (nur bei Bedarf). */
-    TEMPTEST("TEMPTEST", false),
+    /** Destruktive Tests ausschliesslich gegen eine temporaere Testdatenbank (nicht aktivierbar). */
+    TEMPTEST("TEMPTEST", false, true),
 
-    /** Spaetere normale Erfassung nach Freigabe der Anwendung. */
-    REGELBETRIEB("REGELBETRIEB", false);
+    /** Normale Erfassung: R1 und R2 erlaubt, R3 nur mit Freigabe. */
+    REGELBETRIEB("REGELBETRIEB", true, true);
 
     private final String anzeige;
     private final boolean inAktuellerPhaseAktivierbar;
+    private final boolean schreibend;
 
-    Betriebsmodus(String anzeige, boolean inAktuellerPhaseAktivierbar) {
+    Betriebsmodus(String anzeige, boolean inAktuellerPhaseAktivierbar, boolean schreibend) {
         this.anzeige = anzeige;
         this.inAktuellerPhaseAktivierbar = inAktuellerPhaseAktivierbar;
+        this.schreibend = schreibend;
     }
 
     public String anzeige() {
@@ -35,5 +38,10 @@ public enum Betriebsmodus {
 
     public boolean istInAktuellerPhaseAktivierbar() {
         return inAktuellerPhaseAktivierbar;
+    }
+
+    /** true fuer Modi, in denen grundsaetzlich geschrieben werden kann (Schreibanmeldung erforderlich). */
+    public boolean istSchreibend() {
+        return schreibend;
     }
 }

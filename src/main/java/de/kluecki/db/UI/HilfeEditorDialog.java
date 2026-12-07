@@ -475,8 +475,7 @@ public class HilfeEditorDialog {
             aktueller.setReihenfolge(vorher.getReihenfolge());
             vorher.setReihenfolge(temp);
 
-            repo.updateSchritt(aktueller);
-            repo.updateSchritt(vorher);
+            repo.tauscheReihenfolge(aktueller, vorher);
 
             List<HilfeSchritt> neu =
                     repo.findSchritteZuThema(thema.getHilfeThemaID());
@@ -515,8 +514,7 @@ public class HilfeEditorDialog {
             aktueller.setReihenfolge(nachher.getReihenfolge());
             nachher.setReihenfolge(temp);
 
-            repo.updateSchritt(aktueller);
-            repo.updateSchritt(nachher);
+            repo.tauscheReihenfolge(aktueller, nachher);
 
             List<HilfeSchritt> neu =
                     repo.findSchritteZuThema(thema.getHilfeThemaID());

@@ -2,6 +2,8 @@ package de.kluecki.db.repository;
 
 import de.kluecki.ordinata.security.LeseAbfrage;
 import de.kluecki.ordinata.security.OcrGebietssuche;
+import de.kluecki.ordinata.security.Schreibeinstieg;
+import de.kluecki.ordinata.security.Schreibvorgang;
 import de.kluecki.db.DatabaseConnection;
 import de.kluecki.db.model.SeitenOCR;
 import de.kluecki.db.model.SeitenOCRSuchtreffer;
@@ -97,10 +99,9 @@ public class SeitenOCRRepository {
             }
 
         } catch (Exception e) {
-            e.printStackTrace();
+            // ORD-SEC-02b: fail closed (Entscheidung ueber Ersetzen/Neuanlage)
+            throw new IllegalStateException("Vorhandenes OCR konnte nicht geprueft werden.", e);
         }
-
-        return false;
     }
 
     public List<SeitenOCRSuchtreffer> sucheOcrText(int bandId, String suchbegriff, String suchart) {
@@ -190,7 +191,8 @@ public class SeitenOCRRepository {
             }
 
         } catch (Exception e) {
-            e.printStackTrace();
+            // ORD-SEC-02b (ORD-028/085): Fehler nicht als leere Trefferliste darstellen
+            throw new IllegalStateException("OCR-Suche fehlgeschlagen: " + e.getMessage(), e);
         }
 
         return treffer;
@@ -353,7 +355,8 @@ public class SeitenOCRRepository {
             }
 
         } catch (Exception e) {
-            e.printStackTrace();
+            // ORD-SEC-02b (ORD-028/085): Fehler nicht als leere Trefferliste darstellen
+            throw new IllegalStateException("OCR-Suche fehlgeschlagen: " + e.getMessage(), e);
         }
 
         return treffer;
@@ -451,7 +454,8 @@ public class SeitenOCRRepository {
             }
 
         } catch (Exception e) {
-            e.printStackTrace();
+            // ORD-SEC-02b (ORD-028/085): Fehler nicht als leere Trefferliste darstellen
+            throw new IllegalStateException("OCR-Suche fehlgeschlagen: " + e.getMessage(), e);
         }
 
         return treffer;
@@ -773,98 +777,105 @@ public class SeitenOCRRepository {
         return regex.toString();
     }
 
-    public void insertOrUpdate(SeitenOCR ocr) {
+    /** Ergebnis einer OCR-Uebernahme (ORD-SEC-02b, ORD-031). */
+    public enum ImportErgebnis {
+        /** Neue Seite angelegt. */
+        NEU,
+        /** Vorhandene Seite ohne OCR-Text ergaenzt. */
+        ERGAENZT,
+        /** Vorhandenes Original-OCR bewusst beibehalten (nur Zuordnung aktualisiert). */
+        ORIGINAL_BEHALTEN
+    }
+
+    /** Kennzeichnung einer manuellen Korrektur, deren Original-OCR ersetzt wurde (ORD-SEC-02b, E7). */
+    public static final String STATUS_PRUEFEN = "pruefen";
+
+    /**
+     * Uebernimmt OCR fuer eine Seite in einer eigenen Transaktion (E8: seitenweise). Vorhandenes
+     * Original-OCR und manuelle Korrekturen werden nie ueberschrieben.
+     */
+    public ImportErgebnis insertOrUpdate(SeitenOCR ocr) {
         de.kluecki.ordinata.security.Schreibschutz.pruefe(
                 de.kluecki.ordinata.security.Schreibeinstieg.OCR_IMPORT);
 
-        String sql = """
-                IF EXISTS (
-                    SELECT 1
-                    FROM dbo.SeitenOCR
-                    WHERE BandID = ?
-                      AND Dateiname = ?
-                )
-                BEGIN
-                    UPDATE dbo.SeitenOCR
-                    SET
-                       BildIndex = ?,
-                       LogischeSeite = ?,
-                       OCRText = CASE
-                          WHEN OCRText IS NULL OR LTRIM(RTRIM(OCRText)) = '' THEN ?
-                          ELSE OCRText
-                       END,
-                       OCRQuelle = CASE
-                          WHEN OCRQuelle IS NULL OR LTRIM(RTRIM(OCRQuelle)) = '' THEN ?
-                          ELSE OCRQuelle
-                       END,
-                       OCRFormat = CASE
-                          WHEN OCRFormat IS NULL OR LTRIM(RTRIM(OCRFormat)) = '' THEN ?
-                          ELSE OCRFormat
-                       END,
-                       GeaendertAm = SYSUTCDATETIME()
-                    WHERE BandID = ?
-                      AND Dateiname = ?
-                END
-                ELSE
-                BEGIN
-                    INSERT INTO dbo.SeitenOCR
-                    (
-                        BandID,
-                        BildIndex,
-                        Dateiname,
-                        LogischeSeite,
-                        OCRText,
-                        OCRQuelle,
-                        OCRFormat
-                    )
-                    VALUES
-                    (
-                        ?,
-                        ?,
-                        ?,
-                        ?,
-                        ?,
-                        ?,
-                        ?
-                    )
-                END
+        String sqlUpdate = """
+                UPDATE dbo.SeitenOCR
+                SET
+                   BildIndex = ?,
+                   LogischeSeite = ?,
+                   OCRText = CASE
+                      WHEN OCRText IS NULL OR LTRIM(RTRIM(OCRText)) = '' THEN ?
+                      ELSE OCRText
+                   END,
+                   OCRQuelle = CASE
+                      WHEN OCRQuelle IS NULL OR LTRIM(RTRIM(OCRQuelle)) = '' THEN ?
+                      ELSE OCRQuelle
+                   END,
+                   OCRFormat = CASE
+                      WHEN OCRFormat IS NULL OR LTRIM(RTRIM(OCRFormat)) = '' THEN ?
+                      ELSE OCRFormat
+                   END,
+                   GeaendertAm = SYSUTCDATETIME()
+                WHERE BandID = ?
+                  AND Dateiname = ?
+                """;
+        String sqlInsert = """
+                INSERT INTO dbo.SeitenOCR
+                (BandID, BildIndex, Dateiname, LogischeSeite, OCRText, OCRQuelle, OCRFormat)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """;
 
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)) {
-
-            int i = 1;
-
-            // EXISTS-Prüfung
-            stmt.setInt(i++, ocr.getBandID());
-            stmt.setString(i++, ocr.getDateiname());
-
-            // UPDATE-Werte
-            stmt.setInt(i++, ocr.getBildIndex());
-            stmt.setString(i++, ocr.getLogischeSeite());
-            stmt.setString(i++, ocr.getOcrText());
-            stmt.setString(i++, ocr.getOcrQuelle());
-            stmt.setString(i++, ocr.getOcrFormat());
-            stmt.setInt(i++, ocr.getBandID());
-            stmt.setString(i++, ocr.getDateiname());
-
-            // INSERT-Werte
-            stmt.setInt(i++, ocr.getBandID());
-            stmt.setInt(i++, ocr.getBildIndex());
-            stmt.setString(i++, ocr.getDateiname());
-            stmt.setString(i++, ocr.getLogischeSeite());
-            stmt.setString(i++, ocr.getOcrText());
-            stmt.setString(i++, ocr.getOcrQuelle());
-            stmt.setString(i++, ocr.getOcrFormat());
-
-            stmt.executeUpdate();
-
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
+        return Schreibvorgang.ausfuehren(Schreibeinstieg.OCR_IMPORT,
+                "OCR Band " + ocr.getBandID() + " Datei " + ocr.getDateiname() + " (" + ocr.getOcrFormat() + ")", v -> {
+            Connection conn = v.verbindung();
+            v.sichereBand(ocr.getBandID());
+            Schreibvorgang.Gelesen bestand = v.leseGesperrt("dbo.SeitenOCR", "OCRText",
+                    "BandID = ? AND Dateiname = ?", ocr.getBandID(), ocr.getDateiname());
+            boolean vorhanden = bestand.vorhanden();
+            boolean textVorhanden = bestand.wert() != null && !bestand.wert().isBlank();
+            if (!vorhanden) {
+                try (PreparedStatement stmt = conn.prepareStatement(sqlInsert)) {
+                    stmt.setInt(1, ocr.getBandID());
+                    stmt.setInt(2, ocr.getBildIndex());
+                    stmt.setString(3, ocr.getDateiname());
+                    stmt.setString(4, ocr.getLogischeSeite());
+                    stmt.setString(5, ocr.getOcrText());
+                    stmt.setString(6, ocr.getOcrQuelle());
+                    stmt.setString(7, ocr.getOcrFormat());
+                    Schreibvorgang.erwarte(stmt.executeUpdate(), 1, "OCR-Seite anlegen");
+                }
+                v.detail("NEU, Zeichen " + laenge(ocr.getOcrText()));
+                return ImportErgebnis.NEU;
+            }
+            try (PreparedStatement stmt = conn.prepareStatement(sqlUpdate)) {
+                int i = 1;
+                stmt.setInt(i++, ocr.getBildIndex());
+                stmt.setString(i++, ocr.getLogischeSeite());
+                stmt.setString(i++, ocr.getOcrText());
+                stmt.setString(i++, ocr.getOcrQuelle());
+                stmt.setString(i++, ocr.getOcrFormat());
+                stmt.setInt(i++, ocr.getBandID());
+                stmt.setString(i, ocr.getDateiname());
+                Schreibvorgang.erwarte(stmt.executeUpdate(), 1, "OCR-Seite aktualisieren");
+            }
+            ImportErgebnis ergebnis = textVorhanden ? ImportErgebnis.ORIGINAL_BEHALTEN : ImportErgebnis.ERGAENZT;
+            v.detail(ergebnis + ", Zeichen " + laenge(ocr.getOcrText()));
+            return ergebnis;
+        });
     }
 
-    public void ersetzeOriginalOcr(SeitenOCR ocr) {
+    private static int laenge(String s) {
+        return s == null ? 0 : s.length();
+    }
+
+    /**
+     * Ersetzt das Original-OCR einer Seite (R3). ORD-SEC-02b (E7): Eine vorhandene manuelle
+     * Korrektur bleibt erhalten und wird als ueberpruefungsbeduerftig gekennzeichnet
+     * ({@link #STATUS_PRUEFEN}). Vorher-Werte stehen im Schreibjournal.
+     *
+     * @return true, wenn eine vorhandene Korrektur gekennzeichnet wurde
+     */
+    public boolean ersetzeOriginalOcr(SeitenOCR ocr) {
         de.kluecki.ordinata.security.Schreibschutz.pruefe(
                 de.kluecki.ordinata.security.Schreibeinstieg.OCR_ORIGINAL_ERSETZEN);
 
@@ -876,29 +887,50 @@ public class SeitenOCRRepository {
                 OCRText = ?,
                 OCRQuelle = ?,
                 OCRFormat = ?,
+                OCRKorrekturStatus = CASE
+                    WHEN OCRTextKorrigiert IS NOT NULL AND LTRIM(RTRIM(OCRTextKorrigiert)) <> '' THEN ?
+                    ELSE OCRKorrekturStatus
+                END,
                 GeaendertAm = SYSUTCDATETIME()
+            OUTPUT CASE WHEN INSERTED.OCRTextKorrigiert IS NOT NULL
+                         AND LTRIM(RTRIM(INSERTED.OCRTextKorrigiert)) <> '' THEN 1 ELSE 0 END
             WHERE BandID = ?
               AND Dateiname = ?
             """;
 
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)) {
-
-            stmt.setInt(1, ocr.getBildIndex());
-            stmt.setString(2, ocr.getLogischeSeite());
-            stmt.setString(3, ocr.getOcrText());
-            stmt.setString(4, ocr.getOcrQuelle());
-            stmt.setString(5, ocr.getOcrFormat());
-            stmt.setInt(6, ocr.getBandID());
-            stmt.setString(7, ocr.getDateiname());
-
-            stmt.executeUpdate();
-
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
+        return Schreibvorgang.ausfuehren(Schreibeinstieg.OCR_ORIGINAL_ERSETZEN,
+                "Original-OCR ersetzen Band " + ocr.getBandID() + " Datei " + ocr.getDateiname(), v -> {
+            v.vorher("dbo.SeitenOCR", "BandID = ? AND Dateiname = ?", ocr.getBandID(), ocr.getDateiname());
+            int zeilen = 0;
+            boolean korrekturGekennzeichnet = false;
+            try (PreparedStatement stmt = v.verbindung().prepareStatement(sql)) {
+                stmt.setInt(1, ocr.getBildIndex());
+                stmt.setString(2, ocr.getLogischeSeite());
+                stmt.setString(3, ocr.getOcrText());
+                stmt.setString(4, ocr.getOcrQuelle());
+                stmt.setString(5, ocr.getOcrFormat());
+                stmt.setString(6, STATUS_PRUEFEN);
+                stmt.setInt(7, ocr.getBandID());
+                stmt.setString(8, ocr.getDateiname());
+                try (ResultSet rs = stmt.executeQuery()) {
+                    while (rs.next()) {
+                        zeilen++;
+                        korrekturGekennzeichnet |= rs.getInt(1) == 1;
+                    }
+                }
+            }
+            Schreibvorgang.erwarte(zeilen, 1, "Original-OCR ersetzen");
+            v.detail("ersetzt durch " + ocr.getOcrQuelle() + ", Zeichen " + laenge(ocr.getOcrText())
+                    + (korrekturGekennzeichnet ? "; manuelle Korrektur erhalten und als '" + STATUS_PRUEFEN
+                    + "' gekennzeichnet" : ""));
+            return korrekturGekennzeichnet;
+        });
     }
 
+    /**
+     * Speichert die korrigierte Fassung. ORD-SEC-02b (ORD-020): Fehler werden weitergegeben, die
+     * Zeilenzahl wird geprueft, die vorherige Fassung steht im Schreibjournal.
+     */
     public void updateKorrigiertenText(int seitenOCRID, String korrigierterText) {
         de.kluecki.ordinata.security.Schreibschutz.pruefe(
                 de.kluecki.ordinata.security.Schreibeinstieg.OCR_KORREKTUR_SPEICHERN);
@@ -913,24 +945,25 @@ public class SeitenOCRRepository {
             WHERE SeitenOCRID = ?
             """;
 
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)) {
+        Schreibvorgang.ausfuehren(Schreibeinstieg.OCR_KORREKTUR_SPEICHERN, "OCR-Korrektur SeitenOCRID " + seitenOCRID, v -> {
+            v.vorher("dbo.SeitenOCR", "SeitenOCRID = ?", seitenOCRID);
+            try (PreparedStatement stmt = v.verbindung().prepareStatement(sql)) {
 
-            stmt.setString(1, korrigierterText);
+                stmt.setString(1, korrigierterText);
 
-            if (korrigierterText == null || korrigierterText.trim().isBlank()) {
-                stmt.setString(2, "leer");
-            } else {
-                stmt.setString(2, "korrigiert");
+                if (korrigierterText == null || korrigierterText.trim().isBlank()) {
+                    stmt.setString(2, "leer");
+                } else {
+                    stmt.setString(2, "korrigiert");
+                }
+
+                stmt.setInt(3, seitenOCRID);
+
+                Schreibvorgang.erwarte(stmt.executeUpdate(), 1, "OCR-Korrektur speichern (SeitenOCRID " + seitenOCRID + ")");
             }
-
-            stmt.setInt(3, seitenOCRID);
-
-            stmt.executeUpdate();
-
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
+            v.detail("neu: " + korrigierterText);
+            return null;
+        });
     }
 
 }

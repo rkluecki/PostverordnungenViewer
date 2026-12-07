@@ -12,7 +12,15 @@ import java.util.Properties;
  * <p>Die URL wird aus validierten Einzelwerten gebaut (kein Freitext, keine
  * Windows-Authentifizierung, Passwort nur in den Verbindungseigenschaften).
  * Jede Verbindung wird vor der Rueckgabe auf Identitaet geprueft (effektive Rechte
- * einmal je Programmlauf, ORD-SEC-01a.4) und im Modus NUR_LESEN schreibgeschuetzt umhuellt.</p>
+ * einmal je Programmlauf, ORD-SEC-01a.4) und schreibgeschuetzt umhuellt. Leseverbindungen nutzen in
+ * allen Modi die Leseanmeldung mit {@code applicationIntent=ReadOnly}. ORD-SEC-02b: Schreibverbindungen
+ * ({@link #oeffneSchreibend()}) nur in schreibenden Modi, ausschliesslich mit der Schreibanmeldung,
+ * Identitaet je Verbindung, Schreibprofil einmal je Programmlauf. Sie werden nur von
+ * {@link Schreibvorgang} angefordert.</p>
+ *
+ * <p>ORD-SEC-02b.1 (W8) Betriebsregel: Rechteaenderungen an Lese- oder Schreibanmeldung nur bei beendetem
+ * Ordinata. Die Rechtepruefung erfolgt bewusst einmal je Programmlauf; eine Aenderung waehrend des Laufs
+ * wird erst beim naechsten Start geprueft.</p>
  */
 public final class VerbindungsFabrik {
 
@@ -26,14 +34,28 @@ public final class VerbindungsFabrik {
 
     private final SicherheitsKonfiguration konfiguration;
     private final Zugangsdaten zugangsdaten;
+    private final Zugangsdaten schreibZugangsdaten;
     private final Verbinder verbinder;
     private final Sicherheitsprotokoll log;
     private final String url;
+    private final String urlSchreiben;
+    /** Ergebnis der bestandenen Schreibprofilpruefung dieses Programmlaufs. */
+    private volatile EffektiveRechte gepruefteSchreibrechte;
     /** Ergebnis der bestandenen Rechtepruefung dieses Programmlaufs; null bis zur ersten Verbindung. */
     private volatile EffektiveRechte gepruefteRechte;
 
     public VerbindungsFabrik(SicherheitsKonfiguration k, Zugangsdaten zugangsdaten,
                              Verbinder verbinder, Sicherheitsprotokoll log) {
+        this(k, zugangsdaten, null, verbinder, log);
+    }
+
+    public VerbindungsFabrik(SicherheitsKonfiguration k, Zugangsdaten zugangsdaten, Zugangsdaten schreibZugangsdaten,
+                             Verbinder verbinder, Sicherheitsprotokoll log) {
+        if (schreibZugangsdaten != null && (k.anmeldungSchreiben() == null
+                || !k.anmeldungSchreiben().equalsIgnoreCase(schreibZugangsdaten.anmeldung()))) {
+            throw new SicherheitsAusnahme(SicherheitsAusnahme.Art.ZUGANGSDATEN,
+                    "Der Anmeldename im Schreib-Zugangsdateneintrag entspricht nicht db.login.schreiben.");
+        }
         if (!k.anmeldung().equalsIgnoreCase(zugangsdaten.anmeldung())) {
             throw new SicherheitsAusnahme(SicherheitsAusnahme.Art.ZUGANGSDATEN,
                     "Der Anmeldename im Zugangsdateneintrag ('" + zugangsdaten.anmeldung()
@@ -41,18 +63,30 @@ public final class VerbindungsFabrik {
         }
         this.konfiguration = k;
         this.zugangsdaten = zugangsdaten;
+        this.schreibZugangsdaten = schreibZugangsdaten;
         this.verbinder = verbinder;
         this.log = log;
         this.url = baueUrl(k);
+        this.urlSchreiben = baueSchreibUrl(k);
     }
 
+    /** URL der Leseverbindungen (in allen Modi mit applicationIntent=ReadOnly). */
     static String baueUrl(SicherheitsKonfiguration k) {
+        return basisUrl(k, "Ordinata-" + k.modus().name()).append(";applicationIntent=ReadOnly").append(';').toString();
+    }
+
+    /** URL der Schreibverbindungen (eigener Anwendungsname, ohne ReadOnly-Absicht). */
+    static String baueSchreibUrl(SicherheitsKonfiguration k) {
+        return basisUrl(k, "Ordinata-" + k.modus().name() + "-Schreiben").append(';').toString();
+    }
+
+    private static StringBuilder basisUrl(SicherheitsKonfiguration k, String anwendung) {
         StringBuilder sb = new StringBuilder("jdbc:sqlserver://")
                 .append(k.dbHost()).append(':').append(k.dbPort())
                 .append(";databaseName=").append(k.datenbankName())
                 .append(";encrypt=").append(k.verschluesselung())
                 .append(";trustServerCertificate=").append(k.serverzertifikatVertrauen())
-                .append(";applicationName=Ordinata-").append(k.modus().name())
+                .append(";applicationName=").append(anwendung)
                 .append(";loginTimeout=15")
                 // ORD-SEC-01a.1 B02: keine transparente Wiederverbindung (Connection Resiliency,
                 // Treiber-Standard 1). Jede neue physische Sitzung entsteht nur ueber oeffneGeprueft().
@@ -60,10 +94,7 @@ public final class VerbindungsFabrik {
                 // ORD-SEC-01a.4: Wird ein Abbruch nach Abfragezeitlimit nicht binnen 10 s bestaetigt,
                 // schliesst der Treiber die Verbindung.
                 .append(";cancelQueryTimeout=10");
-        if (k.modus() == Betriebsmodus.NUR_LESEN) {
-            sb.append(";applicationIntent=ReadOnly");
-        }
-        return sb.append(';').toString();
+        return sb;
     }
 
     public String urlOhneGeheimnisse() {
@@ -88,7 +119,7 @@ public final class VerbindungsFabrik {
      * Aufrufer erhaelt eine SQLException mit SicherheitsAusnahme.
      */
     public GepruefteVerbindung oeffneGeprueft() throws SQLException {
-        if (konfiguration.modus() != Betriebsmodus.NUR_LESEN) {
+        if (!konfiguration.modus().istInAktuellerPhaseAktivierbar()) {
             throw new SQLException("Betriebsmodus " + konfiguration.modus() + " ist nicht freigeschaltet.");
         }
         Properties eigenschaften = new Properties();
@@ -118,7 +149,7 @@ public final class VerbindungsFabrik {
             if (rechte == null) {
                 rechte = EffektiveRechte.lese(echt);
                 try {
-                    rechte.pruefeFuer(konfiguration.modus());
+                    rechte.pruefeLeseprofil();
                 } catch (SicherheitsAusnahme sa) {
                     throw abgewiesen("RECHTE_ABGEWIESEN", sa);
                 }
@@ -135,6 +166,65 @@ public final class VerbindungsFabrik {
                 e.addSuppressed(schliessfehler);
                 log.schreibe("VERBINDUNG_SCHLIESSEN_FEHLGESCHLAGEN", schliessfehler.getClass().getSimpleName()
                         + ": " + schliessfehler.getMessage());
+            }
+            throw e;
+        }
+    }
+
+    /** true, wenn diese Fabrik Schreibverbindungen herstellen kann (schreibender Modus mit Schreib-Zugangsdaten). */
+    public boolean kannSchreiben() {
+        return konfiguration.modus().istSchreibend() && konfiguration.modus().istInAktuellerPhaseAktivierbar()
+                && schreibZugangsdaten != null;
+    }
+
+    /**
+     * ORD-SEC-02b: Schreibverbindung mit der Schreibanmeldung. Identitaet (Server, Datenbank,
+     * Anmeldung = db.login.schreiben, urspruengliche Anmeldung, database_id, GUID, create_date) je
+     * Verbindung; Schreibprofil einmal je Programmlauf. Die Verbindung ist NICHT schreibgeschuetzt
+     * umhuellt und darf nur von {@link Schreibvorgang} verwendet werden.
+     */
+    Connection oeffneSchreibend() throws SQLException {
+        if (!kannSchreiben()) {
+            throw new SQLException("Schreibverbindungen sind im Betriebsmodus " + konfiguration.modus()
+                    + " bzw. ohne Schreib-Zugangsdaten nicht verfuegbar.");
+        }
+        Properties eigenschaften = new Properties();
+        eigenschaften.setProperty("user", konfiguration.anmeldungSchreiben());
+        char[] pw = schreibZugangsdaten.passwortKopie();
+        try {
+            eigenschaften.setProperty("password", new String(pw));
+        } finally {
+            Arrays.fill(pw, '\0');
+        }
+        Connection echt = verbinder.verbinde(urlSchreiben, eigenschaften);
+        eigenschaften.clear();
+        if (echt == null) {
+            throw new SQLException("Der Treiber lieferte keine Schreibverbindung.");
+        }
+        try {
+            DatenbankIdentitaet identitaet = DatenbankIdentitaet.lese(echt);
+            try {
+                identitaet.pruefeGegen(konfiguration, konfiguration.anmeldungSchreiben());
+            } catch (SicherheitsAusnahme sa) {
+                throw abgewiesen("ZIEL_ABGEWIESEN_SCHREIBEN", sa);
+            }
+            if (gepruefteSchreibrechte == null) {
+                EffektiveRechte rechte = EffektiveRechte.leseSchreibprofil(echt);
+                try {
+                    rechte.pruefeSchreibprofil();
+                } catch (SicherheitsAusnahme sa) {
+                    throw abgewiesen("RECHTE_ABGEWIESEN_SCHREIBEN", sa);
+                }
+                gepruefteSchreibrechte = rechte;
+                log.schreibe("RECHTE_BESTAETIGT_SCHREIBEN", konfiguration.anmeldungSchreiben()
+                        + ": Lese- und Schreibprofil vollstaendig, keine weiteren Rechte");
+            }
+            return echt;
+        } catch (SQLException | RuntimeException e) {
+            try {
+                echt.close();
+            } catch (SQLException | RuntimeException schliessfehler) {
+                e.addSuppressed(schliessfehler);
             }
             throw e;
         }

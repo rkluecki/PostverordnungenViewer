@@ -15,6 +15,8 @@ package de.kluecki.db.repository;
 
 import de.kluecki.db.DatabaseConnection;
 import de.kluecki.ordinata.security.LeseAbfrage;
+import de.kluecki.ordinata.security.Schreibeinstieg;
+import de.kluecki.ordinata.security.Schreibvorgang;
 import de.kluecki.db.model.HeftEintrag;
 
 import java.sql.*;
@@ -96,25 +98,28 @@ public class HeftEintragRepository {
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """;
 
-        try (Connection connection = DatabaseConnection.getConnection();
-             PreparedStatement stmt = connection.prepareStatement(sql)) {
-            stmt.setInt(1, eintrag.getHeftID());
-            stmt.setInt(2, eintrag.getHeftEintragTypID());
-            stmt.setString(3, eintrag.getNro());
-            stmt.setString(4, eintrag.getTitel());
+        Schreibvorgang.ausfuehren(Schreibeinstieg.HEFTEINTRAG_ANLEGEN, "HeftEintrag in Heft " + eintrag.getHeftID(), v -> {
+            try (PreparedStatement stmt = v.verbindung().prepareStatement(sql)) {
+                stmt.setInt(1, eintrag.getHeftID());
+                stmt.setInt(2, eintrag.getHeftEintragTypID());
+                stmt.setString(3, eintrag.getNro());
+                stmt.setString(4, eintrag.getTitel());
 
-            if (eintrag.getDatum() != null) {
-                stmt.setDate(5, java.sql.Date.valueOf(eintrag.getDatum()));
-            } else {
-                stmt.setNull(5, java.sql.Types.DATE);
+                if (eintrag.getDatum() != null) {
+                    stmt.setDate(5, java.sql.Date.valueOf(eintrag.getDatum()));
+                } else {
+                    stmt.setNull(5, java.sql.Types.DATE);
+                }
+
+                stmt.setInt(6, eintrag.getSeiteVon());
+                stmt.setInt(7, eintrag.getSeiteBis());
+                stmt.setString(8, eintrag.getForschungsnotiz());
+
+                Schreibvorgang.erwarte(stmt.executeUpdate(), 1, "HeftEintrag anlegen");
             }
-
-            stmt.setInt(6, eintrag.getSeiteVon());
-            stmt.setInt(7, eintrag.getSeiteBis());
-            stmt.setString(8, eintrag.getForschungsnotiz());
-
-            stmt.executeUpdate();
-        }
+            v.detail("neu: Titel " + eintrag.getTitel() + ", Seiten " + eintrag.getSeiteVon() + "-" + eintrag.getSeiteBis());
+            return null;
+        });
     }
 
     public void update(HeftEintrag eintrag) {
@@ -134,8 +139,9 @@ public class HeftEintragRepository {
             WHERE HeftEintragID = ?
             """;
 
-        try (Connection connection = DatabaseConnection.getConnection();
-             PreparedStatement stmt = connection.prepareStatement(sql)) {
+        Schreibvorgang.ausfuehren(Schreibeinstieg.HEFTEINTRAG_AENDERN, "HeftEintrag " + eintrag.getHeftEintragID(), v -> {
+            v.vorher("dbo.HeftEintrag", "HeftEintragID = ?", eintrag.getHeftEintragID());
+            try (PreparedStatement stmt = v.verbindung().prepareStatement(sql)) {
 
             stmt.setInt(1, eintrag.getHeftID());
             stmt.setInt(2, eintrag.getHeftEintragTypID());
@@ -155,11 +161,11 @@ public class HeftEintragRepository {
 
             stmt.setInt(9, eintrag.getHeftEintragID());
 
-            stmt.executeUpdate();
-
-        } catch (SQLException e) {
-            throw new RuntimeException("Fehler beim Aktualisieren des HeftEintrags.", e);
-        }
+            Schreibvorgang.erwarte(stmt.executeUpdate(), 1,
+                    "HeftEintrag aendern (HeftEintragID " + eintrag.getHeftEintragID() + ")");
+            }
+            return null;
+        });
     }
 
     public boolean hatEintraegeZuHeft(int heftId) {
@@ -175,10 +181,11 @@ public class HeftEintragRepository {
                 }
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            // ORD-SEC-02b (ORD-006/022): fail closed
+            throw new IllegalStateException("HeftEintraege zum Heft konnten nicht geprueft werden.", e);
         }
 
-        return false;
+        throw new IllegalStateException("HeftEintraege zum Heft konnten nicht geprueft werden (keine Ergebniszeile).");
     }
 
     public List<HeftEintrag> findByTitelContains(String suchtext) throws SQLException {

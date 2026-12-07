@@ -97,10 +97,11 @@ class VerbindungsmanagementTest {
     void jederAufrufOeffnetPruefteUndSchliesstSeineVerbindung() throws Exception {
         Stand vorher = stand();
         hefte.findByBand(1);
-        hefte.hatHefteZuBand(1);
+        // ORD-SEC-02b: Attrappe liefert keine Zeile -> fail closed (Ausnahme statt false)
+        assertThrows(IllegalStateException.class, () -> hefte.hatHefteZuBand(1));
         hefte.findById(1);
         eintraege.findByHeft(1);
-        eintraege.hatEintraegeZuHeft(1);
+        assertThrows(IllegalStateException.class, () -> eintraege.hatEintraegeZuHeft(1));
         eintraege.findByTitelContains("Post");
         eintraege.findAllTypen();
         // je Aufruf: 1 Verbindung, Identitaetspruefung + 1 Anwendungsabfrage (Rechte einmal beim Start, ORD-SEC-01a.4)

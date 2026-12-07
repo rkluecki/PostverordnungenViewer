@@ -13,11 +13,14 @@
 #   Windows-Anmeldeinformationsverwaltung, siehe zugangsdaten.ziel).
 # - Pfade mit Schraegstrichen (/) schreiben; ein einzelner Backslash wird
 #   von .properties-Dateien verschluckt. Im Servernamen \\ verwenden.
+# - Betriebsregel (ORD-SEC-02b.1, W8): Rechteaenderungen an den Datenbank-
+#   anmeldungen nur bei beendetem Ordinata (Rechtepruefung einmal je Start).
 # - Identitaetsmerkmale (Servername, GUID, Erstellungsdatum) muessen exakt
 #   dem Ziel entsprechen; jede Abweichung verhindert den Start.
 # =====================================================================
 
-# In der aktuellen Entwicklungsphase nur NUR_LESEN zulaessig
+# Betriebsmodus: NUR_LESEN (Standard), KORREKTUR (freigegebene Einstiege bis freigabe.bis)
+# oder REGELBETRIEB (R1/R2, R3 nur mit Freigabe). Schreibende Modi nur nach Freigabe des Auftraggebers.
 ordinata.modus=NUR_LESEN
 
 # Verbindung
@@ -45,3 +48,12 @@ pfad.protokoll=<LAUFWERK>:/<Pfad>/Ordinata/betrieb/protokoll
 
 # Netzzugriff (OCR-Download); im Modus NUR_LESEN zwingend false
 netz.erlaubt=false
+
+# --- ORD-SEC-02b: nur in KORREKTUR/REGELBETRIEB (im Modus NUR_LESEN unzulaessig, daher auskommentiert) ---
+# Getrennte Schreibanmeldung (muss sich von db.login unterscheiden) und eigener Zugangsdateneintrag
+#db.login.schreiben=<SCHREIBANMELDUNG, z. B. Ordinata_Schreiben>
+#zugangsdaten.ziel.schreiben=Ordinata/<DATENBANKNAME>/<SCHREIBANMELDUNG>
+# Freigegebene Schreibeinstiege (Namen aus Schreibeinstieg, kommagetrennt); in KORREKTUR Pflicht
+#freigabe.einstiege=OCR_KORREKTUR_SPEICHERN,LOGISCHE_SEITE_AENDERN
+# Letzter gueltiger Tag der Freigabe (JJJJ-MM-TT); in KORREKTUR Pflicht, im REGELBETRIEB optional
+#freigabe.bis=<JJJJ-MM-TT>

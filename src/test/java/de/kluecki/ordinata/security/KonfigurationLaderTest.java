@@ -63,8 +63,10 @@ class KonfigurationLaderTest {
     }
 
     @ParameterizedTest
+    // ORD-SEC-02b: KORREKTUR und REGELBETRIEB sind aktivierbar, aber nur mit Schreibanmeldung (ohne -> Abbruch);
+    // positive Faelle in SchreibbetriebTest.
     @ValueSource(strings = {"KORREKTUR", "TEMPTEST", "REGELBETRIEB", "nur_lesen", "UNBEKANNT"})
-    void nurNurLesenIstAktivierbar(String modus) throws Exception {
+    void ohneSchreibkonfigurationNurNurLesenAktivierbar(String modus) throws Exception {
         TestKonfiguration t = new TestKonfiguration(tmp).setze("ordinata.modus", modus);
         assertThrows(SicherheitsAusnahme.class, t::lade);
     }

@@ -113,7 +113,11 @@ class PfadNetzSperreProtokollTest {
 
     @Test
     void vorbereiteteModiFolgenDenRisikoklassen() {
-        SchreibSperre regel = new SchreibSperre(Betriebsmodus.REGELBETRIEB, null);
+        // ORD-SEC-02b: schreibende Modi verlangen ein verfuegbares Schreibjournal
+        assertFalse(new SchreibSperre(Betriebsmodus.REGELBETRIEB, null).istErlaubt(Schreibeinstieg.HEFT_ANLEGEN),
+                "ohne Schreibjournal kein Schreiben");
+        SchreibSperre regel = new SchreibSperre(Betriebsmodus.REGELBETRIEB, null, java.util.Set.of(), null,
+                Clock.systemDefaultZone(), new Schreibjournal(tmp, Clock.systemDefaultZone()), null);
         assertTrue(regel.istErlaubt(Schreibeinstieg.HEFT_ANLEGEN));
         assertTrue(regel.istErlaubt(Schreibeinstieg.GRUNDMAPPING));
         assertFalse(regel.istErlaubt(Schreibeinstieg.HEFT_LOESCHEN), "R3 nur mit Freigabe (SEC-02)");

@@ -1,6 +1,8 @@
 package de.kluecki.db.repository;
 
 import de.kluecki.ordinata.security.LeseAbfrage;
+import de.kluecki.ordinata.security.Schreibeinstieg;
+import de.kluecki.ordinata.security.Schreibvorgang;
 import de.kluecki.db.model.OrdinataOcrKontrolle;
 
 import java.sql.Connection;
@@ -193,7 +195,8 @@ public class OrdinataOcrKontrolleRepository {
             )
             """;
 
-        try (var stmt = connection.prepareStatement(sql)) {
+        Schreibvorgang.ausfuehren(Schreibeinstieg.KONTROLLLISTE_BEARBEITEN, "Kontrollliste neu: " + eintrag.getGebietBezeichnung(), v -> {
+        try (var stmt = v.verbindung().prepareStatement(sql)) {
 
             if (eintrag.getQuelleID() != null) {
                 stmt.setInt(1, eintrag.getQuelleID());
@@ -256,6 +259,8 @@ public class OrdinataOcrKontrolleRepository {
                     e
             );
         }
+        return null;
+        });
     }
 
     public void update(OrdinataOcrKontrolle eintrag) {
@@ -292,7 +297,9 @@ public class OrdinataOcrKontrolleRepository {
             WHERE OrdinataOcrKontrolleID = ?
             """;
 
-        try (var stmt = connection.prepareStatement(sql)) {
+        Schreibvorgang.ausfuehren(Schreibeinstieg.KONTROLLLISTE_BEARBEITEN, "Kontrollliste " + eintrag.getOrdinataOcrKontrolleID(), v -> {
+        v.vorher("dbo.OrdinataOcrKontrolle", "OrdinataOcrKontrolleID = ?", eintrag.getOrdinataOcrKontrolleID());
+        try (var stmt = v.verbindung().prepareStatement(sql)) {
 
             if (eintrag.getQuelleID() != null) {
                 stmt.setInt(1, eintrag.getQuelleID());
@@ -357,6 +364,8 @@ public class OrdinataOcrKontrolleRepository {
                     e
             );
         }
+        return null;
+        });
     }
 
     public void delete(int ordinataOcrKontrolleID) {
@@ -368,7 +377,9 @@ public class OrdinataOcrKontrolleRepository {
             WHERE OrdinataOcrKontrolleID = ?
             """;
 
-        try (var stmt = connection.prepareStatement(sql)) {
+        Schreibvorgang.ausfuehren(Schreibeinstieg.KONTROLLLISTE_LOESCHEN, "Kontrollliste loeschen " + ordinataOcrKontrolleID, v -> {
+        v.vorher("dbo.OrdinataOcrKontrolle", "OrdinataOcrKontrolleID = ?", ordinataOcrKontrolleID);
+        try (var stmt = v.verbindung().prepareStatement(sql)) {
 
             stmt.setInt(1, ordinataOcrKontrolleID);
 
@@ -386,6 +397,8 @@ public class OrdinataOcrKontrolleRepository {
                     e
             );
         }
+        return null;
+        });
     }
 
     private void setNullableInteger(

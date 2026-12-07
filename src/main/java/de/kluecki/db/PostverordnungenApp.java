@@ -34,6 +34,8 @@ import de.kluecki.db.UI.HilfeDialog;
 import de.kluecki.db.UI.HilfeEditorDialog;
 import de.kluecki.db.UI.InhaltseinheitenWindow;
 import de.kluecki.db.UI.OrdinataOcrKontrolleDialog;
+import de.kluecki.db.UI.SchreibfehlerAnzeige;
+import de.kluecki.db.UI.SpeicherAusgang;
 import de.kluecki.db.model.*;
 import de.kluecki.db.print.PrintPdfService;
 import de.kluecki.db.repository.*;
@@ -76,9 +78,11 @@ import de.kluecki.db.model.SeitenOCRSuchtreffer;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
 import de.kluecki.db.core.AppInfo;
+import de.kluecki.ordinata.security.SchreibFehler;
 import de.kluecki.ordinata.security.SchreibSperre;
 import de.kluecki.ordinata.security.Schreibeinstieg;
 import de.kluecki.ordinata.security.Schreibschutz;
+import de.kluecki.ordinata.security.Schreibvorgang;
 import de.kluecki.ordinata.security.SicherheitsAusnahme;
 import de.kluecki.ordinata.security.SicherheitsKonfiguration;
 import de.kluecki.ordinata.security.SicherheitsKontext;
@@ -458,6 +462,27 @@ public class PostverordnungenApp extends Application {
         );
 
         stage.setScene(scene);
+
+        // ORD-SEC-02b (ORD-032): kein Beenden waehrend laufender Schreibarbeiten oder PDF-Exporte.
+        // Bereits gespeicherte OCR-Seiten bleiben erhalten; eine offene Transaktion wuerde beim
+        // Abbruch verworfen und im Journal als offener Vorgang (Schreibsperre) sichtbar.
+        stage.setOnCloseRequest(ereignis -> {
+            List<String> laufend = new ArrayList<>(Schreibvorgang.laufendeArbeiten());
+            if (de.kluecki.db.print.PrintPdfService.exportLaeuft()) {
+                laufend.add("PDF-Export");
+            }
+            if (!laufend.isEmpty()) {
+                ereignis.consume();
+                Alert hinweis = new Alert(Alert.AlertType.WARNING);
+                hinweis.initOwner(stage);
+                hinweis.setTitle(AppInfo.NAME);
+                hinweis.setHeaderText("Ordinata kann noch nicht beendet werden");
+                hinweis.setContentText("Folgende Arbeiten laufen noch:\n- " + String.join("\n- ", laufend)
+                        + "\n\nBitte deren Abschluss abwarten und danach erneut beenden.");
+                hinweis.show();
+            }
+        });
+
         stage.show();
 
         List<String> sicherheitsWarnungen = SicherheitsKontext.aktuell().warnungen();
@@ -1538,8 +1563,20 @@ public class PostverordnungenApp extends Application {
                     ? bandEintrag.getTitel()
                     : String.valueOf(bandEintrag.getJahr());
 
-            if (!bandEintrag.istUnterband()
-                    && quelleRepository.hatUnterbaende(bandId)) {
+            // ORD-SEC-02b (ORD-006): Vorpruefungen nur fuer verstaendliche Meldungen; der eigentliche
+            // Schutz liegt in der Loeschanweisung (NOT EXISTS mit Sperre). Pruefungsfehler brechen ab.
+            boolean hatUnterbaende;
+            boolean hatHefte;
+            try {
+                hatUnterbaende = !bandEintrag.istUnterband() && quelleRepository.hatUnterbaende(bandId);
+                hatHefte = heftRepository.hatHefteZuBand(bandId);
+            } catch (RuntimeException pruefFehler) {
+                SchreibfehlerAnzeige.zeige(null, "Band/Jahr löschen", pruefFehler);
+                event.consume();
+                return;
+            }
+
+            if (hatUnterbaende) {
 
                 showAlert(
                         "Fehler",
@@ -1550,7 +1587,7 @@ public class PostverordnungenApp extends Application {
                 return;
             }
 
-            if (heftRepository.hatHefteZuBand(bandId)) {
+            if (hatHefte) {
                 showAlert("Fehler", "Band kann nicht gelöscht werden, solange noch Hefte existieren.");
                 event.consume();
                 return;
@@ -1599,14 +1636,38 @@ public class PostverordnungenApp extends Application {
                 return;
             }
 
+            // ORD-SEC-02b.1 (K1): uebergeordneter Vorgang vor der ersten Aenderung; DB und Dateisystem
+            // sind nicht gemeinsam atomar, jeder Schritt wird vorab vermerkt.
+            Schreibvorgang.Gesamtvorgang vorgang;
             try {
-                quelleRepository.deleteBand(bandId);
+                vorgang = Schreibvorgang.Gesamtvorgang.eroeffne(Schreibeinstieg.BAND_LOESCHEN,
+                        "Band QuelleID " + bandId + ", Ordner " + bandDir);
+            } catch (RuntimeException ex) {
+                SchreibfehlerAnzeige.zeige(null, "Band/Jahr löschen", ex);
+                event.consume();
+                return;
+            }
 
+            try (vorgang) {
+                vorgang.schritt("1/2 Datenbank: Band QuelleID " + bandId + " loeschen");
+                try {
+                    quelleRepository.deleteBand(bandId);
+                } catch (Exception dbFehler) {
+                    vorgang.nachFehlerOhneAenderung(dbFehler, false);
+                    throw dbFehler;
+                }
+
+                vorgang.schritt("2/2 Dateisystem: leeren Ordner entfernen: " + bandDir);
                 if (bandDir.exists() && !bandDir.delete()) {
-                    showAlert("Fehler", "Band wurde in der DB gelöscht, aber der Ordner konnte nicht gelöscht werden.");
+                    vorgang.inkonsistent("Band " + bandId + " in der DB geloescht, leerer Ordner nicht entfernt: "
+                            + bandDir);
+                    showAlert("Fehler", "Band wurde in der DB gelöscht, aber der (leere) Ordner konnte nicht "
+                            + "gelöscht werden:\n" + bandDir + "\n\nVermerkt als Inkonsistenz " + vorgang.id()
+                            + ". Weitere Schreibvorgänge sind bis zur Prüfung gesperrt.");
                     event.consume();
                     return;
                 }
+                vorgang.fertig("Band " + bandId + " in der DB geloescht, Ordner entfernt bzw. nicht vorhanden");
 
                 ladeBandBaum(gebiet);
 
@@ -1635,8 +1696,7 @@ public class PostverordnungenApp extends Application {
                 showAlert("Erfolg", "Band/Jahr wurde gelöscht.");
 
             } catch (Exception ex) {
-                ex.printStackTrace();
-                showAlert("Fehler", "Band/Jahr konnte nicht gelöscht werden.");
+                SchreibfehlerAnzeige.zeige(null, "Band/Jahr löschen", ex);
                 event.consume();
             }
         });
@@ -1689,7 +1749,16 @@ public class PostverordnungenApp extends Application {
                 return;
             }
 
-            if (quelleRepository.hatBaenderZuGebiet(gebiet)) {
+            boolean hatBaender;
+            try {
+                hatBaender = quelleRepository.hatBaenderZuGebiet(gebiet);
+            } catch (RuntimeException pruefFehler) {
+                // ORD-SEC-02b (ORD-006): ohne bestimmtes Pruefergebnis kein Loeschen
+                SchreibfehlerAnzeige.zeige(null, "Gebiet löschen", pruefFehler);
+                event.consume();
+                return;
+            }
+            if (hatBaender) {
                 showAlert("Fehler", "Gebiet kann nicht gelöscht werden, solange noch Band/Jahr-Daten in der DB vorhanden sind.");
                 event.consume();
                 return;
@@ -1706,8 +1775,19 @@ public class PostverordnungenApp extends Application {
                 return;
             }
 
-            if (!gebietDir.delete()) {
-                showAlert("Fehler", "Gebiet konnte nicht gelöscht werden.");
+            // ORD-SEC-02b.1 (W1): persistenter Vorgang vor der Bestandsaenderung
+            try (Schreibvorgang.Gesamtvorgang vorgang = Schreibvorgang.Gesamtvorgang.eroeffne(
+                    Schreibeinstieg.GEBIET_LOESCHEN, "Gebiet " + gebiet + ", Ordner " + gebietDir)) {
+                vorgang.schritt("Dateisystem: leeren Gebietsordner entfernen: " + gebietDir);
+                if (!gebietDir.delete()) {
+                    vorgang.zurueckgenommen("Ordner nicht entfernt (unveraendert vorhanden): " + gebietDir);
+                    showAlert("Fehler", "Gebiet konnte nicht gelöscht werden.");
+                    event.consume();
+                    return;
+                }
+                vorgang.fertig("Gebietsordner entfernt: " + gebietDir);
+            } catch (RuntimeException ex) {
+                SchreibfehlerAnzeige.zeige(null, "Gebiet löschen", ex);
                 event.consume();
                 return;
             }
@@ -1886,8 +1966,19 @@ public class PostverordnungenApp extends Application {
                 }
             }
 
-            if (!gebietDir.mkdir()) {
-                showAlert("Fehler", "Gebiet konnte nicht angelegt werden.");
+            // ORD-SEC-02b.1 (W1): persistenter Vorgang vor der Bestandsaenderung
+            try (Schreibvorgang.Gesamtvorgang vorgang = Schreibvorgang.Gesamtvorgang.eroeffne(
+                    Schreibeinstieg.GEBIET_ANLEGEN, "Gebiet " + gebiet + ", Ordner " + gebietDir)) {
+                vorgang.schritt("Dateisystem: Gebietsordner anlegen: " + gebietDir);
+                if (!gebietDir.mkdir()) {
+                    vorgang.zurueckgenommen("Ordner nicht angelegt (keine Aenderung): " + gebietDir);
+                    showAlert("Fehler", "Gebiet konnte nicht angelegt werden.");
+                    event.consume();
+                    return;
+                }
+                vorgang.fertig("Gebietsordner angelegt: " + gebietDir);
+            } catch (RuntimeException ex) {
+                SchreibfehlerAnzeige.zeige(null, "Gebiet anlegen", ex);
                 event.consume();
                 return;
             }
@@ -2720,7 +2811,15 @@ public class PostverordnungenApp extends Application {
             return;
         }
 
-        if (heftEintragRepository.hatEintraegeZuHeft(heft.getHeftID())) {
+        boolean hatEintraege;
+        try {
+            hatEintraege = heftEintragRepository.hatEintraegeZuHeft(heft.getHeftID());
+        } catch (RuntimeException pruefFehler) {
+            // ORD-SEC-02b (ORD-006/022): ohne bestimmtes Pruefergebnis kein Loeschen
+            SchreibfehlerAnzeige.zeige(null, "Heft löschen", pruefFehler);
+            return;
+        }
+        if (hatEintraege) {
             showAlert("Fehler", "Heft kann nicht gelöscht werden, solange noch HeftEinträge vorhanden sind.");
             return;
         }
@@ -2751,8 +2850,7 @@ public class PostverordnungenApp extends Application {
             showAlert("Erfolg", "Heft wurde gelöscht.");
 
         } catch (Exception e) {
-            e.printStackTrace();
-            showAlert("Fehler", "Heft konnte nicht gelöscht werden.");
+            SchreibfehlerAnzeige.zeige(null, "Heft löschen", e);
         }
     }
 
@@ -3021,6 +3119,10 @@ public class PostverordnungenApp extends Application {
                     bestaetigung.setContentText(
                             "Soll das vorhandene Original-OCR wirklich "
                                     + "durch die ausgewählte TXT-Datei ersetzt werden?"
+                                    + (vorhandenesOcr.getOcrTextKorrigiert() != null
+                                    && !vorhandenesOcr.getOcrTextKorrigiert().isBlank()
+                                    ? "\n\nDie vorhandene manuelle Korrektur bleibt erhalten und wird "
+                                    + "als überprüfungsbedürftig gekennzeichnet." : "")
                     );
 
                     Optional<ButtonType> ergebnis =
@@ -3035,19 +3137,35 @@ public class PostverordnungenApp extends Application {
                         return;
                     }
 
-                    seitenOCRRepository.ersetzeOriginalOcr(neuesOcr);
+                    // ORD-SEC-02b (E7): manuelle Korrektur bleibt erhalten und wird gekennzeichnet
+                    boolean korrekturGekennzeichnet;
+                    try {
+                        korrekturGekennzeichnet = seitenOCRRepository.ersetzeOriginalOcr(neuesOcr);
+                    } catch (RuntimeException schreibfehler) {
+                        SchreibfehlerAnzeige.zeige(null, "OCR-Import", schreibfehler);
+                        aktualisiereOcrAnzeige();
+                        return;
+                    }
+                    aktualisiereOcrAnzeige();
+                    zeigeStatusKurz("Original-OCR wurde ersetzt: " + dateiname
+                            + (korrekturGekennzeichnet
+                            ? " – vorhandene manuelle Korrektur erhalten, bitte pruefen." : ""));
 
                 } else {
 
-                    seitenOCRRepository.insertOrUpdate(neuesOcr);
+                    SeitenOCRRepository.ImportErgebnis importErgebnis;
+                    try {
+                        importErgebnis = seitenOCRRepository.insertOrUpdate(neuesOcr);
+                    } catch (RuntimeException schreibfehler) {
+                        SchreibfehlerAnzeige.zeige(null, "OCR-Import", schreibfehler);
+                        aktualisiereOcrAnzeige();
+                        return;
+                    }
+                    aktualisiereOcrAnzeige();
+                    zeigeStatusKurz(importErgebnis == SeitenOCRRepository.ImportErgebnis.ORIGINAL_BEHALTEN
+                            ? "Vorhandenes OCR unveraendert beibehalten: " + dateiname
+                            : "Externes OCR wurde gespeichert: " + dateiname);
                 }
-
-                aktualisiereOcrAnzeige();
-
-                zeigeStatusKurz(
-                        "Externes OCR wurde gespeichert: "
-                                + dateiname
-                );
 
             } catch (Exception ex) {
                 ex.printStackTrace();
@@ -3228,12 +3346,20 @@ public class PostverordnungenApp extends Application {
         Button btnAbbrechen = new Button("Abbrechen");
 
         btnSpeichern.setOnAction(e -> {
-            seitenOCRRepository.updateKorrigiertenText(
-                    ocr.getSeitenOCRID(),
-                    txtKorrigiert.getText()
-            );
+            // ORD-SEC-02b (ORD-020): Modell und Erfolgsmeldung erst nach nachgewiesener Speicherung;
+            // bei Fehler bleibt der Dialog mit der ungespeicherten Fassung offen.
+            String neueFassung = txtKorrigiert.getText();
+            try {
+                seitenOCRRepository.updateKorrigiertenText(ocr.getSeitenOCRID(), neueFassung);
+            } catch (RuntimeException fehler) {
+                SchreibfehlerAnzeige.zeige(dialog, "OCR-Korrektur", fehler);
+                if (!SchreibfehlerAnzeige.istGespeichert(fehler)) {
+                    return;
+                }
+            }
 
-            ocr.setOcrTextKorrigiert(txtKorrigiert.getText());
+            ocr.setOcrTextKorrigiert(neueFassung);
+            ocr.setOcrKorrekturStatus(neueFassung == null || neueFassung.isBlank() ? "leer" : "korrigiert");
             aktuelleSeitenOCR = ocr;
 
             aktualisiereOcrAnzeige();
@@ -3769,10 +3895,29 @@ public class PostverordnungenApp extends Application {
 
     /**
      * Zeigt Sperren des Security Core, die als ungefangene Ausnahme ankommen, als Hinweis an.
-     * Alle übrigen Fehler werden wie bisher ausgegeben (Fehlerstrategie folgt in SEC-02).
+     * ORD-SEC-02b: Ungefangene Schreibfehler (SchreibFehler) werden als Fehlermeldung angezeigt und
+     * protokolliert sind sie bereits durch Schreibvorgang; eine Erfolgsmeldung entsteht dadurch nie.
      */
     private static void installiereFehlerbehandlung() {
         Thread.setDefaultUncaughtExceptionHandler((thread, fehler) -> {
+            if (de.kluecki.ordinata.security.SchreibFehler.findeIn(fehler) != null) {
+                Runnable anzeigen = () -> {
+                    Alert alert = new Alert(SchreibfehlerAnzeige.istGespeichert(fehler)
+                            ? Alert.AlertType.WARNING : Alert.AlertType.ERROR);
+                    alert.setTitle("Ordinata – Speichern");
+                    alert.setHeaderText(SchreibfehlerAnzeige.istGespeichert(fehler)
+                            ? "Gespeichert, Schreibjournal unvollständig" : "Vorgang nicht (sicher) gespeichert");
+                    alert.setContentText(SchreibfehlerAnzeige.text(fehler));
+                    alert.getDialogPane().setMinWidth(560);
+                    alert.show();
+                };
+                if (Platform.isFxApplicationThread()) {
+                    anzeigen.run();
+                } else {
+                    Platform.runLater(anzeigen);
+                }
+                return;
+            }
             SicherheitsAusnahme sa = SicherheitsAusnahme.findeIn(fehler);
             if (sa == null) {
                 fehler.printStackTrace();
@@ -4014,7 +4159,9 @@ public class PostverordnungenApp extends Application {
                     : "Format unbekannt";
 
             String textArt = hatKorrigiertenText
-                    ? "OCR korrigiert"
+                    ? (SeitenOCRRepository.STATUS_PRUEFEN.equals(ocr.getOcrKorrekturStatus())
+                        ? "OCR korrigiert – Original ersetzt, Korrektur prüfen"
+                        : "OCR korrigiert")
                     : "Original-OCR";
 
             lblOcrInfo.setText(
@@ -4631,6 +4778,10 @@ public class PostverordnungenApp extends Application {
         Task<Void> task = new Task<>() {
             @Override
             protected Void call() {
+                return grundmapping();
+            }
+
+            private Void grundmapping() {
                 List<String> dateinamen = aktuelleBildliste.stream()
                         .map(path -> path.getFileName().toString())
                         .toList();
@@ -4694,9 +4845,16 @@ public class PostverordnungenApp extends Application {
             showAlert("Fehler", "Grundmapping konnte nicht erstellt werden.");
         });
 
-        Thread thread = new Thread(task);
-        thread.setDaemon(true);
-        thread.start();
+        // ORD-SEC-02b.1 (W10): vor dem Threadstart angemeldet, Abmeldung erst nach tatsaechlichem Ende
+        try {
+            Schreibvorgang.starteHintergrund("Grundmapping", task);
+        } catch (RuntimeException | Error startFehler) {
+            grundmappingLaeuft = false;
+            if (statusLabel != null) {
+                statusLabel.setText("Fehler beim Erstellen des Seitenmappings.");
+            }
+            showAlert("Fehler", "Grundmapping konnte nicht gestartet werden: " + startFehler.getMessage());
+        }
     }
 
     private String ermittleLogischeSeiteZumAktuellenBild() {
@@ -4785,18 +4943,48 @@ public class PostverordnungenApp extends Application {
                 .map(File::getName)
                 .toList();
 
-        int anzahlErgaenzt =
-                seitenMappingRepository.synchronisiereMappingMitDateiliste(
-                        bandId,
-                        dateinamen
-                );
+        // ORD-SEC-02b.1 (W5): dieselbe Dateiquelle fuer Anzeige, Bereinigung und Neuindizierung
+        final BandNavigationEintrag dialogBand = aktuellerBandNavigationEintrag;
+        final String dialogGebiet = aktuellesGebiet;
+        final String dialogBandName = aktuellesBand;
+        java.util.function.Supplier<List<String>> aktuelleDateinamen = () ->
+                (dialogBand != null ? loadBilder(dialogGebiet, dialogBand) : loadBilder(dialogGebiet, dialogBandName))
+                        .stream().map(File::getName).toList();
 
-        final List<String> verwaisteDateinamen = new ArrayList<>(
-                seitenMappingRepository.findeVerwaisteDateinamenZuBand(
-                        bandId,
-                        dateinamen
-                )
-        );
+        final List<String> verwaisteDateinamen;
+        try {
+            verwaisteDateinamen = new ArrayList<>(
+                    seitenMappingRepository.findeVerwaisteDateinamenZuBand(
+                            bandId,
+                            dateinamen
+                    )
+            );
+            // ORD-SEC-02b.1 (W5): keine Bestandsaenderung beim blossen Oeffnen - Ergaenzung nur nach Bestaetigung
+            List<String> nichtGemappt =
+                    seitenMappingRepository.findeNichtGemappteDateinamenZuBand(bandId, dateinamen);
+            if (!nichtGemappt.isEmpty()) {
+                if (!verwaisteDateinamen.isEmpty()) {
+                    showAlert("Hinweis", nichtGemappt.size() + " Bilddatei(en) haben noch kein Seitenmapping, und "
+                            + verwaisteDateinamen.size() + " Mapping-Eintrag/Einträge haben keine Bilddatei.\n\n"
+                            + "Bitte zuerst die verwaisten Einträge bewusst bereinigen und den Dialog danach erneut "
+                            + "öffnen. Das Mapping wurde nicht verändert.");
+                } else if (schreibenErlaubt(Schreibeinstieg.MAPPING_SYNCHRONISIEREN)) {
+                    Alert frage = new Alert(Alert.AlertType.CONFIRMATION);
+                    frage.setTitle("Seitenmapping ergänzen");
+                    frage.setHeaderText(nichtGemappt.size() + " Bilddatei(en) ohne Seitenmapping");
+                    frage.setContentText("Fehlende Einträge jetzt ergänzen und alle BildIndex-Werte nach der "
+                            + "Dateireihenfolge setzen?");
+                    Optional<ButtonType> antwort = frage.showAndWait();
+                    if (antwort.isPresent() && antwort.get() == ButtonType.OK) {
+                        int ergaenzt = seitenMappingRepository.synchronisiereMappingMitDateiliste(bandId, dateinamen);
+                        zeigeStatusKurz(ergaenzt + " Seitenmapping-Einträge ergänzt.");
+                    }
+                }
+            }
+        } catch (RuntimeException ex) {
+            SchreibfehlerAnzeige.zeige(null, "Seitenmapping", ex);
+            return;
+        }
 
         Stage ownerStage = null;
 
@@ -5012,13 +5200,25 @@ public class PostverordnungenApp extends Application {
                 return;
             }
 
-            eintrag.setLogischeSeite(neuerWert);
+            // ORD-SEC-02b (ORD-021/050): Tabelle erst nach nachgewiesener Speicherung aendern
+            try {
+                seitenMappingRepository.updateLogischeSeite(
+                        bandId,
+                        eintrag.getBildIndex(),
+                        neuerWert
+                );
+            } catch (RuntimeException schreibfehler) {
+                if (!SchreibfehlerAnzeige.istGespeichert(schreibfehler)) {
+                    zeigeFehler.accept("Nicht gespeichert: " + SchreibfehlerAnzeige.text(schreibfehler)
+                            .replace('\n', ' '));
+                    table.refresh();
+                    return;
+                }
+                SchreibfehlerAnzeige.zeige(table.getScene() != null ? table.getScene().getWindow() : null,
+                        "Seitenmapping", schreibfehler);
+            }
 
-            seitenMappingRepository.updateLogischeSeite(
-                    bandId,
-                    eintrag.getBildIndex(),
-                    neuerWert
-            );
+            eintrag.setLogischeSeite(neuerWert);
 
             zeigeInfo.accept("Seite gespeichert: " + neuerWert);
             setzeHinweisZurueck.run();
@@ -5147,18 +5347,15 @@ public class PostverordnungenApp extends Application {
                 return;
             }
 
-            for (String dateiname : verwaisteDateinamen) {
-                seitenMappingRepository.deleteByBandIdAndDateiname(bandId, dateiname);
+            // ORD-SEC-02b.1 (K3): alle verwaisten Eintraege in einer Transaktion, tatsaechliche Zeilenzahl
+            List<String> dateinamenAktuell = aktuelleDateinamen.get();
+            try {
+                SeitenMappingRepository.Bereinigung erg = seitenMappingRepository.bereinigeMapping(
+                        bandId, verwaisteDateinamen, dateinamenAktuell, false);
+                zeigeInfo.accept(erg.geloescht() + " Einträge gelöscht");
+            } catch (RuntimeException ex) {
+                SchreibfehlerAnzeige.zeige(null, "Verwaiste löschen", ex);
             }
-
-            zeigeInfo.accept(verwaisteDateinamen.size() + " Einträge gelöscht");
-
-            // Tabelle neu laden
-            List<File> bilderAktuell = loadBilder(aktuellesGebiet, aktuellesBand);
-
-            List<String> dateinamenAktuell = bilderAktuell.stream()
-                    .map(File::getName)
-                    .toList();
 
             verwaisteDateinamen.clear();
             verwaisteDateinamen.addAll(
@@ -5180,16 +5377,18 @@ public class PostverordnungenApp extends Application {
 
         btnBildIndexNeuAufbauen.setOnAction(e -> {
 
-            List<File> bilderAktuell = loadBilder(aktuellesGebiet, aktuellesBand);
+            List<String> dateinamenAktuell = aktuelleDateinamen.get();
 
-            List<String> dateinamenAktuell = bilderAktuell.stream()
-                    .map(File::getName)
-                    .toList();
-
-            int anzahl = seitenMappingRepository.synchronisiereBildIndexNachDateinamen(
-                    bandId,
-                    dateinamenAktuell
-            );
+            int anzahl;
+            try {
+                anzahl = seitenMappingRepository.synchronisiereBildIndexNachDateinamen(
+                        bandId,
+                        dateinamenAktuell
+                );
+            } catch (RuntimeException ex) {
+                SchreibfehlerAnzeige.zeige(null, "BildIndex neu aufbauen", ex);
+                return;
+            }
 
             verwaisteDateinamen.clear();
             verwaisteDateinamen.addAll(
@@ -5247,25 +5446,21 @@ public class PostverordnungenApp extends Application {
             zeigeInfo.accept("Bereinigung läuft ...");
             table.refresh();
 
-            int geloescht = 0;
+            // ORD-SEC-02b.1 (K3): Loeschen und Neuindizierung in einer Transaktion, Freigaben vorab geprueft
+            List<String> dateinamenAktuell = aktuelleDateinamen.get();
 
-            if (!verwaisteDateinamen.isEmpty()) {
-                for (String dateiname : verwaisteDateinamen) {
-                    seitenMappingRepository.deleteByBandIdAndDateiname(bandId, dateiname);
-                    geloescht++;
-                }
+            int geloescht;
+            int neuIndex;
+            try {
+                SeitenMappingRepository.Bereinigung erg = seitenMappingRepository.bereinigeMapping(
+                        bandId, verwaisteDateinamen, dateinamenAktuell, true);
+                geloescht = erg.geloescht();
+                neuIndex = erg.neuIndiziert();
+            } catch (RuntimeException ex) {
+                SchreibfehlerAnzeige.zeige(null, "Mapping bereinigen", ex);
+                zeigeInfo.accept("Bereinigung nicht abgeschlossen – siehe Meldung");
+                return;
             }
-
-            List<File> bilderAktuell = loadBilder(aktuellesGebiet, aktuellesBand);
-
-            List<String> dateinamenAktuell = bilderAktuell.stream()
-                    .map(File::getName)
-                    .toList();
-
-            int neuIndex = seitenMappingRepository.synchronisiereBildIndexNachDateinamen(
-                    bandId,
-                    dateinamenAktuell
-            );
 
             verwaisteDateinamen.clear();
             verwaisteDateinamen.addAll(
@@ -5559,6 +5754,8 @@ public class PostverordnungenApp extends Application {
 
         dialog.getDialogPane().setContent(grid);
 
+        // ORD-SEC-02b.1 (W9): bei Validierungs- oder Speicherfehler erneut anzeigen, Eingaben bleiben erhalten
+        while (true) {
         Optional<ButtonType> result = dialog.showAndWait();
 
         if (result.isEmpty() || result.get() != speichernButtonType) {
@@ -5575,10 +5772,9 @@ public class PostverordnungenApp extends Application {
 
         if (titel.isEmpty()) {
             showAlert("Hinweis", "Bitte einen Titel eingeben.");
-            return;
+            continue; // ORD-SEC-02b.1 (W9): Eingaben bleiben erhalten
         }
 
-        try {
             HeftEintrag eintrag = new HeftEintrag();
 
             // Diese Setter bitte ggf. an deine echte HeftEintrag-Klasse anpassen
@@ -5598,8 +5794,23 @@ public class PostverordnungenApp extends Application {
             eintrag.setSeiteBis(markierteEndeSeite);
             eintrag.setForschungsnotiz(forschungsnotiz);
 
-            heftEintragRepository.insert(eintrag);
+            try {
+                heftEintragRepository.insert(eintrag);
+            } catch (Exception speicherFehler) {
+                SchreibfehlerAnzeige.zeige(null, "HeftEintrag anlegen", speicherFehler);
+                SpeicherAusgang ausgang = SpeicherAusgang.von(speicherFehler);
+                if (ausgang == SpeicherAusgang.NICHT_GESPEICHERT) {
+                    continue; // nachweislich nichts gespeichert: Dialog mit denselben Eingaben erneut anzeigen
+                }
+                if (ausgang == SpeicherAusgang.UNKLAR) {
+                    // ORD-SEC-02b.2e (W9): Eingaben bleiben sichtbar, Speichern gesperrt, keine Erfolgsanzeige
+                    sperreSpeichernUngeklaert(dialog, speichernButtonType);
+                    continue;
+                }
+                return; // Commit bestaetigt (Journal unvollstaendig, sperrt): keine erneute Speicherung
+            }
 
+        try {
             List<HeftEintrag> liste =
                     heftEintragRepository.findByHeft(aktuellesHeft.getHeftID());
 
@@ -5625,9 +5836,12 @@ public class PostverordnungenApp extends Application {
             showAlert("Erfolg", "HeftEintrag wurde angelegt.");
 
         } catch (Exception ex) {
-            ex.printStackTrace();
-            showAlert("Fehler", "HeftEintrag konnte nicht gespeichert werden:\n" + ex.getMessage());
+            // gespeichert; nur die Aktualisierung der Anzeige ist fehlgeschlagen
+            showAlert("Hinweis", "HeftEintrag wurde gespeichert, die Anzeige konnte aber nicht aktualisiert werden:\n"
+                    + ex.getMessage());
         }
+            return;
+        } // ORD-SEC-02b.1 (W9): Dialog bis zur erfolgreichen Speicherung bzw. zum Abbruch
     }
 
     private void oeffneHeftEintragDialog(HeftEintrag eintrag) {
@@ -5719,6 +5933,8 @@ public class PostverordnungenApp extends Application {
 
         dialog.getDialogPane().setContent(grid);
 
+        // ORD-SEC-02b.1 (W9): bei Validierungs- oder Speicherfehler erneut anzeigen, Eingaben bleiben erhalten
+        while (true) {
         Optional<ButtonType> result = dialog.showAndWait();
 
         if (result.isEmpty() || result.get() != speichernButtonType) {
@@ -5733,12 +5949,12 @@ public class PostverordnungenApp extends Application {
 
         if (titel.isEmpty()) {
             showAlert("Hinweis","Titel darf nicht leer sein.");
-            return;
+            continue; // ORD-SEC-02b.1 (W9): Eingaben bleiben erhalten
         }
 
         if (seiteVonText.isEmpty() || seiteBisText.isEmpty()) {
             showAlert("Hinweis", "Seite von und Seite bis dürfen nicht leer sein.");
-            return;
+            continue; // ORD-SEC-02b.1 (W9): Eingaben bleiben erhalten
         }
 
         int seiteVonNeu;
@@ -5749,7 +5965,7 @@ public class PostverordnungenApp extends Application {
             seiteBisNeu = Integer.parseInt(seiteBisText);
         } catch (NumberFormatException ex) {
             showAlert("Hinweis", "Seite von und Seite bis müssen Zahlen sein.");
-            return;
+            continue; // ORD-SEC-02b.1 (W9): Eingaben bleiben erhalten
         }
 
         if(seiteBisNeu < seiteVonNeu){
@@ -5759,7 +5975,7 @@ public class PostverordnungenApp extends Application {
                     "Seite bis darf nicht kleiner als Seite von sein."
             );
 
-            return;
+            continue; // ORD-SEC-02b.1 (W9): Eingaben bleiben erhalten
         }
 
         HeftEintragTyp typ = cmbTyp.getValue();
@@ -5768,24 +5984,62 @@ public class PostverordnungenApp extends Application {
                 ? typ.getHeftEintragTypID()
                 : 1;
 
-        eintrag.setNro(nro);
-        eintrag.setTitel(titel);
-        eintrag.setDatum(dpDatum.getValue());
-        eintrag.setForschungsnotiz(txtForschungsnotiz.getText());
-        eintrag.setHeftEintragTypID(typID);
+        // ORD-SEC-02b.2e (W9): neue Werte bleiben nur bei bestaetigter Speicherung im Modell
+        var altNro = eintrag.getNro();
+        var altTitel = eintrag.getTitel();
+        var altDatum = eintrag.getDatum();
+        var altNotiz = eintrag.getForschungsnotiz();
+        var altTyp = eintrag.getHeftEintragTypID();
+        var altVon = eintrag.getSeiteVon();
+        var altBis = eintrag.getSeiteBis();
+        String neueNotiz = txtForschungsnotiz.getText();
+        java.time.LocalDate neuesDatum = dpDatum.getValue();
 
-        eintrag.setSeiteVon(seiteVonNeu);
-        eintrag.setSeiteBis(seiteBisNeu);
+        SpeicherAusgang.Ergebnis erg = SpeicherAusgang.aendere(() -> {
+            eintrag.setNro(nro);
+            eintrag.setTitel(titel);
+            eintrag.setDatum(neuesDatum);
+            eintrag.setForschungsnotiz(neueNotiz);
+            eintrag.setHeftEintragTypID(typID);
+            eintrag.setSeiteVon(seiteVonNeu);
+            eintrag.setSeiteBis(seiteBisNeu);
+        }, () -> {
+            eintrag.setNro(altNro);
+            eintrag.setTitel(altTitel);
+            eintrag.setDatum(altDatum);
+            eintrag.setForschungsnotiz(altNotiz);
+            eintrag.setHeftEintragTypID(altTyp);
+            eintrag.setSeiteVon(altVon);
+            eintrag.setSeiteBis(altBis);
+        }, () -> heftEintragRepository.update(eintrag));
 
-        updateHeftEintrag(eintrag);
+        if (erg.fehler() != null) {
+            SchreibfehlerAnzeige.zeige(null, "HeftEintrag ändern", erg.fehler());
+            if (erg.ausgang() == SpeicherAusgang.NICHT_GESPEICHERT) {
+                continue; // Dialog mit denselben Eingaben erneut anzeigen
+            }
+            if (erg.ausgang() == SpeicherAusgang.UNKLAR) {
+                sperreSpeichernUngeklaert(dialog, speichernButtonType);   // Eingaben sichtbar, Speichern gesperrt
+                continue;
+            }
+            return; // Commit bestaetigt (Journal unvollstaendig, sperrt): keine erneute Speicherung
+        }
+
+        zeigeGeaendertenHeftEintrag(eintrag);
+        return;
+        } // ORD-SEC-02b.1 (W9): Dialog bis zur erfolgreichen Speicherung bzw. zum Abbruch
 
     }
 
-    private void updateHeftEintrag(HeftEintrag eintrag){
+    /** ORD-SEC-02b.2e (W9): ungeklaerter Ausgang - Eingaben bleiben sichtbar, Speichern ist gesperrt. */
+    private static void sperreSpeichernUngeklaert(Dialog<?> dialog, ButtonType speichern) {
+        dialog.setHeaderText(SpeicherAusgang.HINWEIS_UNKLAR);
+        dialog.getDialogPane().lookupButton(speichern).setDisable(true);
+    }
+
+    private void zeigeGeaendertenHeftEintrag(HeftEintrag eintrag){
 
         try{
-
-            heftEintragRepository.update(eintrag);
 
             Heft heft =
                     heftListView.getSelectionModel().getSelectedItem();
@@ -5813,11 +6067,10 @@ public class PostverordnungenApp extends Application {
 
         }
         catch(Exception e){
-
-            e.printStackTrace();
-
-            showAlert("Fehler",
-                    "HeftEintrag konnte nicht geändert werden.");
+            // gespeichert; nur die Aktualisierung der Anzeige ist fehlgeschlagen
+            showAlert("Hinweis",
+                    "HeftEintrag wurde geändert, die Anzeige konnte aber nicht aktualisiert werden:\n"
+                            + e.getMessage());
         }
     }
 
@@ -5919,7 +6172,14 @@ public class PostverordnungenApp extends Application {
         txtSeiteVon.setPrefWidth(80);
         txtSeiteBis.setPrefWidth(80);
 
+        // ORD-SEC-02b.2e (W9): nach ungeklaertem Ausgang bleibt OK gesperrt (auch bei Eingabeaenderungen)
+        java.util.concurrent.atomic.AtomicBoolean ungeklaert = new java.util.concurrent.atomic.AtomicBoolean();
+
         btnOk.addEventFilter(ActionEvent.ACTION, event -> {
+            if (ungeklaert.get()) {
+                event.consume();
+                return;
+            }
             String nummer = txtHeftNummer.getText().trim();
             String seiteVonText = txtSeiteVon.getText().trim();
             String seiteBisText = txtSeiteBis.getText().trim();
@@ -5943,6 +6203,7 @@ public class PostverordnungenApp extends Application {
                 if (seiteBis < seiteVon) {
                     showAlert("Fehler", "Seite bis darf nicht kleiner als Seite von sein.");
                     event.consume();
+                    return;
                 }
 
                 int bandId = ermittleBandId(aktuellesGebiet, aktuellesBand);
@@ -5964,6 +6225,7 @@ public class PostverordnungenApp extends Application {
                 )) {
                     showAlert("Fehler", "Der Seitenbereich überschneidet sich mit einem vorhandenen Heft.");
                     event.consume();
+                    return;
                 }
 
                 List<File> bilder = loadBilder(aktuellesGebiet, aktuellesBand);
@@ -5976,6 +6238,19 @@ public class PostverordnungenApp extends Application {
                     return;
                 }
 
+                // ORD-SEC-02b.1 (W9): Speichern vor dem Schliessen; bei nachweislich nicht gespeicherter
+                // Eingabe bleibt der Dialog mit allen Eingaben offen.
+                HeftEingabe neueEingabe = new HeftEingabe(nummer, dpDatum.getValue(), txtOrt.getText().trim(),
+                        seiteVon, seiteBis);
+                SpeicherAusgang ausgang = eingabe == null ? speichereHeft(neueEingabe) : updateHeft(neueEingabe);
+                if (ausgang == SpeicherAusgang.UNKLAR) {
+                    ungeklaert.set(true);
+                    sperreSpeichernUngeklaert(dialog, btnOKType);
+                }
+                if (ausgang != SpeicherAusgang.GESPEICHERT) {
+                    event.consume();   // Dialog bleibt mit allen Eingaben offen
+                }
+
             } catch (NumberFormatException ex) {
                 showAlert("Fehler", "Seite von und Seite bis müssen Zahlen sein.");
                 event.consume();
@@ -5984,7 +6259,7 @@ public class PostverordnungenApp extends Application {
 
         // Live-Validierung: OK-Button nur aktiv wenn Heftnummer gefüllt
         txtHeftNummer.textProperty().addListener((obs, old, neu) ->
-                btnOk.setDisable(neu == null || neu.trim().isEmpty()));
+                btnOk.setDisable(ungeklaert.get() || neu == null || neu.trim().isEmpty()));
         btnOk.setDisable(txtHeftNummer.getText() == null || txtHeftNummer.getText().trim().isEmpty());
 
         // Enter in Heftnummer → zu Datum
@@ -6047,15 +6322,8 @@ public class PostverordnungenApp extends Application {
 
         Platform.runLater(() -> txtHeftNummer.requestFocus());
 
-        dialog.showAndWait().ifPresent(result -> {
-
-            if (eingabe == null) {
-                speichereHeft(result);
-            } else {
-                updateHeft(result);
-            }
-
-        });
+        // Gespeichert wird im OK-Filter (ORD-SEC-02b.1, W9)
+        dialog.showAndWait();
     }
 
     private record HeftEingabe(String nummer, LocalDate datum, String ort, Integer seiteVon, Integer seiteBis) {
@@ -6065,10 +6333,14 @@ public class PostverordnungenApp extends Application {
         }
     }
 
-    private void speichereHeft(HeftEingabe eingabe) {
+    /**
+     * @return GESPEICHERT: Dialog schliessen (auch wenn nichts zu speichern ist); NICHT_GESPEICHERT: offen,
+     *         erneut speicherbar; UNKLAR: offen, Speichern gesperrt (ORD-SEC-02b.2e, W9).
+     */
+    private SpeicherAusgang speichereHeft(HeftEingabe eingabe) {
 
         if (eingabe == null) {
-            return;
+            return SpeicherAusgang.GESPEICHERT;   // nichts zu speichern: schliessen
         }
 
         Heft heft = new Heft();
@@ -6077,7 +6349,7 @@ public class PostverordnungenApp extends Application {
 
         if (bandId <= 0) {
             showAlert("Fehler", "BandID konnte nicht ermittelt werden.");
-            return;
+            return SpeicherAusgang.NICHT_GESPEICHERT;
         }
 
         heft.setBandID(bandId);
@@ -6098,11 +6370,17 @@ public class PostverordnungenApp extends Application {
                     null
             )) {
                 showAlert("Fehler", "Der Seitenbereich überschneidet sich mit einem vorhandenen Heft.");
-                return;
+                return SpeicherAusgang.NICHT_GESPEICHERT;
             }
 
             heftRepository.insert(heft);
+        } catch (Exception e) {
+            // ORD-SEC-02b (ORD-005): keine stille Fehlerunterdrueckung; bei UNKLAR keine Anzeige als gespeichert
+            SchreibfehlerAnzeige.zeige(null, "Heft anlegen", e);
+            return SpeicherAusgang.von(e);
+        }
 
+        try {
             int naechsteSeite = heft.getSeiteBis() + 1;
 
             int bandIdReload = ermittleBandId(aktuellesGebiet, aktuellesBand);
@@ -6140,43 +6418,67 @@ public class PostverordnungenApp extends Application {
             showAlert("Erfolg", "Heft wurde angelegt. Weiter auf Seite " + naechsteSeite + ".");
 
         } catch (Exception e) {
-            e.printStackTrace();
+            showAlert("Hinweis", "Heft wurde gespeichert, die Anzeige konnte aber nicht aktualisiert werden:\n"
+                    + e.getMessage());
         }
+        return SpeicherAusgang.GESPEICHERT;
     }
 
-    private void updateHeft(HeftEingabe eingabe) {
+    /** Rueckgabe wie {@link #speichereHeft}; Modellwerte nur nach bestaetigter Speicherung (ORD-SEC-02b.2e). */
+    private SpeicherAusgang updateHeft(HeftEingabe eingabe) {
 
         Heft heft = heftListView.getSelectionModel().getSelectedItem();
 
         if (heft == null) {
-            return;
+            return SpeicherAusgang.GESPEICHERT;   // nichts zu speichern: schliessen
         }
 
         if (eingabe.seiteVon() > eingabe.seiteBis()) {
             showAlert("Fehler", "Seite bis darf nicht kleiner als Seite von sein.");
-            return;
+            return SpeicherAusgang.NICHT_GESPEICHERT;
         }
-
-        heft.setHeftNummer(eingabe.nummer());
-        heft.setAusgabeDatum(eingabe.datum());
-        heft.setOrt(eingabe.ort());
-
-        heft.setSeiteVon(eingabe.seiteVon());
-        heft.setSeiteBis(eingabe.seiteBis());
 
         try {
             if (hatUeberschneidungMitVorhandenemHeft(
                     heft.getBandID(),
-                    heft.getSeiteVon(),
-                    heft.getSeiteBis(),
+                    eingabe.seiteVon(),
+                    eingabe.seiteBis(),
                     heft.getHeftID()
             )) {
                 showAlert("Fehler", "Der Seitenbereich überschneidet sich mit einem vorhandenen Heft.");
-                return;
+                return SpeicherAusgang.NICHT_GESPEICHERT;
             }
+        } catch (Exception e) {
+            SchreibfehlerAnzeige.zeige(null, "Heft ändern", e);
+            return SpeicherAusgang.NICHT_GESPEICHERT;   // Lesepruefung, nichts geschrieben
+        }
 
-            heftRepository.update(heft);
+        var altNummer = heft.getHeftNummer();
+        var altDatum = heft.getAusgabeDatum();
+        var altOrt = heft.getOrt();
+        var altVon = heft.getSeiteVon();
+        var altBis = heft.getSeiteBis();
 
+        SpeicherAusgang.Ergebnis erg = SpeicherAusgang.aendere(() -> {
+            heft.setHeftNummer(eingabe.nummer());
+            heft.setAusgabeDatum(eingabe.datum());
+            heft.setOrt(eingabe.ort());
+            heft.setSeiteVon(eingabe.seiteVon());
+            heft.setSeiteBis(eingabe.seiteBis());
+        }, () -> {
+            heft.setHeftNummer(altNummer);
+            heft.setAusgabeDatum(altDatum);
+            heft.setOrt(altOrt);
+            heft.setSeiteVon(altVon);
+            heft.setSeiteBis(altBis);
+        }, () -> heftRepository.update(heft));
+
+        if (erg.fehler() != null) {
+            SchreibfehlerAnzeige.zeige(null, "Heft ändern", erg.fehler());
+            return erg.ausgang();
+        }
+
+        try {
             List<Heft> liste = heftRepository.findByBand(heft.getBandID());
             heftListView.getItems().setAll(liste);
 
@@ -6190,9 +6492,10 @@ public class PostverordnungenApp extends Application {
             showAlert("Erfolg", "Heft wurde geändert.");
 
         } catch (Exception e) {
-            e.printStackTrace();
-            showAlert("Fehler", "Heft konnte nicht geändert werden.");
+            showAlert("Hinweis", "Heft wurde geändert, die Anzeige konnte aber nicht aktualisiert werden:\n"
+                    + e.getMessage());
         }
+        return SpeicherAusgang.GESPEICHERT;
     }
 
     private void heftAendern() {
@@ -6534,9 +6837,14 @@ public class PostverordnungenApp extends Application {
                             return;
                         }
 
-                        if (quelleRepository.unterbandExistiert(
-                                parentQuelleId,
-                                unterbandTitel)) {
+                        boolean unterbandVorhanden;
+                        try {
+                            unterbandVorhanden = quelleRepository.unterbandExistiert(parentQuelleId, unterbandTitel);
+                        } catch (RuntimeException pruefFehler) {
+                            SchreibfehlerAnzeige.zeige(null, "Unterband anlegen", pruefFehler);
+                            return;
+                        }
+                        if (unterbandVorhanden) {
 
                             showAlert(
                                     "Fehler",
@@ -6582,42 +6890,49 @@ public class PostverordnungenApp extends Application {
                             return;
                         }
 
-                        int neueUnterbandId = 0;
-
+                        // ORD-SEC-02b.1 (K1): uebergeordneter Vorgang vor der ersten Aenderung
+                        Schreibvorgang.Gesamtvorgang vorgang;
                         try {
-                            neueUnterbandId =
-                                    quelleRepository.insertUnterband(
-                                            parentQuelleId,
-                                            gebiet,
-                                            jahrInt,
-                                            unterbandTitel,
-                                            unterbandTitel
-                                    );
+                            vorgang = Schreibvorgang.Gesamtvorgang.eroeffne(Schreibeinstieg.UNTERBAND_ANLEGEN,
+                                    "Unterband " + unterbandTitel + " zu QuelleID " + parentQuelleId
+                                            + ", Ordner " + unterbandDir);
+                        } catch (RuntimeException ex) {
+                            SchreibfehlerAnzeige.zeige(null, "Unterband anlegen", ex);
+                            return;
+                        }
 
-                            if (neueUnterbandId <= 0) {
-                                showAlert(
-                                        "Fehler",
-                                        "Der Unterband wurde nicht gespeichert."
-                                );
-                                return;
+                        try (vorgang) {
+                            vorgang.schritt("1/2 Datenbank: Unterband anlegen");
+                            int neueUnterbandId;
+                            try {
+                                neueUnterbandId =
+                                        quelleRepository.insertUnterband(
+                                                parentQuelleId,
+                                                gebiet,
+                                                jahrInt,
+                                                unterbandTitel,
+                                                unterbandTitel
+                                        );
+                            } catch (RuntimeException dbFehler) {
+                                vorgang.nachFehlerOhneAenderung(dbFehler, false);
+                                throw dbFehler;
                             }
+                            vorgang.merkeAngelegt(neueUnterbandId);
 
+                            vorgang.schritt("2/2 Dateisystem: Ordner anlegen: " + unterbandDir
+                                    + " (QuelleID " + neueUnterbandId + ")");
                             if (!unterbandDir.mkdir()) {
 
-                                try {
-                                    quelleRepository.deleteBand(
-                                            neueUnterbandId
-                                    );
-                                } catch (Exception ex) {
-                                    ex.printStackTrace();
-                                }
+                                String ausgleich = gleicheBandAnlageAus(vorgang, neueUnterbandId,
+                                        "Ordner nicht angelegt: " + unterbandDir);
 
                                 showAlert(
                                         "Fehler",
-                                        "Der Unterbandordner konnte nicht angelegt werden."
+                                        "Der Unterbandordner konnte nicht angelegt werden." + ausgleich
                                 );
                                 return;
                             }
+                            vorgang.fertig("QuelleID " + neueUnterbandId + " und Ordner " + unterbandDir + " angelegt");
 
                             invalidateGebieteCache();
 
@@ -6649,24 +6964,11 @@ public class PostverordnungenApp extends Application {
                             txtUnterbandTitel.requestFocus();
 
                         } catch (Exception ex) {
-
-                            ex.printStackTrace();
-
-                            if (neueUnterbandId > 0
-                                    && !unterbandDir.exists()) {
-
-                                try {
-                                    quelleRepository.deleteBand(
-                                            neueUnterbandId
-                                    );
-                                } catch (Exception ruecknahmeFehler) {
-                                    ruecknahmeFehler.printStackTrace();
-                                }
-                            }
-
+                            // Ohne bestaetigten Abschluss bleibt der Vorgang sperrend (kein ungeprueftes Nacharbeiten).
                             showAlert(
                                     "Fehler",
-                                    "Unterband konnte nicht angelegt werden."
+                                    "Unterband konnte nicht angelegt werden.\n"
+                                            + SchreibfehlerAnzeige.text(ex)
                             );
                         }
 
@@ -6676,9 +6978,14 @@ public class PostverordnungenApp extends Application {
                     /*
                      * Hauptband
                      */
-                    if (quelleRepository.bandExistiert(
-                            gebiet,
-                            jahrInt)) {
+                    boolean bandVorhanden;
+                    try {
+                        bandVorhanden = quelleRepository.bandExistiert(gebiet, jahrInt);
+                    } catch (RuntimeException pruefFehler) {
+                        SchreibfehlerAnzeige.zeige(null, "Band/Jahr anlegen", pruefFehler);
+                        return;
+                    }
+                    if (bandVorhanden) {
 
                         showAlert(
                                 "Fehler",
@@ -6703,48 +7010,59 @@ public class PostverordnungenApp extends Application {
                                     String.valueOf(jahrInt)
                             );
 
-                    try {
-                        quelleRepository.insertBand(
-                                gebiet,
-                                jahrInt
+                    // ORD-SEC-02b: Gebietsordner vor dem DB-Eintrag pruefen (kein unnoetiger Ausgleich)
+                    if (!gebietDir.exists()) {
+                        showAlert(
+                                "Fehler",
+                                "Gebietsordner existiert nicht."
                         );
+                        return;
+                    }
 
-                        neueBandId =
-                                quelleRepository.findBandId(
-                                        gebiet,
-                                        String.valueOf(jahrInt)
-                                );
+                    // ORD-SEC-02b.1 (K1): uebergeordneter Vorgang vor der ersten Aenderung
+                    Schreibvorgang.Gesamtvorgang vorgang;
+                    try {
+                        vorgang = Schreibvorgang.Gesamtvorgang.eroeffne(Schreibeinstieg.BAND_ANLEGEN,
+                                "Band " + gebiet + " " + jahrInt + ", Ordner " + bandDir);
+                    } catch (RuntimeException ex) {
+                        SchreibfehlerAnzeige.zeige(null, "Band/Jahr anlegen", ex);
+                        return;
+                    }
 
-                        if (!gebietDir.exists()) {
+                    try (vorgang) {
+                        vorgang.schritt("1/2 Datenbank: Band anlegen");
+                        try {
+                            neueBandId = quelleRepository.insertBand(
+                                    gebiet,
+                                    jahrInt
+                            );
+                        } catch (RuntimeException dbFehler) {
+                            vorgang.nachFehlerOhneAenderung(dbFehler, false);
+                            throw dbFehler;
+                        }
+                        vorgang.merkeAngelegt(neueBandId);
 
-                            if (neueBandId > 0) {
-                                quelleRepository.deleteBand(
-                                        neueBandId
-                                );
-                            }
+                        // ORD-SEC-02b.2a: nur ein tatsaechliches Verzeichnis gilt als Bandordner
+                        boolean ordnerVorhanden = bandDir.isDirectory();
+                        boolean dateiKollision = !ordnerVorhanden && bandDir.exists();
+                        vorgang.schritt("2/2 Dateisystem: Ordner anlegen: " + bandDir + " (QuelleID " + neueBandId
+                                + (ordnerVorhanden ? ", Ordner bereits vorhanden)"
+                                : dateiKollision ? ", gleichnamige Datei vorhanden)" : ")"));
+                        if (!bandordnerBereit(bandDir)) {
+
+                            String ausgleich = gleicheBandAnlageAus(vorgang, neueBandId,
+                                    (dateiKollision ? "Gleichnamige Datei statt Ordner: " : "Ordner nicht angelegt: ")
+                                            + bandDir);
 
                             showAlert(
                                     "Fehler",
-                                    "Gebietsordner existiert nicht."
+                                    (dateiKollision
+                                            ? "Am Zielort liegt eine gleichnamige Datei; der Band/Jahr-Ordner wurde nicht angelegt."
+                                            : "Band/Jahr-Ordner konnte nicht angelegt werden.") + ausgleich
                             );
                             return;
                         }
-
-                        if (!bandDir.exists()
-                                && !bandDir.mkdir()) {
-
-                            if (neueBandId > 0) {
-                                quelleRepository.deleteBand(
-                                        neueBandId
-                                );
-                            }
-
-                            showAlert(
-                                    "Fehler",
-                                    "Band/Jahr-Ordner konnte nicht angelegt werden."
-                            );
-                            return;
-                        }
+                        vorgang.fertig("QuelleID " + neueBandId + " und Ordner " + bandDir + " vorhanden");
 
                         invalidateGebieteCache();
 
@@ -6781,11 +7099,9 @@ public class PostverordnungenApp extends Application {
 
                     } catch (Exception ex) {
 
-                        ex.printStackTrace();
-
                         showAlert(
                                 "Fehler",
-                                "Band/Jahr konnte nicht angelegt werden."
+                                "Band/Jahr konnte nicht angelegt werden.\n" + SchreibfehlerAnzeige.text(ex)
                         );
                     }
                 }
@@ -6814,6 +7130,45 @@ public class PostverordnungenApp extends Application {
         });
 
         dialog.showAndWait();
+    }
+
+    /**
+     * ORD-SEC-02b: Nimmt einen soeben angelegten Band-Datensatz nach einem Dateisystemfehler zurueck.
+     * Datenbank und Dateisystem sind nicht gemeinsam atomar; scheitert der Ausgleich, wird das als
+     * Inkonsistenz im Schreibjournal (sperrt bis zur Pruefung) und im Protokoll vermerkt.
+     *
+     * @return leerer Text bei erfolgreichem Ausgleich, sonst Hinweis fuer die Fehlermeldung
+     */
+    /**
+     * ORD-SEC-02b.2a (K1): true nur, wenn danach tatsaechlich ein Verzeichnis vorliegt. Eine gleichnamige
+     * Datei (oder ein anderes Nicht-Verzeichnis) gilt nicht als Bandordner und wird nicht veraendert.
+     */
+    static boolean bandordnerBereit(File bandDir) {
+        if (bandDir.isDirectory()) {
+            return true;
+        }
+        if (bandDir.exists()) {
+            return false;
+        }
+        return bandDir.mkdir() && bandDir.isDirectory();
+    }
+    private String gleicheBandAnlageAus(Schreibvorgang.Gesamtvorgang vorgang, int bandId, String grund) {
+        // ORD-SEC-02b.1 (K1): eng begrenzter Ausgleich genau des in diesem Vorgang angelegten Datensatzes,
+        // unter der Anlagefreigabe; Abschluss erst nach bestaetigter Ruecknahme.
+        vorgang.schritt("Ausgleich: QuelleID " + bandId + " zuruecknehmen (" + grund + ")");
+        try {
+            quelleRepository.nimmBandAnlageZurueck(vorgang, bandId);
+        } catch (RuntimeException ausgleichsFehler) {
+            String text = SchreibfehlerAnzeige.text(ausgleichsFehler).replace('\n', ' ');
+            vorgang.inkonsistent("QuelleID " + bandId + " angelegt, " + grund
+                    + "; Ausgleich (Loeschen) fehlgeschlagen: " + text);
+            return "\n\nDer bereits gespeicherte Datenbankeintrag (QuelleID " + bandId
+                    + ") konnte NICHT zurückgenommen werden:\n" + text
+                    + "\n\nVermerkt als Inkonsistenz " + vorgang.id()
+                    + ". Weitere Schreibvorgänge sind bis zur Prüfung gesperrt.";
+        }
+        vorgang.zurueckgenommen("QuelleID " + bandId + " nach '" + grund + "' wieder geloescht");
+        return "\n\nDer Datenbankeintrag (QuelleID " + bandId + ") wurde zurückgenommen.";
     }
 
     private void oeffneEinstellungenDialog() {

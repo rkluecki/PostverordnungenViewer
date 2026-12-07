@@ -4,6 +4,7 @@ import de.kluecki.db.DatabaseConnection;
 import de.kluecki.ordinata.security.LeseAbfrage;
 import de.kluecki.ordinata.security.Schreibeinstieg;
 import de.kluecki.ordinata.security.Schreibschutz;
+import de.kluecki.ordinata.security.Schreibvorgang;
 
 import de.kluecki.db.model.Heft;
 
@@ -69,30 +70,33 @@ public class HeftRepository {
                 (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """;
 
-        try (Connection connection = DatabaseConnection.getConnection();
-             PreparedStatement stmt = connection.prepareStatement(sql)) {
-            stmt.setInt(1, heft.getBandID());
-            stmt.setString(2, heft.getHeftNummer());
-            stmt.setString(3, heft.getTitel());
+        // ORD-SEC-02b: Fehler werden weitergegeben; Band wird gegen gleichzeitiges Loeschen gesperrt (kein FK).
+        Schreibvorgang.ausfuehren(Schreibeinstieg.HEFT_ANLEGEN,
+                "Heft " + heft.getHeftNummer() + " in Band " + heft.getBandID(), v -> {
+            v.sichereBand(heft.getBandID());
+            try (PreparedStatement stmt = v.verbindung().prepareStatement(sql)) {
+                stmt.setInt(1, heft.getBandID());
+                stmt.setString(2, heft.getHeftNummer());
+                stmt.setString(3, heft.getTitel());
 
-            if (heft.getAusgabeDatum() != null) {
-                stmt.setDate(4, java.sql.Date.valueOf(heft.getAusgabeDatum()));
-            } else {
-                stmt.setDate(4, null);
+                if (heft.getAusgabeDatum() != null) {
+                    stmt.setDate(4, java.sql.Date.valueOf(heft.getAusgabeDatum()));
+                } else {
+                    stmt.setNull(4, java.sql.Types.DATE);
+                }
+
+                stmt.setInt(5, heft.getSeiteVon());
+                stmt.setInt(6, heft.getSeiteBis());
+                stmt.setString(7, heft.getOrt());
+                stmt.setString(8, heft.getBemerkung());
+                stmt.setInt(9, heft.getSortierung());
+                stmt.setBoolean(10, heft.isIstAktiv());
+
+                Schreibvorgang.erwarte(stmt.executeUpdate(), 1, "Heft anlegen");
             }
-
-            stmt.setInt(5, heft.getSeiteVon());
-            stmt.setInt(6, heft.getSeiteBis());
-            stmt.setString(7, heft.getOrt());
-            stmt.setString(8, heft.getBemerkung());
-            stmt.setInt(9, heft.getSortierung());
-            stmt.setBoolean(10, heft.isIstAktiv());
-
-            stmt.executeUpdate();
-
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
+            v.detail("neu: Seiten " + heft.getSeiteVon() + "-" + heft.getSeiteBis() + ", Ort " + heft.getOrt());
+            return null;
+        });
     }
 
     public void update(Heft heft) {
@@ -110,28 +114,29 @@ public class HeftRepository {
            WHERE HeftID = ?
         """;
 
-        try (Connection connection = DatabaseConnection.getConnection();
-             PreparedStatement stmt = connection.prepareStatement(sql)) {
+        Schreibvorgang.ausfuehren(Schreibeinstieg.HEFT_AENDERN, "Heft " + heft.getHeftID(), v -> {
+            v.vorher("dbo.Heft", "HeftID = ?", heft.getHeftID());
+            try (PreparedStatement stmt = v.verbindung().prepareStatement(sql)) {
 
-            stmt.setString(1, heft.getHeftNummer());
+                stmt.setString(1, heft.getHeftNummer());
 
-            if (heft.getAusgabeDatum() != null) {
-                stmt.setDate(2, java.sql.Date.valueOf(heft.getAusgabeDatum()));
-            } else {
-                stmt.setNull(2, java.sql.Types.DATE);
+                if (heft.getAusgabeDatum() != null) {
+                    stmt.setDate(2, java.sql.Date.valueOf(heft.getAusgabeDatum()));
+                } else {
+                    stmt.setNull(2, java.sql.Types.DATE);
+                }
+
+                stmt.setInt(3, heft.getSeiteVon());
+                stmt.setInt(4, heft.getSeiteBis());
+                stmt.setString(5, heft.getOrt());
+                stmt.setInt(6, heft.getSortierung());
+
+                stmt.setBoolean(7, heft.isIstAktiv());
+                stmt.setInt(8, heft.getHeftID());
+                Schreibvorgang.erwarte(stmt.executeUpdate(), 1, "Heft aendern (HeftID " + heft.getHeftID() + ")");
             }
-
-            stmt.setInt(3, heft.getSeiteVon());
-            stmt.setInt(4, heft.getSeiteBis());
-            stmt.setString(5, heft.getOrt());
-            stmt.setInt(6, heft.getSortierung());
-
-            stmt.setBoolean(7, heft.isIstAktiv());
-            stmt.setInt(8, heft.getHeftID());
-            stmt.executeUpdate();
-        } catch (SQLException e) {
-            throw new RuntimeException("Fehler beim Aktualisieren des Hefts.", e);
-        }
+            return null;
+        });
     }
 
     public boolean hatHefteZuBand(int bandId) {
@@ -148,25 +153,40 @@ public class HeftRepository {
                 }
             }
 
-        } catch (Exception e) {
-            e.printStackTrace();
+        } catch (SQLException e) {
+            // ORD-SEC-02b (ORD-006): fail closed - ohne bestimmtes Ergebnis kein Loeschen
+            throw new IllegalStateException("Hefte zum Band konnten nicht geprueft werden.", e);
         }
 
-        return false;
+        throw new IllegalStateException("Hefte zum Band konnten nicht geprueft werden (keine Ergebniszeile).");
     }
 
+    /**
+     * Loescht ein Heft nur, wenn keine HeftEintraege existieren. Die Pruefung erfolgt in derselben
+     * Anweisung mit Bereichssperre (gegen gleichzeitiges Anlegen) und haengt nicht vom Fremdschluessel ab.
+     */
     public void delete(int heftId) throws SQLException {
         Schreibschutz.pruefe(Schreibeinstieg.HEFT_LOESCHEN);
         String sql = """
         DELETE FROM dbo.Heft
         WHERE HeftID = ?
+          AND NOT EXISTS (SELECT 1 FROM dbo.HeftEintrag WITH (UPDLOCK, HOLDLOCK) WHERE HeftID = ?)
     """;
 
-        try (Connection connection = DatabaseConnection.getConnection();
-             PreparedStatement stmt = connection.prepareStatement(sql)) {
-            stmt.setInt(1, heftId);
-            stmt.executeUpdate();
-        }
+        Schreibvorgang.ausfuehren(Schreibeinstieg.HEFT_LOESCHEN, "Heft " + heftId, v -> {
+            if (v.vorher("dbo.Heft", "HeftID = ?", heftId) != 1) {
+                throw new Schreibvorgang.FachlicheAblehnung("Das Heft ist nicht (mehr) vorhanden.");
+            }
+            try (PreparedStatement stmt = v.verbindung().prepareStatement(sql)) {
+                stmt.setInt(1, heftId);
+                stmt.setInt(2, heftId);
+                if (stmt.executeUpdate() != 1) {
+                    throw new Schreibvorgang.FachlicheAblehnung(
+                            "Das Heft hat HeftEintraege und wurde nicht geloescht.");
+                }
+            }
+            return null;
+        });
     }
 
     public Heft findById(int heftId) throws Exception {

@@ -551,6 +551,10 @@ public class OcrDownloadDialog {
             Task<OcrDownloadErgebnis> task = new Task<>() {
                 @Override
                 protected OcrDownloadErgebnis call() {
+                    return importieren();
+                }
+
+                private OcrDownloadErgebnis importieren() {
 
                     if (archivTyp == OcrArchivTyp.LOKALE_ALTO_DATEIEN) {
 
@@ -646,9 +650,19 @@ public class OcrDownloadDialog {
                 btnStart.setDisable(false);
             });
 
-            Thread thread = new Thread(task);
-            thread.setDaemon(true);
-            thread.start();
+            // ORD-SEC-02b.1 (W10): vor dem Threadstart angemeldet, Abmeldung erst nach tatsaechlichem Ende
+            try {
+                de.kluecki.ordinata.security.Schreibvorgang.starteHintergrund("OCR-Import", task);
+            } catch (RuntimeException | Error startFehler) {
+                txtStatus.appendText("OCR-Import konnte nicht gestartet werden: " + startFehler.getMessage()
+                        + System.lineSeparator());
+                txtObjectId.setDisable(false);
+                txtManifestVon.setDisable(false);
+                txtManifestBis.setDisable(false);
+                chkBlbBereich.setDisable(false);
+                cmbArchivTyp.setDisable(false);
+                btnStart.setDisable(false);
+            }
         });
 
         Button btnAbbrechen = new Button("Schließen");

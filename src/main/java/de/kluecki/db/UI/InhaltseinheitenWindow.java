@@ -460,20 +460,40 @@ public class InhaltseinheitenWindow {
                 }
             }
 
-            if (aktuellBearbeitet == null) {
-                repository.insert(
-                        heftEintrag.getHeftEintragID(),
-                        lfdNr,
-                        titel,
-                        inhaltstypId,
-                        seiteVonInt,
-                        seiteBisInt,
-                        beschreibung
-                );
-
-                if (onChanged != null) {
-                    onChanged.run();
+            // ORD-SEC-02b (ORD-021): Tabelle erst nach nachgewiesener Speicherung aendern;
+            // bei Fehler bleiben die Eingaben im Formular erhalten.
+            try {
+                if (aktuellBearbeitet == null) {
+                    repository.insert(
+                            heftEintrag.getHeftEintragID(),
+                            lfdNr,
+                            titel,
+                            inhaltstypId,
+                            seiteVonInt,
+                            seiteBisInt,
+                            beschreibung
+                    );
+                } else {
+                    repository.update(
+                            heftEintrag.getHeftEintragID(),
+                            lfdNr,
+                            titel,
+                            inhaltstypId,
+                            seiteVonInt,
+                            seiteBisInt,
+                            beschreibung
+                    );
                 }
+            } catch (RuntimeException schreibfehler) {
+                SchreibfehlerAnzeige.zeige(table.getScene() != null ? table.getScene().getWindow() : null,
+                        "Inhaltseintrag speichern", schreibfehler);
+                if (!SchreibfehlerAnzeige.istGespeichert(schreibfehler)) {
+                    return;
+                }
+            }
+
+            if (onChanged != null) {
+                onChanged.run();
             }
 
             if (aktuellBearbeitet == null) {
@@ -495,20 +515,6 @@ public class InhaltseinheitenWindow {
 
                 Platform.runLater(() -> txtTitel.requestFocus());
             } else{
-
-                repository.update(
-                        heftEintrag.getHeftEintragID(),
-                        lfdNr,
-                        titel,
-                        inhaltstypId,
-                        seiteVonInt,
-                        seiteBisInt,
-                        beschreibung
-                );
-
-                if (onChanged != null) {
-                    onChanged.run();
-                }
 
                 aktuellBearbeitet.setNr(nr);
                 aktuellBearbeitet.setTitel(titel);
@@ -544,10 +550,19 @@ public class InhaltseinheitenWindow {
 
                 int lfdNr = Integer.parseInt(ausgewaehlt.getNr());
 
-                repository.deleteByHeftEintragIdUndLfdNr(
-                        heftEintrag.getHeftEintragID(),
-                        lfdNr
-                );
+                try {
+                    repository.deleteByHeftEintragIdUndLfdNr(
+                            heftEintrag.getHeftEintragID(),
+                            lfdNr
+                    );
+                } catch (RuntimeException schreibfehler) {
+                    // ORD-SEC-02b (ORD-053): z. B. abhaengige Personen-/Ortsbezuege (FK) - nicht als erledigt behandeln
+                    SchreibfehlerAnzeige.zeige(table.getScene() != null ? table.getScene().getWindow() : null,
+                            "Inhaltseintrag löschen", schreibfehler);
+                    if (!SchreibfehlerAnzeige.istGespeichert(schreibfehler)) {
+                        return;
+                    }
+                }
 
                 if (onChanged != null) {
                     onChanged.run();

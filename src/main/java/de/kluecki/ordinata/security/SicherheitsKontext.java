@@ -19,10 +19,20 @@ public final class SicherheitsKontext {
     private final NetzWaechter netzWaechter;
     private final VerbindungsFabrik verbindungsFabrik;
     private final List<String> warnungen;
+    private final Schreibjournal schreibjournal;
 
     SicherheitsKontext(SicherheitsKonfiguration konfiguration, DatenbankIdentitaet identitaet,
                        Sicherheitsprotokoll protokoll, SchreibSperre schreibSperre, PfadWaechter pfadWaechter,
                        NetzWaechter netzWaechter, VerbindungsFabrik verbindungsFabrik, List<String> warnungen) {
+        this(konfiguration, identitaet, protokoll, schreibSperre, pfadWaechter, netzWaechter, verbindungsFabrik,
+                warnungen, null);
+    }
+
+    SicherheitsKontext(SicherheitsKonfiguration konfiguration, DatenbankIdentitaet identitaet,
+                       Sicherheitsprotokoll protokoll, SchreibSperre schreibSperre, PfadWaechter pfadWaechter,
+                       NetzWaechter netzWaechter, VerbindungsFabrik verbindungsFabrik, List<String> warnungen,
+                       Schreibjournal schreibjournal) {
+        this.schreibjournal = schreibjournal;
         this.konfiguration = konfiguration;
         this.identitaet = identitaet;
         this.protokoll = protokoll;
@@ -43,6 +53,9 @@ public final class SicherheitsKontext {
 
     /** Nur fuer Tests im selben Paket. */
     static synchronized void zuruecksetzenNurFuerTests() {
+        if (aktuell != null && aktuell.schreibjournal != null) {
+            aktuell.schreibjournal.freigeben();
+        }
         aktuell = null;
     }
 
@@ -89,6 +102,11 @@ public final class SicherheitsKontext {
 
     public VerbindungsFabrik verbindungsFabrik() {
         return verbindungsFabrik;
+    }
+
+    /** Schreibjournal (ORD-SEC-02b); null nur, wenn der Protokollordner nicht verwendbar ist. */
+    public Schreibjournal schreibjournal() {
+        return schreibjournal;
     }
 
     public List<String> warnungen() {

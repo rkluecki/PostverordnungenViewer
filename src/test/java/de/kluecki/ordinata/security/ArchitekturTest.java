@@ -123,6 +123,11 @@ class ArchitekturTest {
                 if (!schreibt) {
                     continue;
                 }
+                // ORD-SEC-02b.1: private Helfer mit Schreibvorgang-Parameter laufen nur innerhalb eines bereits
+                // freigegebenen Vorgangs (die Pruefung erfolgt am oeffentlichen Einstieg); sie werden nicht gezaehlt.
+                if (m.group(1).equals("private") && c.substring(m.end(), start).contains("Schreibvorgang ")) {
+                    continue;
+                }
                 gepruefteMethoden++;
                 int sperre = rumpf.indexOf("Schreibschutz.pruefe(");
                 int ersteTry = rumpf.indexOf("try");
@@ -131,7 +136,8 @@ class ArchitekturTest {
                 }
             }
         }
-        assertEquals(33, gepruefteMethoden, "Anzahl schreibender Repository-Methoden hat sich geaendert - "
+        // ORD-SEC-02b.1: 32 (Mapping-Bereinigung atomar; Neuaufbau in privatem Helfer mit Schreibvorgang-Parameter)
+        assertEquals(32, gepruefteMethoden, "Anzahl schreibender Repository-Methoden hat sich geaendert - "
                 + "neue Methoden in Schreibeinstieg eintragen und absichern");
         assertTrue(verstoesse.isEmpty(), "Ohne vorgelagerten Schreibschutz: " + verstoesse);
     }
@@ -140,12 +146,13 @@ class ArchitekturTest {
     @Test
     void dateisystemSchreibzugriffeNurAnBekanntenStellen() {
         Pattern schreiben = Pattern.compile("\\.mkdirs?\\(|\\.renameTo\\(|\\.delete\\(\\)|Files\\.(write\\w*|delete\\w*|move|copy|createDirector\\w*)\\("
-                + "|\\.save\\(|new FileOutputStream|new FileWriter|ImageIO\\.write");
+                + "|\\.save\\(|new FileOutputStream|new FileWriter|ImageIO\\.write|FileChannel\\.open\\(");
         Map<String, Integer> erlaubt = Map.of(
                 "PostverordnungenApp.java", 6,   // Gebiet/Band anlegen, loeschen, umbenennen - alle hinter Schreibschutz
                 "PrintPdfService.java", 3,        // PDF-Ausgabe nur nach Pfadpruefung: Teildatei speichern,
                                                   // auf das geprueftes Ziel umbenennen, bei Fehler loeschen
-                "Sicherheitsprotokoll.java", 1);  // Protokoll
+                "Sicherheitsprotokoll.java", 1,   // Protokoll
+                "Schreibjournal.java", 4);        // ORD-SEC-02b(.1/.2b/.3a): Journal/Bindung nur Anhaengen, zentrale Instanzsperre + Ordner, GUID-Kennung (CREATE_NEW)
         DATEIEN.forEach((p, c) -> {
             Matcher m = schreiben.matcher(c);
             int anzahl = 0;

@@ -406,6 +406,8 @@ public class OcrSucheDialog {
 
             List<SeitenOCRSuchtreffer> treffer;
 
+            // ORD-SEC-02b (ORD-028/085): Suchfehler nicht als "keine Treffer" darstellen
+            try {
             if ("aktuelles Gebiet".equals(suchbereich)) {
 
                 treffer = repository.sucheOcrTextImGebiet(
@@ -442,6 +444,20 @@ public class OcrSucheDialog {
                 t.setBandAnzeige(bandAnzeige);
             }
         }
+            } catch (RuntimeException suchfehler) {
+                tblTreffer.getItems().clear();
+                btnVorherigeTreffer.setDisable(true);
+                btnWeitereTreffer.setDisable(true);
+                lblStatus.setText("Suche fehlgeschlagen (kein Suchergebnis): " + suchbegriff);
+                Alert alert = new Alert(Alert.AlertType.ERROR);
+                alert.setTitle("OCR-Suche");
+                alert.setHeaderText("Die Suche ist fehlgeschlagen");
+                alert.setContentText("Es liegt kein gueltiges Suchergebnis vor; die Trefferliste ist nicht "
+                        + "\"keine Treffer\".\n\n" + suchfehler.getMessage());
+                alert.initOwner(dialog);
+                alert.showAndWait();
+                return;
+            }
 
             tblTreffer.setItems(FXCollections.observableArrayList(treffer));
 

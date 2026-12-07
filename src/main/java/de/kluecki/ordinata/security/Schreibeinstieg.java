@@ -29,7 +29,8 @@ public enum Schreibeinstieg {
     UNTERBAND_ANLEGEN("Unterband anlegen (DB und Ordner)", Risikoklasse.R2_MASSENOPERATION),
     BAND_LOESCHEN("Band/Jahr loeschen (DB und Ordner)", Risikoklasse.R3_DESTRUKTIV),
     GEBIET_ANLEGEN("Gebiet anlegen (Ordner)", Risikoklasse.R2_MASSENOPERATION),
-    GEBIET_UMBENENNEN("Gebiet umbenennen (Ordner)", Risikoklasse.R3_DESTRUKTIV),
+    // ORD-SEC-02b E6: vorlaeufig gesperrt, weil nur der Ordner umbenannt wuerde (Quelle.Land bliebe unveraendert)
+    GEBIET_UMBENENNEN("Gebiet umbenennen (Ordner)", Risikoklasse.R3_DESTRUKTIV, true),
     GEBIET_LOESCHEN("Gebiet loeschen (Ordner)", Risikoklasse.R3_DESTRUKTIV),
 
     // Seitenmapping

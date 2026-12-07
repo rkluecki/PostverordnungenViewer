@@ -76,11 +76,16 @@ public record DatenbankIdentitaet(
 
     /** Prueft alle Merkmale; wirft beim ersten Fehler eine SicherheitsAusnahme (Art ZIEL). */
     public void pruefeGegen(SicherheitsKonfiguration k) {
+        pruefeGegen(k, k.anmeldung());
+    }
+
+    /** ORD-SEC-02b: wie {@link #pruefeGegen(SicherheitsKonfiguration)}, mit ausdruecklich erwarteter Anmeldung. */
+    public void pruefeGegen(SicherheitsKonfiguration k, String erwarteteAnmeldung) {
         pflichtGleich("Servername", k.erwarteterServername(), servername, true);
         pflichtGleich("Datenbank", k.datenbankName(), datenbank, true);
-        pflichtGleich("Anmeldung", k.anmeldung(), anmeldung, true);
+        pflichtGleich("Anmeldung", erwarteteAnmeldung, anmeldung, true);
         // ORD-SEC-01a B02: kein Identitaetswechsel (EXECUTE AS) innerhalb der Sitzung
-        pflichtGleich("Urspruengliche Anmeldung", k.anmeldung(), ursprungsAnmeldung, true);
+        pflichtGleich("Urspruengliche Anmeldung", erwarteteAnmeldung, ursprungsAnmeldung, true);
         if (datenbankId == null) {
             throw ziel("Die database_id des Ziels ist nicht ermittelbar.");
         }

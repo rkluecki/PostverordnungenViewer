@@ -234,6 +234,7 @@ public class OcrDownloadService {
         meldeFortschritt(progressCallback, "Manifest wird geladen...");
 
         int erfolgreich = 0;
+        int unveraendert = 0; // ORD-SEC-02b (ORD-031): vorhandenes OCR beibehalten
         int ohneOcr = 0;
         int fehler = 0;
 
@@ -386,13 +387,16 @@ public class OcrDownloadService {
                     ocr.setOcrQuelle("BLB Karlsruhe Digitale Sammlungen / " + bereinigteManifestId);
                     ocr.setOcrFormat("ALTO");
 
-                    seitenOCRRepository.insertOrUpdate(ocr);
-
-                    erfolgreich++;
+                    SeitenOCRRepository.ImportErgebnis importStatus = seitenOCRRepository.insertOrUpdate(ocr);
+                    if (importStatus == SeitenOCRRepository.ImportErgebnis.ORIGINAL_BEHALTEN) {
+                        unveraendert++;
+                    } else {
+                        erfolgreich++;
+                    }
 
                     meldeFortschritt(progressCallback,
                             aktuelleNummer + " / " + canvasIds.size()
-                                    + " gespeichert: " + mappingInfo.dateiname()
+                                    + " " + importStatusText(importStatus) + ": " + mappingInfo.dateiname()
                                     + " | BLB Page-ID: " + canvasId
                                     + " | Zeichen: " + text.length()
                     );
@@ -400,6 +404,7 @@ public class OcrDownloadService {
                     Thread.sleep(150);
 
                 } catch (Exception ex) {
+                    pruefeSchreibabbruch(ex);
                     fehler++;
 
                     meldeFortschritt(progressCallback,
@@ -411,7 +416,7 @@ public class OcrDownloadService {
                 }
             }
 
-            String meldung = "BLB-OCR-Import abgeschlossen.";
+            String meldung = "BLB-OCR-Import abgeschlossen. Vorhandenes OCR unveraendert beibehalten: " + unveraendert + ".";
 
             return new OcrDownloadErgebnis(
                     bandId,
@@ -598,6 +603,7 @@ public class OcrDownloadService {
     ) {
 
         int erfolgreich = 0;
+        int unveraendert = 0; // ORD-SEC-02b (ORD-031): vorhandenes OCR beibehalten
         int ohneOcr = 0;
         int fehler = 0;
         int uebersprungen = 0;
@@ -706,19 +712,23 @@ public class OcrDownloadService {
                 ocr.setOcrQuelle("BSB/MDZ Digitale Sammlungen / " + objectId);
                 ocr.setOcrFormat("hOCR");
 
-                seitenOCRRepository.insertOrUpdate(ocr);
-
-                erfolgreich++;
+                SeitenOCRRepository.ImportErgebnis importStatus = seitenOCRRepository.insertOrUpdate(ocr);
+                if (importStatus == SeitenOCRRepository.ImportErgebnis.ORIGINAL_BEHALTEN) {
+                    unveraendert++;
+                } else {
+                    erfolgreich++;
+                }
 
                 meldeFortschritt(progressCallback,
                         aktuelleNummer + " / " + seiten.size()
-                                + " gespeichert: " + mappingInfo.dateiname()
+                                + " " + importStatusText(importStatus) + ": " + mappingInfo.dateiname()
                                 + " | Zeichen: " + text.length()
                 );
 
                 Thread.sleep(250);
 
             } catch (Exception e) {
+                pruefeSchreibabbruch(e);
                 fehler++;
 
                 meldeFortschritt(progressCallback,
@@ -731,7 +741,7 @@ public class OcrDownloadService {
             }
         }
 
-        String meldung = "OCR-Download abgeschlossen.";
+        String meldung = "OCR-Download abgeschlossen. Vorhandenes OCR unveraendert beibehalten: " + unveraendert + ".";
 
         if (vorhandeneOcrUeberspringen) {
             meldung = meldung + " Übersprungen wegen vorhandener OCR: " + uebersprungen + ".";
@@ -1108,6 +1118,7 @@ public class OcrDownloadService {
                 bildseiteBis - bildseiteVon + 1;
 
         int erfolgreich = 0;
+        int unveraendert = 0; // ORD-SEC-02b (ORD-031): vorhandenes OCR beibehalten
         int ohneOcr = 0;
         int fehler = 0;
 
@@ -1326,14 +1337,17 @@ public class OcrDownloadService {
                 );
                 ocr.setOcrFormat("ALTO 2.0");
 
-                seitenOCRRepository.insertOrUpdate(ocr);
-
-                erfolgreich++;
+                SeitenOCRRepository.ImportErgebnis importStatus = seitenOCRRepository.insertOrUpdate(ocr);
+                if (importStatus == SeitenOCRRepository.ImportErgebnis.ORIGINAL_BEHALTEN) {
+                    unveraendert++;
+                } else {
+                    erfolgreich++;
+                }
 
                 meldeFortschritt(
                         progressCallback,
                         aktuelleNummer + " / " + anzahlBildseiten
-                                + " gespeichert: "
+                                + " " + importStatusText(importStatus) + ": "
                                 + mappingInfo.dateiname()
                                 + " | ALTO: "
                                 + erwarteterAltoDateiname
@@ -1342,6 +1356,7 @@ public class OcrDownloadService {
                 );
 
             } catch (Exception ex) {
+                pruefeSchreibabbruch(ex);
                 fehler++;
 
                 meldeFortschritt(
@@ -1363,6 +1378,8 @@ public class OcrDownloadService {
                 "Lokaler ALTO-Import abgeschlossen. "
                         + "Erfolgreich gespeichert: "
                         + erfolgreich
+                        + ", vorhandenes OCR unveraendert beibehalten: "
+                        + unveraendert
                         + ", OCR nachholen (eigene OCR): "
                         + ohneOcr
                         + ", Fehler: "
@@ -1886,6 +1903,30 @@ public class OcrDownloadService {
             String dateiname,
             String logischeSeite
     ) {
+    }
+
+    /** ORD-SEC-02b.1 (W9): Fortschrittstext entsprechend dem tatsaechlichen Importstatus. */
+    public static String importStatusText(SeitenOCRRepository.ImportErgebnis status) {
+        return switch (status) {
+            case NEU -> "neu gespeichert";
+            case ERGAENZT -> "ergaenzt";
+            case ORIGINAL_BEHALTEN -> "unveraendert (vorhandenes OCR beibehalten)";
+        };
+    }
+
+    /**
+     * ORD-SEC-02b: Bei Schreibsperre, unklarem Transaktionsausgang oder unvollstaendigem Journal
+     * wird nicht mit weiteren Seiten fortgefahren; bereits gespeicherte Seiten bleiben erhalten (E8).
+     */
+    private static void pruefeSchreibabbruch(Exception ex) {
+        de.kluecki.ordinata.security.SchreibFehler sf = de.kluecki.ordinata.security.SchreibFehler.findeIn(ex);
+        boolean sperre = de.kluecki.ordinata.security.SicherheitsAusnahme.findeIn(ex) != null;
+        boolean kritisch = sf != null
+                && sf.art() != de.kluecki.ordinata.security.SchreibFehler.Art.NICHT_GESPEICHERT
+                && sf.art() != de.kluecki.ordinata.security.SchreibFehler.Art.ZEILENZAHL;
+        if (sperre || kritisch) {
+            throw new IllegalStateException("OCR-Import abgebrochen: " + ex.getMessage(), ex);
+        }
     }
 
     public record OcrDownloadErgebnis(

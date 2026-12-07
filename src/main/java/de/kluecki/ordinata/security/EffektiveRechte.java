@@ -4,7 +4,9 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Effektive Berechtigungen der aktuellen Anmeldung, gemessen an einem aus dem
@@ -59,8 +61,16 @@ public record EffektiveRechte(
         Integer geprueftObjekte,
         Integer verstoesse,
         Integer unbestimmt,
-        String befunde
+        String befunde,
+        Integer darfSchreiben
 ) {
+
+    /** Leseprofil ohne Kennzahl DarfSchreiben (ORD-SEC-01-Form). */
+    public EffektiveRechte(Integer istSysadmin, Integer darfLesen, Integer geprueftServer, Integer geprueftDatenbank,
+                           Integer geprueftObjekte, Integer verstoesse, Integer unbestimmt, String befunde) {
+        this(istSysadmin, darfLesen, geprueftServer, geprueftDatenbank, geprueftObjekte, verstoesse, unbestimmt,
+                befunde, null);
+    }
 
     /** Zeitlimit der Rechteabfrage je Verbindung in Sekunden. */
     static final int ZEITLIMIT_SEKUNDEN = 30;
@@ -211,7 +221,7 @@ public record EffektiveRechte(
             ps.setQueryTimeout(ZEITLIMIT_SEKUNDEN);
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
-                    return new EffektiveRechte(null, null, null, null, null, null, null, null);
+                    return new EffektiveRechte(null, null, null, null, null, null, null, null, null);
                 }
                 return new EffektiveRechte(
                         ganzzahl(rs, "IstSysadmin"),
@@ -221,7 +231,8 @@ public record EffektiveRechte(
                         ganzzahl(rs, "GeprueftObjekte"),
                         ganzzahl(rs, "Verstoesse"),
                         ganzzahl(rs, "Unbestimmt"),
-                        rs.getString("Befunde"));
+                        rs.getString("Befunde"),
+                        null);
             }
         }
     }
@@ -236,8 +247,22 @@ public record EffektiveRechte(
     public void pruefeFuer(Betriebsmodus modus) {
         if (modus != Betriebsmodus.NUR_LESEN) {
             throw new SicherheitsAusnahme(SicherheitsAusnahme.Art.RECHTE,
-                    "Rechtepruefung fuer Modus " + modus + " ist in ORD-SEC-01 nicht freigeschaltet.");
+                    "Das Leseprofil gilt fuer die Leseanmeldung (NUR_LESEN); fuer Modus " + modus
+                            + " wird die Schreibanmeldung mit pruefeSchreibprofil() geprueft.");
         }
+        pruefeLeseprofil();
+    }
+
+    /** Leseprofil der Leseanmeldung (in allen Modi fuer Leseverbindungen). */
+    public void pruefeLeseprofil() {
+        pruefeGemeinsam(null);
+    }
+
+    /** Gemeinsame Pruefung; {@code schreibanmeldung} != null erlaubt zusaetzlich das Schreibprofil. */
+    private void pruefeGemeinsam(String schreibanmeldung) {
+        String erforderlich = schreibanmeldung == null
+                ? "Fuer NUR_LESEN ist eine reine Leseanmeldung erforderlich."
+                : "Die Schreibanmeldung darf nur Lese- und Schreibprofil besitzen.";
         if (istSysadmin == null || darfLesen == null || geprueftServer == null || geprueftDatenbank == null
                 || geprueftObjekte == null || verstoesse == null || unbestimmt == null) {
             throw rechte("Die Rechtepruefung lieferte kein bestimmtes Ergebnis (fehlende Kennzahl). "
@@ -257,13 +282,11 @@ public record EffektiveRechte(
             throw rechte("Die Anmeldung hat nicht auf alle Ordinata-Tabellen (dbo) Leserecht.");
         }
         if (istSysadmin != 0) {
-            throw rechte("Die Anmeldung ist Mitglied der Serverrolle sysadmin. "
-                    + "Fuer NUR_LESEN ist eine reine Leseanmeldung erforderlich.");
+            throw rechte("Die Anmeldung ist Mitglied der Serverrolle sysadmin. " + erforderlich);
         }
         if (verstoesse != 0) {
             throw rechte("Die Anmeldung besitzt " + verstoesse + " effektive(s) Recht(e) ausserhalb des "
-                    + "Minimalprofils: " + kurz(befunde) + ". Fuer NUR_LESEN ist eine reine "
-                    + "Leseanmeldung erforderlich.");
+                    + "Minimalprofils: " + kurz(befunde) + ". " + erforderlich);
         }
     }
 
@@ -276,5 +299,124 @@ public record EffektiveRechte(
 
     private static SicherheitsAusnahme rechte(String meldung) {
         return new SicherheitsAusnahme(SicherheitsAusnahme.Art.RECHTE, "Rechtepruefung fehlgeschlagen: " + meldung);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // ORD-SEC-02b: Schreibprofil der Schreibanmeldung (Ordinata_Schreiben)
+    // ---------------------------------------------------------------------------------------------
+
+    /**
+     * Schreibbedarf von Ordinata je Tabelle (ermittelt aus allen INSERT/UPDATE/DELETE/MERGE der
+     * Repositories, ORD-SEC-02b). Zusaetzlich zum Leseprofil sind genau diese Objektrechte (und
+     * COLUMN UPDATE auf Tabellen mit UPDATE) zulaessig; alle muessen vorhanden sein.
+     */
+    static final Map<String, List<String>> SOLL_SCHREIBEN = schreibbedarf();
+
+    private static Map<String, List<String>> schreibbedarf() {
+        Map<String, List<String>> m = new LinkedHashMap<>();
+        m.put("Heft", List.of("INSERT", "UPDATE", "DELETE"));
+        m.put("HeftEintrag", List.of("INSERT", "UPDATE"));
+        m.put("Inhaltseinheit", List.of("INSERT", "UPDATE", "DELETE"));
+        m.put("Quelle", List.of("INSERT", "DELETE"));
+        m.put("SeitenMapping", List.of("INSERT", "UPDATE", "DELETE"));
+        m.put("SeitenOCR", List.of("INSERT", "UPDATE"));
+        m.put("OcrPruefentscheidung", List.of("INSERT", "UPDATE"));
+        m.put("OrdinataOcrKontrolle", List.of("INSERT", "UPDATE", "DELETE"));
+        m.put("HilfeThema", List.of("INSERT", "DELETE"));
+        m.put("HilfeSchritt", List.of("INSERT", "UPDATE", "DELETE"));
+        m.put("HilfeHinweis", List.of("INSERT", "UPDATE", "DELETE"));
+        return java.util.Collections.unmodifiableMap(m);
+    }
+
+    /** Abfrage fuer das Schreibprofil: Leseabfrage plus SollSchreiben, DarfSchreiben und erweiterte Bewertung. */
+    static final String ABFRAGE_SCHREIBEN = baueSchreibabfrage();
+
+    private static String baueSchreibabfrage() {
+        List<String> soll = new java.util.ArrayList<>();
+        soll.add("SollSchreiben AS (");
+        boolean erste = true;
+        for (Map.Entry<String, List<String>> e : SOLL_SCHREIBEN.entrySet()) {
+            for (String recht : e.getValue()) {
+                soll.add(erste
+                        ? "    SELECT CAST(N'" + e.getKey() + "' AS nvarchar(128)) COLLATE DATABASE_DEFAULT AS Name, "
+                        + "CAST(N'" + recht + "' AS nvarchar(128)) COLLATE DATABASE_DEFAULT AS Recht"
+                        : "    UNION ALL SELECT N'" + e.getKey() + "', N'" + recht + "'");
+                erste = false;
+            }
+        }
+        soll.add("),");
+        soll.add("Schreiben AS (");
+        soll.add("    SELECT CASE WHEN COUNT(*) = SUM(CASE WHEN HAS_PERMS_BY_NAME(N'dbo.' + QUOTENAME(w.Name),");
+        soll.add("                                                               N'OBJECT', w.Recht) = 1");
+        soll.add("                                         THEN 1 ELSE 0 END)");
+        soll.add("                THEN 1 ELSE 0 END AS DarfSchreiben");
+        soll.add("    FROM SollSchreiben AS w");
+        soll.add("),");
+        List<String> bewertung = List.of(
+                "   OR (Klasse = N'OBJECT'",
+                "       AND EXISTS (SELECT 1 FROM SollSchreiben AS w WHERE Objekt = N'dbo.' + w.Name AND Recht = w.Recht))",
+                "   OR (Klasse = N'COLUMN' AND Recht = N'UPDATE'",
+                "       AND EXISTS (SELECT 1 FROM SollSchreiben AS w",
+                "                   WHERE w.Recht = N'UPDATE'",
+                "                     AND LEFT(Objekt, LEN(w.Name) + 5) = N'dbo.' + w.Name + N'.'))");
+        List<String> zeilen = new java.util.ArrayList<>(List.of(ABFRAGE.split("\n", -1)));
+        fuegeEin(zeilen, "Lesen AS (", soll, true);
+        fuegeEin(zeilen, "OR (Klasse = N'COLUMN' AND Recht = N'SELECT'", bewertung, true);
+        fuegeEin(zeilen, "MAX(l.DarfLesen) AS DarfLesen,", List.of("    MAX(sw.DarfSchreiben) AS DarfSchreiben,"), false);
+        fuegeEin(zeilen, "CROSS JOIN Lesen AS l", List.of("CROSS JOIN Schreiben AS sw"), false);
+        return String.join("\n", zeilen);
+    }
+
+    /** Fuegt Zeilen vor bzw. nach der einzigen Zeile ein, deren Inhalt (ohne Einrueckung) dem Anker entspricht. */
+    private static void fuegeEin(List<String> zeilen, String anker, List<String> neu, boolean davor) {
+        int treffer = -1;
+        for (int i = 0; i < zeilen.size(); i++) {
+            if (zeilen.get(i).strip().equals(anker)) {
+                if (treffer >= 0) {
+                    throw new IllegalStateException("Anker der Rechteabfrage nicht eindeutig: " + anker);
+                }
+                treffer = i;
+            }
+        }
+        if (treffer < 0) {
+            throw new IllegalStateException("Anker der Rechteabfrage nicht gefunden: " + anker);
+        }
+        zeilen.addAll(davor ? treffer : treffer + 1, neu);
+    }
+
+    /** Liest die effektiven Rechte gegen das Schreibprofil (Schreibanmeldung). */
+    public static EffektiveRechte leseSchreibprofil(Connection verbindung) throws SQLException {
+        try (PreparedStatement ps = verbindung.prepareStatement(ABFRAGE_SCHREIBEN)) {
+            ps.setQueryTimeout(ZEITLIMIT_SEKUNDEN);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    return new EffektiveRechte(null, null, null, null, null, null, null, null, null);
+                }
+                return new EffektiveRechte(
+                        ganzzahl(rs, "IstSysadmin"),
+                        ganzzahl(rs, "DarfLesen"),
+                        ganzzahl(rs, "GeprueftServer"),
+                        ganzzahl(rs, "GeprueftDatenbank"),
+                        ganzzahl(rs, "GeprueftObjekte"),
+                        ganzzahl(rs, "Verstoesse"),
+                        ganzzahl(rs, "Unbestimmt"),
+                        rs.getString("Befunde"),
+                        ganzzahl(rs, "DarfSchreiben"));
+            }
+        }
+    }
+
+    /**
+     * Prueft das Schreibprofil: alle Leserechte und alle Rechte aus {@link #SOLL_SCHREIBEN},
+     * nichts darueber hinaus (kein DDL, kein CONTROL/ALTER, kein db_owner, kein sysadmin).
+     */
+    public void pruefeSchreibprofil() {
+        pruefeGemeinsam("Schreibanmeldung");
+        if (darfSchreiben == null) {
+            throw rechte("Die Rechtepruefung lieferte keine Kennzahl DarfSchreiben (unbestimmt).");
+        }
+        if (darfSchreiben != 1) {
+            throw rechte("Der Schreibanmeldung fehlen Schreibrechte aus dem Schreibprofil " + SOLL_SCHREIBEN + ".");
+        }
     }
 }

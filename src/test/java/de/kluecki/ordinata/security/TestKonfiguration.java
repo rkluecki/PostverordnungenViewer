@@ -31,6 +31,8 @@ final class TestKonfiguration {
         this.ocr = Files.createDirectories(basis.resolve("ocr"));
         this.export = Files.createDirectories(basis.resolve("export"));
         this.protokoll = Files.createDirectories(basis.resolve("protokoll"));
+        // ORD-SEC-02b.2b: zentrale Instanzsperre/Journalbindung in Tests nie unter %ProgramData%
+        Schreibjournal.zentraleWurzel = basis.resolve("pd").resolve("Ordinata").resolve("Schreibsperre");
         werte.put("ordinata.modus", "NUR_LESEN");
         werte.put("db.host", "localhost");
         werte.put("db.port", "1433");

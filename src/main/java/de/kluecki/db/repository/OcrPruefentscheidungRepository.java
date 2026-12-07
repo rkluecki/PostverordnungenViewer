@@ -1,6 +1,8 @@
 package de.kluecki.db.repository;
 
 import de.kluecki.db.DatabaseConnection;
+import de.kluecki.ordinata.security.Schreibeinstieg;
+import de.kluecki.ordinata.security.Schreibvorgang;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -57,12 +59,12 @@ public class OcrPruefentscheidungRepository {
                     );
                 """;
 
+        Schreibvorgang.ausfuehren(Schreibeinstieg.OCR_PRUEFENTSCHEIDUNG, "Pruefentscheidung Band " + bandID + " Bild " + bildIndex, v -> {
+        v.sichereBand(bandID);
+        v.vorher("dbo.OcrPruefentscheidung", "BandID = ? AND BildIndex = ?", bandID, bildIndex);
         try (
-                Connection connection =
-                        DatabaseConnection.getConnection();
-
                 PreparedStatement statement =
-                        connection.prepareStatement(sql)
+                        v.verbindung().prepareStatement(sql)
         ) {
             statement.setInt(1, bandID);
             statement.setInt(2, bildIndex);
@@ -79,7 +81,7 @@ public class OcrPruefentscheidungRepository {
             statement.setString(11, leerZuNull(gepruefteQuelle));
             statement.setBoolean(12, istErledigt);
 
-            statement.executeUpdate();
+            Schreibvorgang.erwarte(statement.executeUpdate(), 1, "OCR-Pruefentscheidung speichern");
 
         } catch (Exception ex) {
             throw new RuntimeException(
@@ -91,6 +93,8 @@ public class OcrPruefentscheidungRepository {
                     ex
             );
         }
+        return null;
+        });
     }
 
     private String leerZuNull(String wert) {

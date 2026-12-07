@@ -219,8 +219,8 @@ public class PrintPdfService {
         }
     }
 
-    /** Fuer Tests: Zustand der Exportsperre. */
-    static boolean exportLaeuft() {
+    /** Zustand der Exportsperre (Tests; ORD-SEC-02b: geordnetes Programmende). */
+    public static boolean exportLaeuft() {
         return EXPORT_LAEUFT.get();
     }
 

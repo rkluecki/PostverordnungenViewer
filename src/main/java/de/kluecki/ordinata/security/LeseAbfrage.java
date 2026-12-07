@@ -556,19 +556,12 @@ public enum LeseAbfrage {
           AND LogischeSeite = ?
         """),
 
-    /** SeitenMappingRepository#erweitereMappingFuerBandFallsNoetig, SeitenMappingRepository#findeVerwaisteDateinamenZuBand, SeitenMappingRepository#findeNichtGemappteDateinamenZuBand, SeitenMappingRepository#synchronisiereMappingMitDateiliste */
+    /** SeitenMappingRepository#erweitereMappingFuerBandFallsNoetig, SeitenMappingRepository#findeVerwaisteDateinamenZuBand, SeitenMappingRepository#findeNichtGemappteDateinamenZuBand */
     SEITENMAPPING_DATEINAMEN_ZU_BAND("SEITENMAPPING.DATEINAMEN_ZU_BAND", List.of(GANZZAHL), """
             SELECT Dateiname
             FROM dbo.SeitenMapping
             WHERE BandID = ?
             """),
-
-    /** SeitenMappingRepository#synchronisiereMappingMitDateiliste */
-    SEITENMAPPING_MAX_BILDINDEX("SEITENMAPPING.MAX_BILDINDEX", List.of(GANZZAHL), """
-        SELECT COALESCE(MAX(BildIndex), 0)
-        FROM dbo.SeitenMapping
-        WHERE BandID = ?
-        """),
 
     /** SeitenOCRRepository#findByBandIdAndDateiname */
     SEITENOCR_NACH_DATEINAME("SEITENOCR.NACH_DATEINAME", List.of(GANZZAHL, TEXT), """

@@ -66,12 +66,12 @@ class SqlAbfrageKatalogTest {
             "HILFE.THEMEN_AKTIV_EDITOR", "HILFE.SCHRITTE_ZU_THEMA_EDITOR",
             "SEITENMAPPING.NACH_BAND", "SEITENMAPPING.LOGISCHE_SEITE_NACH_BILDINDEX", "SEITENMAPPING.ANZAHL_ZU_BAND",
             "SEITENMAPPING.LOGISCHE_SEITE_NACH_DATEINAME", "SEITENMAPPING.DATEINAME_NACH_LOGISCHER_SEITE",
-            "SEITENMAPPING.DATEINAMEN_ZU_BAND", "SEITENMAPPING.MAX_BILDINDEX",
+            "SEITENMAPPING.DATEINAMEN_ZU_BAND",
             "SEITENOCR.NACH_DATEINAME", "SEITENOCR.VORHANDEN", "OCRSUCHE.BAND", "OCRSUCHE.ALLE_GEBIETE",
             "OCRDOWNLOAD.SEITENMAPPING_ZU_BAND");
 
     /** Nur aus einer gesperrten Schreibmethode erreichbar (synchronisiereMappingMitDateiliste). */
-    private static final Set<String> NUR_AUS_SCHREIBMETHODE = Set.of("SEITENMAPPING.MAX_BILDINDEX");
+    private static final Set<String> NUR_AUS_SCHREIBMETHODE = Set.of(); // ORD-SEC-02b.1: MAX_BILDINDEX entfallen
 
     /** Inventar der referenzierten Datenbankobjekte (ohne Schemapraefix). */
     private static final Set<String> ERWARTET_OBJEKTE = Set.of(
@@ -86,7 +86,7 @@ class SqlAbfrageKatalogTest {
 
     /** Inventar der verwendeten SQL-Funktionen. */
     private static final Set<String> ERWARTET_FUNKTIONEN = Set.of(
-            "COALESCE", "COUNT", "ISNULL", "LOWER", "LTRIM", "MAX", "RTRIM");
+            "COALESCE", "COUNT", "ISNULL", "LOWER", "LTRIM", "RTRIM"); // ORD-SEC-02b.1: MAX entfallen
 
     @TempDir
     Path tmp;
@@ -112,7 +112,7 @@ class SqlAbfrageKatalogTest {
         assertEquals(Set.of("SICHERHEIT.IDENTITAET", "SICHERHEIT.RECHTE"), pruefung);
         assertEquals(List.of(OcrGebietssuche.FORM), K.formen());
         assertEquals(1 + OcrGebietssuche.MAX_SUCHWOERTER, OcrGebietssuche.FORM.alleVarianten().size());
-        assertEquals(45 + 2 + 1 + OcrGebietssuche.MAX_SUCHWOERTER, K.alle().size());
+        assertEquals(44 + 2 + 1 + OcrGebietssuche.MAX_SUCHWOERTER /* ORD-SEC-02b.1: MAX_BILDINDEX entfallen */, K.alle().size());
         for (RegistrierteAbfrage a : K.alle()) {
             assertSame(a, K.abfrage(a.kennung()));
             assertEquals(RegistrierteAbfrage.Zugriffsart.LESEN, a.zugriffsart());
@@ -195,14 +195,15 @@ class SqlAbfrageKatalogTest {
         Connection c = DatabaseConnection.getConnection();
         HeftEintragRepository he = new HeftEintragRepository();
         he.findByHeft(1);
-        he.hatEintraegeZuHeft(1);
+        // ORD-SEC-02b: Attrappe liefert keine Zeile -> fail closed (Ausnahme statt false)
+        assertThrows(IllegalStateException.class, () -> he.hatEintraegeZuHeft(1));
         he.findByTitelContains("Post");
         he.findByTitelContainsAndBandId("Post", 2);
         he.findByTitelContainsAndGebiet("Post", "Bayern");
         he.findAllTypen();
         HeftRepository h = new HeftRepository();
         h.findByBand(2);
-        h.hatHefteZuBand(2);
+        assertThrows(IllegalStateException.class, () -> h.hatHefteZuBand(2));
         h.findById(3);
         InhaltseinheitRepository ie = new InhaltseinheitRepository();
         ie.findInhaltstypIdByName("Verordnung");
@@ -223,8 +224,8 @@ class SqlAbfrageKatalogTest {
         q.findUnterbandTitelByParentId(2);
         q.hatUnterbaende(2);
         q.unterbandExistiert(2, "Teil 1");
-        q.bandExistiert("Bayern", 1850);
-        q.hatBaenderZuGebiet("Bayern");
+        assertThrows(IllegalStateException.class, () -> q.bandExistiert("Bayern", 1850));
+        assertThrows(IllegalStateException.class, () -> q.hatBaenderZuGebiet("Bayern"));
         HilfeRepository hi = new HilfeRepository();
         hi.findAllThemen();
         hi.findSchritteByThemaId(1);
@@ -431,7 +432,9 @@ class SqlAbfrageKatalogTest {
                 }
             }
         }
-        assertEquals(35, texte.size(), "Anzahl schreibender SQL-Texte in den Repositories hat sich geaendert");
+        // ORD-SEC-02b: 37 (SeitenOCR-Import getrennt in UPDATE/INSERT, Hilfe-Reihenfolge in einer Transaktion)
+        // ORD-SEC-02b.1: 36 (Mapping-Neuaufbau gemeinsam: Loeschen, Verschieben, Einfuegen, Positionieren)
+        assertEquals(36, texte.size(), "Anzahl schreibender SQL-Texte in den Repositories hat sich geaendert");
         FakeJdbc treiber = new FakeJdbc();
         Connection c = SchreibgeschuetzteVerbindung.umhuelle(treiber.verbindung(), s -> { });
         for (String sql : texte) {
@@ -519,7 +522,7 @@ class SqlAbfrageKatalogTest {
     @Test
     void gemeinsamerTextindexIstVollstaendigEindeutigUndUnveraenderlich() {
         java.util.Map<String, RegistrierteAbfrage> index = K.textindex();
-        assertEquals(45 + 2 + 1 + OcrGebietssuche.MAX_SUCHWOERTER, index.size());
+        assertEquals(44 + 2 + 1 + OcrGebietssuche.MAX_SUCHWOERTER /* ORD-SEC-02b.1: MAX_BILDINDEX entfallen */, index.size());
         index.forEach((text, a) -> assertEquals(text, a.sql()));
         assertEquals(index.size(), K.alle().stream().map(RegistrierteAbfrage::kennung).distinct().count());
         assertEquals(new java.util.HashSet<>(index.values()), new java.util.HashSet<>(K.alle()));

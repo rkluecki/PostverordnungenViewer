@@ -1,5 +1,7 @@
 package de.kluecki.db.repository;
 
+import de.kluecki.ordinata.security.Schreibeinstieg;
+import de.kluecki.ordinata.security.Schreibvorgang;
 import de.kluecki.ordinata.security.LeseAbfrage;
 import de.kluecki.db.DatabaseConnection;
 import de.kluecki.db.model.HilfeHinweis;
@@ -161,18 +163,18 @@ public class HilfeRepository {
             VALUES (?, ?, ?)
             """;
 
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)) {
+        Schreibvorgang.ausfuehren(Schreibeinstieg.HILFE_BEARBEITEN, "Hilfe HILFE_BEARBEITEN", v -> {
+             try (PreparedStatement stmt = v.verbindung().prepareStatement(sql)) {
 
             stmt.setString(1, thema.getTitel());
             stmt.setInt(2, thema.getSortierung());
             stmt.setBoolean(3, thema.isIstAktiv());
 
-            stmt.executeUpdate();
+            Schreibvorgang.erwarte(stmt.executeUpdate(), 1, "Hilfe HILFE_BEARBEITEN");
 
-        } catch (Exception e) {
-            e.printStackTrace();
         }
+        return null;
+        });
     }
 
     public void insertSchritt(HilfeSchritt schritt) {
@@ -184,19 +186,19 @@ public class HilfeRepository {
             VALUES (?, ?, ?, ?)
             """;
 
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)) {
+        Schreibvorgang.ausfuehren(Schreibeinstieg.HILFE_BEARBEITEN, "Hilfe HILFE_BEARBEITEN", v -> {
+             try (PreparedStatement stmt = v.verbindung().prepareStatement(sql)) {
 
             stmt.setInt(1, schritt.getHilfeThemaID());
             stmt.setInt(2, schritt.getReihenfolge());
             stmt.setString(3, schritt.getText());
             stmt.setBoolean(4, schritt.isIstAktiv());
 
-            stmt.executeUpdate();
+            Schreibvorgang.erwarte(stmt.executeUpdate(), 1, "Hilfe HILFE_BEARBEITEN");
 
-        } catch (Exception e) {
-            e.printStackTrace();
         }
+        return null;
+        });
     }
 
     public void deleteSchrittById(int hilfeSchrittId) {
@@ -205,15 +207,15 @@ public class HilfeRepository {
 
         String sql = "DELETE FROM HilfeSchritt WHERE HilfeSchrittID = ?";
 
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)) {
+        Schreibvorgang.ausfuehren(Schreibeinstieg.HILFE_LOESCHEN, "Hilfe HILFE_LOESCHEN", v -> {
+             try (PreparedStatement stmt = v.verbindung().prepareStatement(sql)) {
 
             stmt.setInt(1, hilfeSchrittId);
-            stmt.executeUpdate();
+            Schreibvorgang.erwarte(stmt.executeUpdate(), 1, "Hilfe HILFE_LOESCHEN");
 
-        } catch (Exception e) {
-            e.printStackTrace();
         }
+        return null;
+        });
     }
 
     public void deleteThemaById(int themaId) {
@@ -222,15 +224,15 @@ public class HilfeRepository {
 
         String sql = "DELETE FROM HilfeThema WHERE HilfeThemaID = ?";
 
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
+        Schreibvorgang.ausfuehren(Schreibeinstieg.HILFE_LOESCHEN, "Hilfe HILFE_LOESCHEN", v -> {
+             try (PreparedStatement ps = v.verbindung().prepareStatement(sql)) {
 
             ps.setInt(1, themaId);
-            ps.executeUpdate();
+            Schreibvorgang.erwarte(ps.executeUpdate(), 1, "Hilfe HILFE_LOESCHEN");
 
-        } catch (Exception e) {
-            e.printStackTrace();
         }
+        return null;
+        });
     }
 
     public void updateSchritt(HilfeSchritt schritt) {
@@ -243,18 +245,38 @@ public class HilfeRepository {
     WHERE HilfeSchrittID = ?
     """;
 
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
+        Schreibvorgang.ausfuehren(Schreibeinstieg.HILFE_BEARBEITEN, "Hilfe HILFE_BEARBEITEN", v -> {
+             try (PreparedStatement ps = v.verbindung().prepareStatement(sql)) {
 
             ps.setInt(1, schritt.getReihenfolge());
             ps.setString(2, schritt.getText());
             ps.setInt(3, schritt.getHilfeSchrittID());
 
-            ps.executeUpdate();
+            Schreibvorgang.erwarte(ps.executeUpdate(), 1, "Hilfe HILFE_BEARBEITEN");
 
-        } catch (Exception e) {
-            e.printStackTrace();
         }
+        return null;
+        });
+    }
+
+    /** ORD-SEC-02b: vertauscht die Reihenfolge zweier Schritte in EINER Transaktion. */
+    public void tauscheReihenfolge(HilfeSchritt a, HilfeSchritt b) {
+        de.kluecki.ordinata.security.Schreibschutz.pruefe(
+                de.kluecki.ordinata.security.Schreibeinstieg.HILFE_BEARBEITEN);
+
+        String sql = "UPDATE HilfeSchritt SET Reihenfolge = ? WHERE HilfeSchrittID = ?";
+
+        Schreibvorgang.ausfuehren(Schreibeinstieg.HILFE_BEARBEITEN,
+                "Hilfe Reihenfolge " + a.getHilfeSchrittID() + "/" + b.getHilfeSchrittID(), v -> {
+            try (PreparedStatement ps = v.verbindung().prepareStatement(sql)) {
+                for (HilfeSchritt s : new HilfeSchritt[]{a, b}) {
+                    ps.setInt(1, s.getReihenfolge());
+                    ps.setInt(2, s.getHilfeSchrittID());
+                    Schreibvorgang.erwarte(ps.executeUpdate(), 1, "Hilfe-Reihenfolge");
+                }
+            }
+            return null;
+        });
     }
 
     public void insertHinweis(HilfeHinweis hinweis) {
@@ -266,19 +288,19 @@ public class HilfeRepository {
         VALUES (?, ?, ?, ?)
         """;
 
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)) {
+        Schreibvorgang.ausfuehren(Schreibeinstieg.HILFE_BEARBEITEN, "Hilfe HILFE_BEARBEITEN", v -> {
+             try (PreparedStatement stmt = v.verbindung().prepareStatement(sql)) {
 
             stmt.setInt(1, hinweis.getHilfeSchrittID());
             stmt.setString(2, hinweis.getTyp());
             stmt.setString(3, hinweis.getText());
             stmt.setBoolean(4, hinweis.isIstAktiv());
 
-            stmt.executeUpdate();
+            Schreibvorgang.erwarte(stmt.executeUpdate(), 1, "Hilfe HILFE_BEARBEITEN");
 
-        } catch (Exception e) {
-            e.printStackTrace();
         }
+        return null;
+        });
     }
 
     public void updateHinweis(HilfeHinweis hinweis) {
@@ -291,17 +313,17 @@ public class HilfeRepository {
         WHERE HilfeHinweisID = ?
         """;
 
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)) {
+        Schreibvorgang.ausfuehren(Schreibeinstieg.HILFE_BEARBEITEN, "Hilfe HILFE_BEARBEITEN", v -> {
+             try (PreparedStatement stmt = v.verbindung().prepareStatement(sql)) {
 
             stmt.setString(1, hinweis.getText());
             stmt.setInt(2, hinweis.getHilfeHinweisID());
 
-            stmt.executeUpdate();
+            Schreibvorgang.erwarte(stmt.executeUpdate(), 1, "Hilfe HILFE_BEARBEITEN");
 
-        } catch (Exception e) {
-            e.printStackTrace();
         }
+        return null;
+        });
     }
 
     public void deleteHinweisById(int hinweisId) {
@@ -310,14 +332,14 @@ public class HilfeRepository {
 
         String sql = "DELETE FROM HilfeHinweis WHERE HilfeHinweisID = ?";
 
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)) {
+        Schreibvorgang.ausfuehren(Schreibeinstieg.HILFE_LOESCHEN, "Hilfe HILFE_LOESCHEN", v -> {
+             try (PreparedStatement stmt = v.verbindung().prepareStatement(sql)) {
 
             stmt.setInt(1, hinweisId);
-            stmt.executeUpdate();
+            Schreibvorgang.erwarte(stmt.executeUpdate(), 1, "Hilfe HILFE_LOESCHEN");
 
-        } catch (Exception e) {
-            e.printStackTrace();
         }
+        return null;
+        });
     }
 }

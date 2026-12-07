@@ -17,8 +17,8 @@
         <junit.version>5.13.4</junit.version>
 
         <!-- Lesende Integrationstests gegen die produktive QuellenDB laufen nur
-             auf ausdruecklichen Aufruf (-Dordinata.test.ausgeschlossen= -Dgroups=produktivLesend bzw. produktivMessung). -->
-        <ordinata.test.ausgeschlossen>produktivLesend,produktivMessung</ordinata.test.ausgeschlossen>
+             auf ausdruecklichen Aufruf (-Dordinata.test.ausgeschlossen= -Dgroups=produktivLesend bzw. produktivMessung; ORD-SEC-02b: tempTest nur gegen QuellenDB_TMP_*). -->
+        <ordinata.test.ausgeschlossen>produktivLesend,produktivMessung,tempTest</ordinata.test.ausgeschlossen>
 
         <!-- Externe Sicherheitskonfiguration fuer javafx:run (BAT-Start und IntelliJ gleich).
              Vorrang: Umgebungsvariable ORDINATA_KONFIGURATION (Profil unten), sonst die feste
@@ -36,6 +36,16 @@
             </activation>
             <properties>
                 <ordinata.konfiguration.start>${env.ORDINATA_KONFIGURATION}</ordinata.konfiguration.start>
+            </properties>
+        </profile>
+        <!-- ORD-SEC-02b.2d (W6): SQL-Server-Tests gegen QuellenDB_TMP_SEC02B, nur auf ausdruecklichen Aufruf:
+             mvnw.cmd -B test -Ptemptest "-Dordinata.testkonfiguration=<Pfad>".
+             Hebt nur den Ausschluss von tempTest auf; produktivLesend/produktivMessung bleiben ausgeschlossen. -->
+        <profile>
+            <id>temptest</id>
+            <properties>
+                <ordinata.test.ausgeschlossen>produktivLesend,produktivMessung</ordinata.test.ausgeschlossen>
+                <groups>tempTest</groups>
             </properties>
         </profile>
     </profiles>

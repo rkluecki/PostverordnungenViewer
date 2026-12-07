@@ -1,6 +1,8 @@
 package de.kluecki.db.repository;
 
 import de.kluecki.ordinata.security.LeseAbfrage;
+import de.kluecki.ordinata.security.Schreibeinstieg;
+import de.kluecki.ordinata.security.Schreibvorgang;
 import de.kluecki.db.DatabaseConnection;
 import de.kluecki.db.InhaltTabellenEintrag;
 import de.kluecki.db.model.Inhaltstyp;
@@ -30,28 +32,33 @@ public class InhaltseinheitRepository {
             VALUES (?, ?, ?, ?, ?, ?, ?, 0, SYSDATETIME())
         """;
 
-        try (Connection con = DatabaseConnection.getConnection();
-             PreparedStatement ps = con.prepareStatement(sql)) {
-
-            ps.setInt(1, heftEintragId);
-            ps.setInt(2, lfdNr);
-            ps.setString(3, ueberschrift);
-            ps.setInt(4, inhaltstypId);
-            ps.setInt(5, seiteVon);
-
-            if (seiteBis == null) {
-                ps.setNull(6, java.sql.Types.INTEGER);
-            } else {
-                ps.setInt(6, seiteBis);
+        // ORD-SEC-02b: Fehler werden weitergegeben; HeftEintrag wird gesperrt (Inhaltseinheit.HeftEintragID ohne FK).
+        Schreibvorgang.ausfuehren(Schreibeinstieg.INHALT_ANLEGEN,
+                "Inhaltseinheit " + heftEintragId + "/" + lfdNr, v -> {
+            if (v.sperreUndZaehle("dbo.HeftEintrag", "HeftEintragID = ?", heftEintragId) != 1) {
+                throw new Schreibvorgang.FachlicheAblehnung("Der HeftEintrag ist nicht (mehr) vorhanden.");
             }
+            try (PreparedStatement ps = v.verbindung().prepareStatement(sql)) {
 
-            ps.setString(7, bemerkung);
+                ps.setInt(1, heftEintragId);
+                ps.setInt(2, lfdNr);
+                ps.setString(3, ueberschrift);
+                ps.setInt(4, inhaltstypId);
+                ps.setInt(5, seiteVon);
 
-            ps.executeUpdate();
+                if (seiteBis == null) {
+                    ps.setNull(6, java.sql.Types.INTEGER);
+                } else {
+                    ps.setInt(6, seiteBis);
+                }
 
-        } catch (Exception ex) {
-            ex.printStackTrace();
-        }
+                ps.setString(7, bemerkung);
+
+                Schreibvorgang.erwarte(ps.executeUpdate(), 1, "Inhaltseinheit anlegen");
+            }
+            v.detail("neu: " + ueberschrift + ", Seiten " + seiteVon + "-" + seiteBis);
+            return null;
+        });
     }
 
     public Integer findInhaltstypIdByName(String name) {
@@ -140,17 +147,20 @@ public class InhaltseinheitRepository {
         WHERE HeftEintragID = ? AND LfdNr = ?
     """;
 
-        try (Connection con = DatabaseConnection.getConnection();
-             PreparedStatement ps = con.prepareStatement(sql)) {
+        // Abhaengige Kindzeilen (Person/Ort/Begriff/Koerperschaft, Unterinhalte) verhindert der FK (NO ACTION);
+        // der Fehler wird weitergegeben (ORD-053).
+        Schreibvorgang.ausfuehren(Schreibeinstieg.INHALT_LOESCHEN,
+                "Inhaltseinheit " + heftEintragId + "/" + lfdNr, v -> {
+            v.vorher("dbo.Inhaltseinheit", "HeftEintragID = ? AND LfdNr = ?", heftEintragId, lfdNr);
+            try (PreparedStatement ps = v.verbindung().prepareStatement(sql)) {
 
-            ps.setInt(1, heftEintragId);
-            ps.setInt(2, lfdNr);
+                ps.setInt(1, heftEintragId);
+                ps.setInt(2, lfdNr);
 
-            ps.executeUpdate();
-
-        } catch (Exception ex) {
-            ex.printStackTrace();
-        }
+                Schreibvorgang.erwarte(ps.executeUpdate(), 1, "Inhaltseinheit loeschen");
+            }
+            return null;
+        });
     }
 
     public void update(
@@ -176,28 +186,29 @@ public class InhaltseinheitRepository {
         AND LfdNr = ?
     """;
 
-        try (Connection con = DatabaseConnection.getConnection();
-             PreparedStatement ps = con.prepareStatement(sql)) {
+        Schreibvorgang.ausfuehren(Schreibeinstieg.INHALT_AENDERN,
+                "Inhaltseinheit " + heftEintragId + "/" + lfdNr, v -> {
+            v.vorher("dbo.Inhaltseinheit", "HeftEintragID = ? AND LfdNr = ?", heftEintragId, lfdNr);
+            try (PreparedStatement ps = v.verbindung().prepareStatement(sql)) {
 
-            ps.setString(1, ueberschrift);
-            ps.setInt(2, inhaltstypId);
-            ps.setInt(3, seiteVon);
+                ps.setString(1, ueberschrift);
+                ps.setInt(2, inhaltstypId);
+                ps.setInt(3, seiteVon);
 
-            if (seiteBis == null) {
-                ps.setNull(4, java.sql.Types.INTEGER);
-            } else {
-                ps.setInt(4, seiteBis);
+                if (seiteBis == null) {
+                    ps.setNull(4, java.sql.Types.INTEGER);
+                } else {
+                    ps.setInt(4, seiteBis);
+                }
+
+                ps.setString(5, bemerkung);
+
+                ps.setInt(6, heftEintragId);
+                ps.setInt(7, lfdNr);
+
+                Schreibvorgang.erwarte(ps.executeUpdate(), 1, "Inhaltseinheit aendern");
             }
-
-            ps.setString(5, bemerkung);
-
-            ps.setInt(6, heftEintragId);
-            ps.setInt(7, lfdNr);
-
-            ps.executeUpdate();
-
-        } catch (Exception ex) {
-            ex.printStackTrace();
-        }
+            return null;
+        });
     }
 }
