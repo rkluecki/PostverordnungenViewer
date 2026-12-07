@@ -75,6 +75,51 @@ class PdfExportAtomarTest {
         assertTrue(inhalt(tmp).isEmpty());
     }
 
+    /** Ein abgebrochener Export beruehrt die Teildatei eines parallel laufenden Exports mit gleichem Ziel nicht. */
+    @Test
+    void abbruchBeruehrtFremdeTeildateiNicht() throws Exception {
+        Path ziel = tmp.resolve("export.pdf");
+        Path fremd = Files.write(tmp.resolve("export.pdf.teil"), new byte[]{1, 2, 3});
+        int[] aufrufe = {0};
+        assertThrows(CancellationException.class, () -> PrintPdfService.schreibePdfAtomar(ziel, 5,
+                i -> bild(), (e, g) -> aufrufe[0]++, () -> aufrufe[0] >= 2));
+        assertEquals(List.of("export.pdf.teil"), inhalt(tmp), "nur die fremde Teildatei bleibt");
+        assertArrayEquals(new byte[]{1, 2, 3}, Files.readAllBytes(fremd));
+    }
+
+    /**
+     * Die Exportsperre wird erst nach tatsaechlicher Beendigung der Arbeit einschliesslich Bereinigung
+     * freigegeben - auch nach Abbruch -, so dass kein zweiter Export waehrenddessen starten kann.
+     */
+    @Test
+    void exportsperreGiltBisZumEndeDerBereinigung() throws Exception {
+        assertTrue(PrintPdfService.belegeExportFuerTest());
+        try {
+            Path ziel = tmp.resolve("export.pdf");
+            boolean[] waehrendBereinigungGesperrt = {false};
+            boolean[] zweiterStartMoeglich = {true};
+            int[] aufrufe = {0};
+            assertThrows(CancellationException.class, () -> PrintPdfService.fuehreAusUndGibFrei(() -> {
+                try {
+                    PrintPdfService.schreibePdfAtomar(ziel, 5, i -> bild(), (e, g) -> aufrufe[0]++,
+                            () -> aufrufe[0] >= 2);
+                } catch (IOException e) {
+                    throw new IllegalStateException(e);
+                } finally {
+                    // nach der Bereinigung in schreibePdfAtomar, vor der Freigabe
+                    waehrendBereinigungGesperrt[0] = PrintPdfService.exportLaeuft();
+                    zweiterStartMoeglich[0] = PrintPdfService.belegeExportFuerTest();
+                }
+            }));
+            assertTrue(waehrendBereinigungGesperrt[0], "Sperre bis zum Ende der Bereinigung");
+            assertFalse(zweiterStartMoeglich[0], "kein zweiter Export waehrenddessen");
+            assertTrue(inhalt(tmp).isEmpty(), "Teildatei bereinigt");
+            assertFalse(PrintPdfService.exportLaeuft(), "danach freigegeben");
+        } finally {
+            PrintPdfService.fuehreAusUndGibFrei(() -> { });
+        }
+    }
+
     @Test
     void ohneSeitenbilderWirdKeinPdfErstellt() {
         Path ziel = tmp.resolve("export.pdf");

@@ -167,8 +167,9 @@ public class PrintPdfService {
             e.consume();
         });
 
+        // Die Exportfreigabe erfolgt NICHT hier, sondern erst im Hintergrund-Thread nach vollstaendiger
+        // Beendigung einschliesslich Dateibereinigung (siehe fuehreAusUndGibFrei).
         Runnable ende = () -> {
-            EXPORT_LAEUFT.set(false);
             dialog.setOnCloseRequest(null);
             dialog.close();
         };
@@ -193,10 +194,39 @@ public class PrintPdfService {
                             + "\nEs wurde keine PDF-Datei gespeichert.");
         });
 
-        Thread thread = new Thread(task, "PDF-Export");
+        Thread thread = new Thread(() -> fuehreAusUndGibFrei(task), "PDF-Export");
         thread.setDaemon(true);
-        dialog.show();
-        thread.start();
+        try {
+            dialog.show();
+            thread.start();
+        } catch (RuntimeException e) {
+            EXPORT_LAEUFT.set(false);
+            throw e;
+        }
+    }
+
+    /**
+     * Fuehrt die Exportarbeit aus und gibt den Export erst danach frei. {@code Task.run()} kehrt erst
+     * zurueck, wenn {@code call()} einschliesslich Dateibereinigung beendet ist - auch nach einem
+     * Abbruch und auch, wenn der Task schon vor dem Start abgebrochen wurde. Damit ueberschneiden sich
+     * zwei Exporte zeitlich nicht.
+     */
+    static void fuehreAusUndGibFrei(Runnable arbeit) {
+        try {
+            arbeit.run();
+        } finally {
+            EXPORT_LAEUFT.set(false);
+        }
+    }
+
+    /** Fuer Tests: Zustand der Exportsperre. */
+    static boolean exportLaeuft() {
+        return EXPORT_LAEUFT.get();
+    }
+
+    /** Fuer Tests: Exportsperre setzen wie beim Start eines Exports. */
+    static boolean belegeExportFuerTest() {
+        return EXPORT_LAEUFT.compareAndSet(false, true);
     }
 
     private static void zeigeMeldung(Alert.AlertType typ, String kopf, String text) {
@@ -217,7 +247,10 @@ public class PrintPdfService {
                                             java.util.function.IntFunction<BufferedImage> seitenbild,
                                             Fortschritt fortschritt,
                                             java.util.function.BooleanSupplier abgebrochen) throws IOException {
-        java.nio.file.Path temp = ziel.resolveSibling(ziel.getFileName() + ".teil");
+        // Eindeutige Teildatei je Export: Die Bereinigung eines abgebrochenen Exports kann die Teildatei
+        // eines unmittelbar danach gestarteten Exports mit gleichem Ziel nicht treffen.
+        java.nio.file.Path temp = java.nio.file.Files.createTempFile(ziel.toAbsolutePath().getParent(),
+                ziel.getFileName() + ".", ".teil");
         boolean fertig = false;
         try (PDDocument document = new PDDocument()) {
             int fehlend = 0;
