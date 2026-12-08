@@ -4,6 +4,8 @@ import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.awt.image.BufferedImage;
 import java.io.IOException;
@@ -51,12 +53,13 @@ class PdfExportAtomarTest {
         }
     }
 
-    @Test
-    void fehlerBeimSeitenbildHinterlaesstKeineDateiUndErhaeltBestehendeZieldatei() throws Exception {
+    @ParameterizedTest
+    @EnumSource(PdfExportQualitaet.class)
+    void fehlerBeimSeitenbildHinterlaesstKeineDateiUndErhaeltBestehendeZieldatei(PdfExportQualitaet qualitaet) throws Exception {
         Path ziel = tmp.resolve("export.pdf");
         byte[] alt = "alter Export".getBytes(StandardCharsets.UTF_8);
         Files.write(ziel, alt);
-        assertThrows(IllegalStateException.class, () -> PrintPdfService.schreibePdfAtomar(ziel, 3, i -> {
+        assertThrows(IllegalStateException.class, () -> PrintPdfService.schreibePdfAtomar(ziel, 3, qualitaet, i -> {
             if (i == 2) {
                 throw new IllegalStateException("Bild nicht lesbar");
             }
@@ -66,11 +69,12 @@ class PdfExportAtomarTest {
         assertArrayEquals(alt, Files.readAllBytes(ziel), "bestehende Datei unveraendert");
     }
 
-    @Test
-    void abbruchHinterlaesstKeineDatei() throws Exception {
+    @ParameterizedTest
+    @EnumSource(PdfExportQualitaet.class)
+    void abbruchHinterlaesstKeineDatei(PdfExportQualitaet qualitaet) throws Exception {
         Path ziel = tmp.resolve("export.pdf");
         int[] aufrufe = {0};
-        assertThrows(CancellationException.class, () -> PrintPdfService.schreibePdfAtomar(ziel, 5,
+        assertThrows(CancellationException.class, () -> PrintPdfService.schreibePdfAtomar(ziel, 5, qualitaet,
                 i -> bild(), (e, g) -> aufrufe[0]++, () -> aufrufe[0] >= 2));
         assertTrue(inhalt(tmp).isEmpty());
     }
@@ -128,4 +132,48 @@ class PdfExportAtomarTest {
         assertTrue(e.getMessage().contains("Keine Seitenbilder"));
         assertFalse(Files.exists(ziel));
     }
+    @ParameterizedTest
+    @EnumSource(PdfExportQualitaet.class)
+    void abbruchNachSpeichernErhaeltBestehendesZiel(PdfExportQualitaet qualitaet) throws Exception {
+        byte[] alt = {1, 2, 3};
+        Path ziel = Files.write(tmp.resolve("export.pdf"), alt);
+        assertThrows(CancellationException.class, () -> PrintPdfService.schreibePdfAtomar(
+                ziel, 1, qualitaet, i -> bild(), (e, g) -> { }, () -> {
+                    try (var dateien = Files.list(tmp)) {
+                        return dateien.anyMatch(p -> p.toString().endsWith(".teil") && p.toFile().length() > 0);
+                    } catch (IOException e) {
+                        throw new java.io.UncheckedIOException(e);
+                    }
+                }));
+        assertEquals(List.of("export.pdf"), inhalt(tmp));
+        assertArrayEquals(alt, Files.readAllBytes(ziel));
+    }
+
+    @Test
+    void atomarerZielwechselErsetztBestehendeDateiErstNachFertigstellung() throws Exception {
+        byte[] alt = {1, 2, 3};
+        Path ziel = Files.write(tmp.resolve("export.pdf"), alt);
+        PrintPdfService.schreibePdfAtomar(ziel, 1, PdfExportQualitaet.RECHERCHE, i -> bild(), (e, g) -> {
+            try {
+                assertArrayEquals(alt, Files.readAllBytes(ziel));
+            } catch (IOException fehler) {
+                throw new java.io.UncheckedIOException(fehler);
+            }
+        }, () -> false);
+        assertEquals(List.of("export.pdf"), inhalt(tmp));
+        try (PDDocument pdf = Loader.loadPDF(ziel.toFile())) {
+            assertEquals(1, pdf.getNumberOfPages());
+        }
+    }
+
+    @Test
+    void fehlerBeimZielwechselBeseitigtDieTeildatei() throws Exception {
+        Path ziel = Files.createDirectory(tmp.resolve("export.pdf"));
+        Files.write(ziel.resolve("vorhanden"), new byte[]{1, 2, 3});
+        assertThrows(IOException.class, () -> PrintPdfService.schreibePdfAtomar(
+                ziel, 1, PdfExportQualitaet.KOMPAKT, i -> bild(), (e, g) -> { }, () -> false));
+        assertEquals(List.of("export.pdf"), inhalt(tmp));
+        assertEquals(List.of("vorhanden"), inhalt(ziel));
+    }
+
 }

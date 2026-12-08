@@ -8,10 +8,10 @@ import javafx.stage.FileChooser;
 
 import java.awt.*;
 import java.io.File;
+import org.apache.pdfbox.io.MemoryUsageSetting;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
-import org.apache.pdfbox.pdmodel.graphics.image.LosslessFactory;
 import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
 
 import javafx.embed.swing.SwingFXUtils;
@@ -19,12 +19,15 @@ import javafx.embed.swing.SwingFXUtils;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import javafx.scene.control.Alert;
+import javafx.scene.control.ChoiceDialog;
 import javafx.scene.control.Label;
 import javafx.stage.Modality;
 import javafx.stage.StageStyle;
 import javafx.application.Platform;
 
 public class PrintPdfService {
+
+    private static final long PDF_CACHE_BYTES = 16L * 1024 * 1024;
 
     private final String rootPath;
     private final PageImageProvider pageImageProvider;
@@ -76,6 +79,11 @@ public class PrintPdfService {
         if (exportBereitsAktiv()) {
             return;
         }
+        var qualitaet = waehleExportqualitaet();
+        if (qualitaet.isEmpty()) {
+            return;
+        }
+
         FileChooser fileChooser = new FileChooser();
         fileChooser.setTitle("Seite als PDF speichern");
         fileChooser.getExtensionFilters().add(
@@ -91,12 +99,20 @@ public class PrintPdfService {
         }
 
         // ORD-SEC-01c: PDF-Erstellung im Hintergrund mit Fortschritt (keine Blockade der Oberflaeche)
-        starteExport(file, 1, i -> image);
+        starteExport(file, 1, qualitaet.orElseThrow(), i -> image);
     }
 
     // ------------------------------------------------------------------------------------------
     // ORD-SEC-01c: PDF-Erstellung im Hintergrund
     // ------------------------------------------------------------------------------------------
+
+    private static java.util.Optional<PdfExportQualitaet> waehleExportqualitaet() {
+        var dialog = new ChoiceDialog<>(PdfExportQualitaet.RECHERCHE, PdfExportQualitaet.values());
+        dialog.setTitle("PDF-Export");
+        dialog.setHeaderText("Exportqualität wählen");
+        dialog.setContentText("Qualität:");
+        return dialog.showAndWait();
+    }
 
     /** Es laeuft hoechstens ein PDF-Export gleichzeitig. */
     private static final java.util.concurrent.atomic.AtomicBoolean EXPORT_LAEUFT =
@@ -126,16 +142,18 @@ public class PrintPdfService {
      * den Pfadschutz geprueft. Erfolg oder Fehler werden angezeigt; bei Fehler oder Abbruch bleibt keine
      * (unvollstaendige) Zieldatei zurueck.
      */
-    private static void starteExport(File ziel, int anzahl, java.util.function.IntFunction<Image> seitenbild) {
+    private static void starteExport(File ziel, int anzahl, PdfExportQualitaet qualitaet,
+                                     java.util.function.IntFunction<Image> seitenbild) {
         if (!EXPORT_LAEUFT.compareAndSet(false, true)) {
             exportBereitsAktiv();
             return;
         }
+        ExportAbbruch abbruch = new ExportAbbruch();
         javafx.concurrent.Task<ExportErgebnis> task = new javafx.concurrent.Task<>() {
             @Override
             protected ExportErgebnis call() throws Exception {
                 updateMessage("Vorbereitung ...");
-                return schreibePdfAtomar(ziel.toPath(), anzahl,
+                return schreibePdfAtomar(ziel.toPath(), anzahl, qualitaet,
                         i -> {
                             Image bild = seitenbild.apply(i);
                             return bild == null ? null : SwingFXUtils.fromFXImage(bild, null);
@@ -144,7 +162,7 @@ public class PrintPdfService {
                             updateProgress(erledigt, gesamt);
                             updateMessage("Seite " + erledigt + " von " + gesamt);
                         },
-                        this::isCancelled);
+                        abbruch, abbruch::istAngefordert);
             }
         };
 
@@ -154,7 +172,13 @@ public class PrintPdfService {
         Label text = new Label();
         text.textProperty().bind(task.messageProperty());
         javafx.scene.control.Button abbrechen = new javafx.scene.control.Button("Abbrechen");
-        abbrechen.setOnAction(e -> task.cancel());
+        Runnable abbrechenAnfordern = () -> {
+            if (abbruch.fordereAn()) {
+                abbrechen.setDisable(true);
+                abbrechen.setText("Abbruch läuft …");
+            }
+        };
+        abbrechen.setOnAction(e -> abbrechenAnfordern.run());
         javafx.scene.layout.VBox inhalt = new javafx.scene.layout.VBox(10,
                 new Label("Ziel: " + ziel.getName()), balken, text, abbrechen);
         inhalt.setPadding(new javafx.geometry.Insets(15));
@@ -163,7 +187,7 @@ public class PrintPdfService {
         dialog.setTitle("PDF wird erstellt");
         dialog.setScene(new javafx.scene.Scene(inhalt));
         dialog.setOnCloseRequest(e -> {
-            task.cancel();
+            abbrechenAnfordern.run();
             e.consume();
         });
 
@@ -181,14 +205,14 @@ public class PrintPdfService {
                             + (r.fehlendeBilder() > 0 ? ", " + r.fehlendeBilder()
                             + " Seitenbild(er) nicht gefunden und ausgelassen" : ""));
         });
-        task.setOnCancelled(e -> {
-            ende.run();
-            zeigeMeldung(Alert.AlertType.INFORMATION, "PDF-Export abgebrochen",
-                    "Es wurde keine PDF-Datei gespeichert.");
-        });
         task.setOnFailed(e -> {
             ende.run();
             Throwable t = task.getException();
+            if (t instanceof java.util.concurrent.CancellationException && t.getSuppressed().length == 0) {
+                zeigeMeldung(Alert.AlertType.INFORMATION, "PDF-Export abgebrochen",
+                        "Es wurde keine PDF-Datei gespeichert.");
+                return;
+            }
             zeigeMeldung(Alert.AlertType.ERROR, "PDF-Export fehlgeschlagen",
                     (t == null || t.getMessage() == null ? "Unbekannter Fehler" : t.getMessage())
                             + "\nEs wurde keine PDF-Datei gespeichert.");
@@ -200,6 +224,7 @@ public class PrintPdfService {
             dialog.show();
             thread.start();
         } catch (RuntimeException e) {
+            ende.run();
             EXPORT_LAEUFT.set(false);
             throw e;
         }
@@ -247,38 +272,51 @@ public class PrintPdfService {
                                             java.util.function.IntFunction<BufferedImage> seitenbild,
                                             Fortschritt fortschritt,
                                             java.util.function.BooleanSupplier abgebrochen) throws IOException {
+        return schreibePdfAtomar(ziel, anzahl, PdfExportQualitaet.ORIGINAL, seitenbild, fortschritt, abgebrochen);
+    }
+
+    static ExportErgebnis schreibePdfAtomar(java.nio.file.Path ziel, int anzahl, PdfExportQualitaet qualitaet,
+                                            java.util.function.IntFunction<BufferedImage> seitenbild,
+                                            Fortschritt fortschritt,
+                                            java.util.function.BooleanSupplier abgebrochen) throws IOException {
+        return schreibePdfAtomar(ziel, anzahl, qualitaet, seitenbild, fortschritt, new ExportAbbruch(), abgebrochen);
+    }
+
+    private static ExportErgebnis schreibePdfAtomar(java.nio.file.Path ziel, int anzahl, PdfExportQualitaet qualitaet,
+                                                    java.util.function.IntFunction<BufferedImage> seitenbild,
+                                                    Fortschritt fortschritt, ExportAbbruch abbruch,
+                                                    java.util.function.BooleanSupplier abgebrochen) throws IOException {
         // Eindeutige Teildatei je Export: Die Bereinigung eines abgebrochenen Exports kann die Teildatei
         // eines unmittelbar danach gestarteten Exports mit gleichem Ziel nicht treffen.
         java.nio.file.Path temp = java.nio.file.Files.createTempFile(ziel.toAbsolutePath().getParent(),
                 ziel.getFileName() + ".", ".teil");
         boolean fertig = false;
-        try (PDDocument document = new PDDocument()) {
+        try {
             int fehlend = 0;
-            for (int i = 0; i < anzahl; i++) {
-                if (abgebrochen.getAsBoolean()) {
-                    throw new java.util.concurrent.CancellationException("abgebrochen");
+            int seiten;
+            var cache = MemoryUsageSetting.setupMixed(PDF_CACHE_BYTES).setTempDir(temp.getParent().toFile());
+            try (PDDocument document = new PDDocument(cache.streamCache)) {
+                for (int i = 0; i < anzahl; i++) {
+                    pruefeAbbruch(abgebrochen);
+                    BufferedImage bild = seitenbild.apply(i);
+                    pruefeAbbruch(abgebrochen);
+                    if (bild == null) {
+                        fehlend++;
+                    } else {
+                        fuegeSeiteHinzu(document, bild, qualitaet);
+                    }
+                    fortschritt.melde(i + 1, anzahl);
                 }
-                BufferedImage bild = seitenbild.apply(i);
-                if (bild == null) {
-                    fehlend++;
-                } else {
-                    fuegeSeiteHinzu(document, bild);
+                seiten = document.getNumberOfPages();
+                if (seiten == 0) {
+                    throw new IOException("Keine Seitenbilder gefunden - es wurde kein PDF erstellt.");
                 }
-                fortschritt.melde(i + 1, anzahl);
+                pruefeAbbruch(abgebrochen);
+                document.save(temp.toFile());
             }
-            if (document.getNumberOfPages() == 0) {
-                throw new IOException("Keine Seitenbilder gefunden - es wurde kein PDF erstellt.");
-            }
-            if (abgebrochen.getAsBoolean()) {
-                throw new java.util.concurrent.CancellationException("abgebrochen");
-            }
-            document.save(temp.toFile());
-            if (abgebrochen.getAsBoolean()) {
-                throw new java.util.concurrent.CancellationException("abgebrochen");
-            }
-            java.nio.file.Files.move(temp, ziel, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            abbruch.veroeffentliche(temp, ziel, abgebrochen);
             fertig = true;
-            return new ExportErgebnis(document.getNumberOfPages(), fehlend);
+            return new ExportErgebnis(seiten, fehlend);
         } finally {
             if (!fertig) {
                 java.nio.file.Files.deleteIfExists(temp);
@@ -286,15 +324,48 @@ public class PrintPdfService {
         }
     }
 
-    private static void fuegeSeiteHinzu(PDDocument document, BufferedImage bild) throws IOException {
+    private static void pruefeAbbruch(java.util.function.BooleanSupplier abgebrochen) {
+        if (abgebrochen.getAsBoolean()) {
+            throw new java.util.concurrent.CancellationException("abgebrochen");
+        }
+    }
+
+    /** Abbruch und atomarer Zielwechsel haben einen gemeinsamen Entscheidungspunkt. */
+    private static final class ExportAbbruch {
+        private volatile boolean angefordert;
+        private boolean veroeffentlicht;
+
+        synchronized boolean fordereAn() {
+            if (veroeffentlicht) {
+                return false;
+            }
+            angefordert = true;
+            return true;
+        }
+
+        boolean istAngefordert() {
+            return angefordert;
+        }
+
+        synchronized void veroeffentliche(java.nio.file.Path temp, java.nio.file.Path ziel,
+                                          java.util.function.BooleanSupplier abgebrochen) throws IOException {
+            pruefeAbbruch(abgebrochen);
+            java.nio.file.Files.move(temp, ziel, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            veroeffentlicht = true;
+        }
+    }
+
+    private static void fuegeSeiteHinzu(PDDocument document, BufferedImage bild,
+                                       PdfExportQualitaet qualitaet) throws IOException {
         PDPage page = new PDPage(PDRectangle.A4);
         document.addPage(page);
-        PDImageXObject pdImage = LosslessFactory.createFromImage(document, bild);
+        PDImageXObject pdImage = qualitaet.kodiere(document, bild);
         float pageWidth = page.getMediaBox().getWidth();
         float pageHeight = page.getMediaBox().getHeight();
-        float scale = Math.min(pageWidth / pdImage.getWidth(), pageHeight / pdImage.getHeight());
-        float drawWidth = pdImage.getWidth() * scale;
-        float drawHeight = pdImage.getHeight() * scale;
+        float scale = Math.min(pageWidth / bild.getWidth(), pageHeight / bild.getHeight());
+        float drawWidth = bild.getWidth() * scale;
+        float drawHeight = bild.getHeight() * scale;
         try (var contentStream = new org.apache.pdfbox.pdmodel.PDPageContentStream(document, page)) {
             contentStream.drawImage(pdImage, (pageWidth - drawWidth) / 2, (pageHeight - drawHeight) / 2,
                     drawWidth, drawHeight);
@@ -404,6 +475,11 @@ public class PrintPdfService {
             return;
         }
 
+        var qualitaet = waehleExportqualitaet();
+        if (qualitaet.isEmpty()) {
+            return;
+        }
+
         FileChooser fileChooser = new FileChooser();
         fileChooser.setTitle("Inhalt als PDF speichern");
         fileChooser.getExtensionFilters().add(
@@ -420,7 +496,8 @@ public class PrintPdfService {
 
         // ORD-SEC-01c: PDF-Erstellung im Hintergrund mit Fortschritt (keine Blockade der Oberflaeche)
         int anzahl = Math.max(0, seiteBis - seiteVon + 1);
-        starteExport(file, anzahl, i -> pageImageProvider.loadPageImage(gebiet, bandJahr, seiteVon + i));
+        starteExport(file, anzahl, qualitaet.orElseThrow(),
+                i -> pageImageProvider.loadPageImage(gebiet, bandJahr, seiteVon + i));
     }
 
     public void printRange(String gebiet,
