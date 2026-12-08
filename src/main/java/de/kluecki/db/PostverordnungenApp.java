@@ -73,6 +73,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.function.Consumer;
 import de.kluecki.ocr.OcrDownloadDialog;
+import de.kluecki.ocr.OcrFreigabeAblauf;
 import de.kluecki.ocr.OcrPruefungDialog;
 import de.kluecki.db.model.SeitenOCRSuchtreffer;
 import javafx.scene.input.Clipboard;
@@ -188,7 +189,8 @@ public class PostverordnungenApp extends Application {
     private boolean mappingEnterGedrueckt = false;
     private int mappingZielZeile = -1;
     private boolean mappingAutoWeiter = false;
-    private boolean grundmappingLaeuft = false;
+    /** ORD-DATA-01b.4: anwendungsweit hoechstens ein Grundmapping-Auftrag. */
+    private final GrundmappingSteuerung grundmappingSteuerung = new GrundmappingSteuerung();
 
     private enum NavigationLevel {
         HEFT,
@@ -1267,16 +1269,133 @@ public class PostverordnungenApp extends Application {
         return anzahl;
     }
 
+    /**
+     * ORD-DATA-01b.11: gemeinsame Freigabepruefung aller Einstiege fuer OCR-Import, OCR-Download und OCR-Pruefung
+     * (Menue, TXT-Import, Aktionen in den OCR-Dialogen): gesperrt, solange ein Grundmapping-Auftrag belegt ist.
+     */
+    private boolean ocrEinstiegFreigegeben(String titel) {
+        if (grundmappingSteuerung.laeuft()) {
+            showAlert(titel, "Das Grundmapping läuft noch.\n\nBitte warten, bis das Seitenmapping abgeschlossen ist.");
+            return false;
+        }
+        return true;
+    }
+
+    /** ORD-DATA-01b.13: vorbereiteter TXT-Import (Ersetzen nur nach bestaetigter Rueckfrage). */
+    private record OcrTxtImport(SeitenOCR ocr, boolean ersetzen) {
+    }
+
+    /**
+     * ORD-DATA-01b.13: Vorbereitung des TXT-Imports mit allen Unterbrechungen (Dateiauswahl, Rueckfrage zur
+     * Originalersetzung). Schreibt nichts; leer bei Abbruch oder Fehlermeldung.
+     */
+    private Optional<OcrTxtImport> bereiteOcrTxtImportVor(Stage ownerStage) {
+        FileChooser fileChooser = new FileChooser();
+        fileChooser.setTitle("OCR-TXT-Datei auswählen");
+
+        File ocrOrdner = new File(Config.getOcrPath());
+
+        if (ocrOrdner.exists() && ocrOrdner.isDirectory()) {
+            fileChooser.setInitialDirectory(ocrOrdner);
+        }
+
+        fileChooser.getExtensionFilters().add(
+                new FileChooser.ExtensionFilter("Textdateien (*.txt)", "*.txt"));
+
+        File ausgewaehlteDatei = fileChooser.showOpenDialog(ownerStage);
+
+        if (ausgewaehlteDatei == null) {
+            return Optional.empty();
+        }
+
+        String ocrText;
+        try {
+            ocrText = java.nio.file.Files.readString(
+                    ausgewaehlteDatei.toPath(), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (java.io.IOException ex) {
+            ex.printStackTrace();
+            showAlert("OCR-Import", "Die TXT-Datei konnte nicht gelesen werden.\n\n" + ex.getMessage());
+            return Optional.empty();
+        }
+
+        if (ocrText.isBlank()) {
+            showAlert("OCR-Import", "Die ausgewählte TXT-Datei enthält keinen Text.");
+            return Optional.empty();
+        }
+
+        String dateiname = getAktuellerDateinameAusListe();
+
+        if (dateiname == null || dateiname.isBlank()) {
+            showAlert("OCR-Import", "Es ist keine Bildseite ausgewählt.");
+            return Optional.empty();
+        }
+
+        if (aktuellesGebiet == null || aktuellesGebiet.isBlank()
+                || aktuellesBand == null || aktuellesBand.isBlank()) {
+            showAlert("OCR-Import", "Bitte zuerst ein Gebiet und ein Band auswählen.");
+            return Optional.empty();
+        }
+
+        int bandId = ermittleBandId(aktuellesGebiet, aktuellesBand);
+
+        if (bandId <= 0) {
+            showAlert("OCR-Import", "Die BandID konnte nicht ermittelt werden.");
+            return Optional.empty();
+        }
+
+        SeitenOCR neuesOcr = new SeitenOCR();
+
+        neuesOcr.setBandID(bandId);
+        // ORD-SEC-02c.6f/6i: BildIndex und logische Seite nicht aus der Oberflaeche; das Repository
+        // uebernimmt beide in der Schreibtransaktion aus dem eindeutigen Mapping-Eintrag.
+        neuesOcr.setDateiname(dateiname);
+        neuesOcr.setOcrText(ocrText);
+        neuesOcr.setOcrQuelle("Extern");
+        neuesOcr.setOcrFormat("TXT");
+
+        // ORD-SEC-02c.6i: dieselbe Identitaetsregel wie Anzeige und Schreibpfad
+        SeitenOCR vorhandenesOcr;
+        try {
+            vorhandenesOcr = seitenOCRRepository.findByBandIdAndDateiname(bandId, dateiname);
+        } catch (SeitenOCRRepository.MehrdeutigeZuordnung mehrdeutig) {
+            showAlert("OCR-Import", mehrdeutig.getMessage() + "\n\nEs wurde nichts gespeichert.");
+            return Optional.empty();
+        }
+
+        boolean originalOcrVorhanden = vorhandenesOcr != null
+                && vorhandenesOcr.getOcrText() != null
+                && !vorhandenesOcr.getOcrText().isBlank();
+
+        if (originalOcrVorhanden) {
+            Alert bestaetigung = new Alert(Alert.AlertType.CONFIRMATION);
+
+            bestaetigung.setTitle("OCR ersetzen");
+            bestaetigung.setHeaderText("Für diese Seite ist bereits OCR vorhanden.");
+            bestaetigung.setContentText(
+                    "Soll das vorhandene Original-OCR wirklich "
+                            + "durch die ausgewählte TXT-Datei ersetzt werden?"
+                            + (vorhandenesOcr.getOcrTextKorrigiert() != null
+                            && !vorhandenesOcr.getOcrTextKorrigiert().isBlank()
+                            ? "\n\nDie vorhandene manuelle Korrektur bleibt erhalten und wird "
+                            + "als überprüfungsbedürftig gekennzeichnet." : ""));
+
+            Optional<ButtonType> ergebnis = bestaetigung.showAndWait();
+
+            if (ergebnis.isEmpty() || ergebnis.get() != ButtonType.OK) {
+                zeigeStatusKurz("OCR-Import wurde abgebrochen.");
+                return Optional.empty();
+            }
+        }
+
+        return Optional.of(new OcrTxtImport(neuesOcr, originalOcrVorhanden));
+    }
+
     private void oeffneOcrDownloadDialog() {
         if (!schreibenErlaubt(Schreibeinstieg.OCR_DOWNLOAD)) {
             return;
         }
 
-        if (grundmappingLaeuft) {
-            showAlert(
-                    "OCR-Import",
-                    "Das Grundmapping läuft noch.\n\nBitte warten, bis das Seitenmapping abgeschlossen ist."
-            );
+        if (!ocrEinstiegFreigegeben("OCR-Import")) {
             return;
         }
 
@@ -1305,18 +1424,17 @@ public class PostverordnungenApp extends Application {
         OcrDownloadDialog.show(
                 ownerStage,
                 bandId,
-                bandAnzeige
+                bandAnzeige,
+                () -> ocrEinstiegFreigegeben("OCR-Import"),
+                // ORD-DATA-01b.14: Start nur ueber die gemeinsame Auftragsfreigabe mit dem Grundmapping
+                arbeit -> grundmappingSteuerung.starteOcrImport(arbeit, Platform::runLater,
+                        r -> new Thread(r, "OCR-Import"), this::bewerteGrundmappingNeu)
         );
     }
 
     private void oeffneOcrPruefungDialog() {
 
-        if (grundmappingLaeuft) {
-            showAlert(
-                    "OCR-Prüfung",
-                    "Das Grundmapping läuft noch.\n\n"
-                            + "Bitte warten, bis das Seitenmapping abgeschlossen ist."
-            );
+        if (!ocrEinstiegFreigegeben("OCR-Prüfung")) {
             return;
         }
 
@@ -1359,7 +1477,8 @@ public class PostverordnungenApp extends Application {
                 ownerStage,
                 bandId,
                 bandAnzeige,
-                this::springeZuOcrPruefungEintrag
+                this::springeZuOcrPruefungEintrag,
+                () -> ocrEinstiegFreigegeben("OCR-Prüfung")
         );
     }
 
@@ -3002,139 +3121,32 @@ public class PostverordnungenApp extends Application {
 
         btnOcrImportieren.setOnAction(e -> {
 
-            if (!schreibenErlaubt(Schreibeinstieg.OCR_IMPORT)) {
+            if (!schreibenErlaubt(Schreibeinstieg.OCR_IMPORT)
+                    || !ocrEinstiegFreigegeben("OCR importieren")) {
                 return;
             }
-
-            FileChooser fileChooser = new FileChooser();
-            fileChooser.setTitle("OCR-TXT-Datei auswählen");
-
-            File ocrOrdner =
-                    new File(Config.getOcrPath());
-
-            if (ocrOrdner.exists() && ocrOrdner.isDirectory()) {
-                fileChooser.setInitialDirectory(ocrOrdner);
-            }
-
-            fileChooser.getExtensionFilters().add(
-                    new FileChooser.ExtensionFilter(
-                            "Textdateien (*.txt)",
-                            "*.txt"
-                    )
-            );
 
             Stage ownerStage =
                     (Stage) btnOcrImportieren
                             .getScene()
                             .getWindow();
 
-            File ausgewaehlteDatei =
-                    fileChooser.showOpenDialog(ownerStage);
-
-            if (ausgewaehlteDatei == null) {
-                return;
-            }
-
             try {
-                String ocrText = java.nio.file.Files.readString(
-                        ausgewaehlteDatei.toPath(),
-                        java.nio.charset.StandardCharsets.UTF_8
+                // ORD-DATA-01b.13: Dateiauswahl und Rueckfrage unterbrechen den Ablauf; die gemeinsame Freigabe
+                // wird danach unmittelbar vor dem Schreiben erneut geprueft.
+                Optional<OcrTxtImport> vorbereitet = OcrFreigabeAblauf.freigegebenNach(
+                        () -> bereiteOcrTxtImportVor(ownerStage),
+                        () -> ocrEinstiegFreigegeben("OCR importieren")
                 );
 
-                if (ocrText.isBlank()) {
-                    showAlert(
-                            "OCR-Import",
-                            "Die ausgewählte TXT-Datei enthält keinen Text."
-                    );
+                if (vorbereitet.isEmpty()) {
                     return;
                 }
 
-                String dateiname = getAktuellerDateinameAusListe();
+                SeitenOCR neuesOcr = vorbereitet.get().ocr();
+                String dateiname = neuesOcr.getDateiname();
 
-                if (dateiname == null || dateiname.isBlank()) {
-                    showAlert(
-                            "OCR-Import",
-                            "Es ist keine Bildseite ausgewählt."
-                    );
-                    return;
-                }
-
-                if (aktuellesGebiet == null || aktuellesGebiet.isBlank()
-                        || aktuellesBand == null || aktuellesBand.isBlank()) {
-
-                    showAlert(
-                            "OCR-Import",
-                            "Bitte zuerst ein Gebiet und ein Band auswählen."
-                    );
-                    return;
-                }
-
-                int bandId = ermittleBandId(
-                        aktuellesGebiet,
-                        aktuellesBand
-                );
-
-                if (bandId <= 0) {
-                    showAlert(
-                            "OCR-Import",
-                            "Die BandID konnte nicht ermittelt werden."
-                    );
-                    return;
-                }
-
-                SeitenOCR neuesOcr = new SeitenOCR();
-
-                neuesOcr.setBandID(bandId);
-                // ORD-SEC-02c.6f/6i: BildIndex und logische Seite nicht aus der Oberflaeche; das Repository
-                // uebernimmt beide in der Schreibtransaktion aus dem eindeutigen Mapping-Eintrag.
-                neuesOcr.setDateiname(dateiname);
-                neuesOcr.setOcrText(ocrText);
-                neuesOcr.setOcrQuelle("Extern");
-                neuesOcr.setOcrFormat("TXT");
-
-                // ORD-SEC-02c.6i: dieselbe Identitaetsregel wie Anzeige und Schreibpfad
-                SeitenOCR vorhandenesOcr;
-                try {
-                    vorhandenesOcr = seitenOCRRepository.findByBandIdAndDateiname(bandId, dateiname);
-                } catch (SeitenOCRRepository.MehrdeutigeZuordnung mehrdeutig) {
-                    showAlert("OCR-Import", mehrdeutig.getMessage() + "\n\nEs wurde nichts gespeichert.");
-                    return;
-                }
-
-                boolean originalOcrVorhanden =
-                        vorhandenesOcr != null
-                                && vorhandenesOcr.getOcrText() != null
-                                && !vorhandenesOcr.getOcrText().isBlank();
-
-                if (originalOcrVorhanden) {
-
-                    Alert bestaetigung =
-                            new Alert(Alert.AlertType.CONFIRMATION);
-
-                    bestaetigung.setTitle("OCR ersetzen");
-                    bestaetigung.setHeaderText(
-                            "Für diese Seite ist bereits OCR vorhanden."
-                    );
-                    bestaetigung.setContentText(
-                            "Soll das vorhandene Original-OCR wirklich "
-                                    + "durch die ausgewählte TXT-Datei ersetzt werden?"
-                                    + (vorhandenesOcr.getOcrTextKorrigiert() != null
-                                    && !vorhandenesOcr.getOcrTextKorrigiert().isBlank()
-                                    ? "\n\nDie vorhandene manuelle Korrektur bleibt erhalten und wird "
-                                    + "als überprüfungsbedürftig gekennzeichnet." : "")
-                    );
-
-                    Optional<ButtonType> ergebnis =
-                            bestaetigung.showAndWait();
-
-                    if (ergebnis.isEmpty()
-                            || ergebnis.get() != ButtonType.OK) {
-
-                        zeigeStatusKurz(
-                                "OCR-Import wurde abgebrochen."
-                        );
-                        return;
-                    }
+                if (vorbereitet.get().ersetzen()) {
 
                     // ORD-SEC-02b (E7): manuelle Korrektur bleibt erhalten und wird gekennzeichnet
                     boolean korrekturGekennzeichnet;
@@ -3149,6 +3161,7 @@ public class PostverordnungenApp extends Application {
                     zeigeStatusKurz("Original-OCR wurde ersetzt: " + dateiname
                             + (korrekturGekennzeichnet
                             ? " – vorhandene manuelle Korrektur erhalten, bitte pruefen." : ""));
+                    zeigeSeitenabweichung(neuesOcr);
 
                 } else {
 
@@ -3164,6 +3177,7 @@ public class PostverordnungenApp extends Application {
                     zeigeStatusKurz(importErgebnis == SeitenOCRRepository.ImportErgebnis.ORIGINAL_BEHALTEN
                             ? "Vorhandenes OCR unveraendert beibehalten: " + dateiname
                             : "Externes OCR wurde gespeichert: " + dateiname);
+                    zeigeSeitenabweichung(neuesOcr);
                 }
 
             } catch (Exception ex) {
@@ -3573,8 +3587,9 @@ public class PostverordnungenApp extends Application {
 
                         } else if (mappingStatus == MappingStatus.NICHT_VORHANDEN) {
 
-                            starteInitialMappingImHintergrund(
-                                    bandId,
+                            // ORD-DATA-01b.3: Band und Dateiliste gemeinsam beim Ausloesen erfassen
+                            boolean gestartet = starteInitialMappingImHintergrund(
+                                    GrundmappingAuftrag.erfasse(bandId, aktuelleBildliste),
                                     () -> {
                                         ladeAktuellesBild();
 
@@ -3585,6 +3600,11 @@ public class PostverordnungenApp extends Application {
                                         );
                                     }
                             );
+                            if (!gestartet) {
+                                // ORD-DATA-01b.4: anderer Auftrag laeuft; nach dessen Abschluss neu bewertet
+                                zeigeStatusKurz(bilder.size() + " Bilder geladen: " + anzeige
+                                        + " – Grundmapping folgt nach Abschluss des laufenden Grundmappings");
+                            }
 
                         } else {
 
@@ -4519,6 +4539,21 @@ public class PostverordnungenApp extends Application {
                 seitenMappingRepository.findLogischeSeiteByBandIdAndBildIndex(bandId, bildBis));
     }
 
+    /**
+     * ORD-DATA-01b.1: Nach TXT-Uebernahme oder Originalersetzung wird eine Abweichung der (unveraenderten)
+     * Seitenzuordnung der OCR gegenueber dem Mapping sichtbar gemeldet; die Daten bleiben unveraendert.
+     */
+    private void zeigeSeitenabweichung(SeitenOCR ocr) {
+        try {
+            String hinweis = seitenOCRRepository.seitenabweichung(ocr.getBandID(), ocr.getDateiname());
+            if (hinweis != null) {
+                showAlert("OCR-Seitenzuordnung", ocr.getDateiname() + ":\n\n" + hinweis);
+            }
+        } catch (RuntimeException e) {
+            showAlert("OCR-Seitenzuordnung", "Die Seitenzuordnung konnte nicht geprueft werden:\n\n" + e.getMessage());
+        }
+    }
+
     private void exportSelectedInhaltToPdf() {
 
         InhaltTabellenEintrag selected =
@@ -4767,100 +4802,233 @@ public class PostverordnungenApp extends Application {
         return MappingStatus.UNVOLLSTAENDIG;
     }
 
-    private void starteInitialMappingImHintergrund(int bandId, Runnable onSuccess) {
-
-        grundmappingLaeuft = true;
-
-        int anzahlBilder = aktuelleBildliste.size();
-
-        if (statusLabel != null) {
-            zeigeArbeitsStatus(
-                    "Grundmapping läuft ... 0 / "
-                            + anzahlBilder
-                            + " Seiten vorbereitet. Bitte warten."
-            );
+    /**
+     * ORD-DATA-01b.3: unveraenderlicher Grundmapping-Auftrag. Band und Dateiliste werden beim Ausloesen gemeinsam
+     * erfasst (Kopie); die Ausfuehrung greift nicht auf veraenderliche Auswahlzustaende der Oberflaeche zu.
+     */
+    record GrundmappingAuftrag(int bandId, List<String> dateinamen) {
+        GrundmappingAuftrag {
+            dateinamen = List.copyOf(dateinamen);
         }
 
-        Task<Void> task = new Task<>() {
+        static GrundmappingAuftrag erfasse(int bandId, List<Path> bildliste) {
+            return new GrundmappingAuftrag(bandId,
+                    bildliste.stream().map(path -> path.getFileName().toString()).toList());
+        }
+
+        void ausfuehren(SeitenMappingRepository repository) {
+            repository.initialisiereGrundmappingFuerBand(bandId, dateinamen);
+        }
+
+        /** Rueckmeldungen gehoeren nur dann zur Anzeige, wenn noch dasselbe Band ausgewaehlt ist. */
+        boolean betrifft(int ausgewaehlteBandId) {
+            return bandId > 0 && bandId == ausgewaehlteBandId;
+        }
+    }
+
+    /** Aktuell ausgewaehltes Band (0, wenn keines). */
+    private int ausgewaehlteBandId() {
+        if (aktuellesGebiet == null || aktuellesGebiet.isBlank() || aktuellesBand == null || aktuellesBand.isBlank()) {
+            return 0;
+        }
+        return ermittleBandId(aktuellesGebiet, aktuellesBand);
+    }
+
+    /**
+     * ORD-DATA-01b.4: zentrale Steuerung fuer das automatische Grundmapping. Anwendungsweit laeuft hoechstens ein
+     * Auftrag; eine weitere Anforderung wird nicht gestartet, sondern als Nachbewertung vorgemerkt. Freigegeben
+     * wird erst nach dem tatsaechlichen Ende der Arbeit einschliesslich Abmeldung der Hintergrundarbeit, auf dem
+     * Oberflaechen-Thread und vor den Rueckmeldungen; Erfolg, Fehler und Fortschritt tragen den ausloesenden
+     * Auftrag. Keine Warteschlange: nach der Freigabe wird nur die dann aktuelle Auswahl neu bewertet.
+     */
+    static final class GrundmappingSteuerung {
+
+        /** Rueckmeldungen eines Auftrags (Oberflaechen-Thread). */
+        interface Rueckmeldung {
+            void fortschritt(GrundmappingAuftrag auftrag, String text);
+
+            void erfolg(GrundmappingAuftrag auftrag);
+
+            void fehler(GrundmappingAuftrag auftrag, Throwable fehler);
+
+            /** Waehrend des Laufs wurde ein weiterer Auftrag angefordert: aktuelle Auswahl neu bewerten. */
+            void nachbewerten();
+        }
+
+        /** ORD-DATA-01b.14: Kennung eines laufenden OCR-Hintergrundimports im gemeinsamen Belegungsplatz. */
+        static final class OcrImportKennung {
+        }
+
+        /**
+         * ORD-DATA-01b.14: gemeinsame, verbindliche Auftragsfreigabe: anwendungsweit hoechstens ein Grundmapping-
+         * oder OCR-Hintergrundauftrag ({@link GrundmappingAuftrag} oder {@link OcrImportKennung}).
+         */
+        private final java.util.concurrent.atomic.AtomicReference<Object> laufend =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        private final java.util.concurrent.atomic.AtomicBoolean nachbewerten =
+                new java.util.concurrent.atomic.AtomicBoolean();
+
+        /** Ein Grundmapping-Auftrag belegt die Freigabe (Sperrbedingung der OCR-Einstiege). */
+        boolean laeuft() {
+            return laufend.get() instanceof GrundmappingAuftrag;
+        }
+
+        /** ORD-DATA-01b.14: irgendein Auftrag (Grundmapping oder OCR-Hintergrundimport) belegt die Freigabe. */
+        boolean belegt() {
+            return laufend.get() != null;
+        }
+
+        /**
+         * Startet den Auftrag, wenn kein anderer laeuft (true); sonst wird eine Nachbewertung vorgemerkt (false).
+         * Scheitert der Threadstart, wird sofort freigegeben und der Fehler weitergegeben.
+         */
+        boolean starte(GrundmappingAuftrag auftrag, java.util.function.Consumer<GrundmappingAuftrag> arbeit,
+                       java.util.concurrent.Executor oberflaeche,
+                       java.util.function.Function<Runnable, Thread> threadFabrik, Rueckmeldung rueckmeldung) {
+            return belegeUndStarte(auftrag, "Grundmapping", true, () -> {
+                oberflaeche.execute(() -> rueckmeldung.fortschritt(auftrag, "Grundmapping läuft ... "
+                        + auftrag.dateinamen().size() + " Seiten werden vorbereitet. Bitte warten."));
+                arbeit.accept(auftrag);
+            }, oberflaeche, threadFabrik, fehler -> {
+                if (fehler == null) {
+                    rueckmeldung.erfolg(auftrag);
+                } else {
+                    rueckmeldung.fehler(auftrag, fehler);
+                }
+            }, rueckmeldung::nachbewerten);
+        }
+
+        /**
+         * ORD-DATA-01b.14: startet den OCR-Hintergrundimport unter derselben Auftragsfreigabe (true); belegt ein
+         * Grundmapping- oder OCR-Auftrag die Freigabe, wird nicht gestartet (false). Die Freigabe erfolgt erst nach
+         * dem Ende der Arbeit und ihrer Abmeldung, unabhaengig vom Schliessen des Dialogs; ein waehrenddessen
+         * angefordertes Grundmapping wird danach ueber {@code nachbewertung} neu bewertet.
+         */
+        boolean starteOcrImport(Runnable arbeit, java.util.concurrent.Executor oberflaeche,
+                                java.util.function.Function<Runnable, Thread> threadFabrik, Runnable nachbewertung) {
+            return belegeUndStarte(new OcrImportKennung(), "OCR-Import", false, arbeit, oberflaeche, threadFabrik,
+                    fehler -> { }, nachbewertung);
+        }
+
+        private boolean belegeUndStarte(Object kennung, String name, boolean nachbewertungVormerken, Runnable arbeit,
+                                        java.util.concurrent.Executor oberflaeche,
+                                        java.util.function.Function<Runnable, Thread> threadFabrik,
+                                        java.util.function.Consumer<Throwable> abschluss, Runnable nachbewertung) {
+            if (!laufend.compareAndSet(null, kennung)) {
+                if (nachbewertungVormerken) {
+                    nachbewerten.set(true);
+                }
+                return false;
+            }
+            Schreibvorgang.Abmeldung abmeldung = Schreibvorgang.hintergrundarbeit(name);
+            try {
+                Thread t = threadFabrik.apply(() -> {
+                    Throwable fehler = null;
+                    try {
+                        arbeit.run();
+                    } catch (Throwable t2) {
+                        fehler = t2;
+                    } finally {
+                        abmeldung.close();   // Ressourcen/Registrierung vor der Freigabe
+                    }
+                    Throwable f = fehler;
+                    oberflaeche.execute(() -> schliesseAb(kennung, f, abschluss, nachbewertung));
+                });
+                t.setDaemon(true);
+                t.start();
+                return true;
+            } catch (RuntimeException | Error startFehler) {
+                abmeldung.close();
+                laufend.compareAndSet(kennung, null);
+                throw startFehler;
+            }
+        }
+
+        private void schliesseAb(Object kennung, Throwable fehler, java.util.function.Consumer<Throwable> abschluss,
+                                 Runnable nachbewertung) {
+            laufend.compareAndSet(kennung, null);
+            boolean neuBewerten = nachbewerten.getAndSet(false);
+            try {
+                abschluss.accept(fehler);
+            } finally {
+                if (neuBewerten) {
+                    nachbewertung.run();
+                }
+            }
+        }
+    }
+
+    /** @return false, wenn bereits ein Grundmapping laeuft (die Anforderung wird danach neu bewertet) */
+    private boolean starteInitialMappingImHintergrund(GrundmappingAuftrag auftrag, Runnable onSuccess) {
+        GrundmappingSteuerung.Rueckmeldung rueckmeldung = new GrundmappingSteuerung.Rueckmeldung() {
             @Override
-            protected Void call() {
-                return grundmapping();
+            public void fortschritt(GrundmappingAuftrag a, String text) {
+                // keine bandfremden Statusmeldungen
+                if (statusLabel != null && a.betrifft(ausgewaehlteBandId())) {
+                    statusLabel.setText(text);
+                }
             }
 
-            private Void grundmapping() {
-                List<String> dateinamen = aktuelleBildliste.stream()
-                        .map(path -> path.getFileName().toString())
-                        .toList();
+            @Override
+            public void erfolg(GrundmappingAuftrag a) {
+                if (!a.betrifft(ausgewaehlteBandId())) {
+                    return;   // anderes Band ausgewaehlt: keine bandfremde Statusmeldung
+                }
+                if (statusLabel != null) {
+                    statusLabel.setText("Seitenmapping wurde erstellt.");
+                }
+                if (onSuccess != null) {
+                    onSuccess.run();
+                }
+                zeigeStatusKurz("Grundmapping wurde automatisch erstellt.");
+            }
 
-                updateMessage(
-                        "Grundmapping läuft ... "
-                                + dateinamen.size()
-                                + " Seiten werden vorbereitet. Bitte warten."
-                );
+            @Override
+            public void fehler(GrundmappingAuftrag a, Throwable ex) {
+                ex.printStackTrace();
+                if (statusLabel != null && a.betrifft(ausgewaehlteBandId())) {
+                    statusLabel.setText("Fehler beim Erstellen des Seitenmappings.");
+                }
+                // ORD-DATA-01b.2: Grund sichtbar; eindeutig dem ausloesenden Band zugeordnet
+                showAlert("Fehler", "Grundmapping fuer Band-ID " + a.bandId() + " konnte nicht erstellt werden."
+                        + (ex.getMessage() != null ? "\n\n" + ex.getMessage() : ""));
+            }
 
-                seitenMappingRepository.initialisiereGrundmappingFuerBand(
-                        bandId,
-                        dateinamen
-                );
-
-                updateMessage(
-                        "Grundmapping wird abgeschlossen ... "
-                                + dateinamen.size()
-                                + " Seiten verarbeitet."
-                );
-
-                return null;
+            @Override
+            public void nachbewerten() {
+                bewerteGrundmappingNeu();
             }
         };
-
-        task.messageProperty().addListener((obs, alt, neu) -> {
-            if (statusLabel != null && grundmappingLaeuft && neu != null && !neu.isBlank()) {
-                statusLabel.setText(neu);
-            }
-        });
-
-        task.setOnSucceeded(event -> {
-
-            grundmappingLaeuft = false;
-
-            if (statusLabel != null) {
-                statusLabel.setText("Seitenmapping wurde erstellt.");
-            }
-
-            if (onSuccess != null) {
-                onSuccess.run();
-            }
-
-            zeigeStatusKurz("Grundmapping wurde automatisch erstellt.");
-
-        });
-
-        task.setOnFailed(event -> {
-
-            grundmappingLaeuft = false;
-
-            Throwable ex = task.getException();
-            if (ex != null) {
-                ex.printStackTrace();
-            }
-
-            if (statusLabel != null) {
-                statusLabel.setText("Fehler beim Erstellen des Seitenmappings.");
-            }
-
-            showAlert("Fehler", "Grundmapping konnte nicht erstellt werden.");
-        });
-
-        // ORD-SEC-02b.1 (W10): vor dem Threadstart angemeldet, Abmeldung erst nach tatsaechlichem Ende
         try {
-            Schreibvorgang.starteHintergrund("Grundmapping", task);
+            boolean gestartet = grundmappingSteuerung.starte(auftrag, a -> a.ausfuehren(seitenMappingRepository),
+                    Platform::runLater, r -> new Thread(r, "Grundmapping"), rueckmeldung);
+            if (gestartet && statusLabel != null) {
+                zeigeArbeitsStatus("Grundmapping läuft ... 0 / " + auftrag.dateinamen().size()
+                        + " Seiten vorbereitet. Bitte warten.");
+            }
+            return gestartet;
         } catch (RuntimeException | Error startFehler) {
-            grundmappingLaeuft = false;
             if (statusLabel != null) {
                 statusLabel.setText("Fehler beim Erstellen des Seitenmappings.");
             }
-            showAlert("Fehler", "Grundmapping konnte nicht gestartet werden: " + startFehler.getMessage());
+            showAlert("Fehler", "Grundmapping fuer Band-ID " + auftrag.bandId() + " konnte nicht gestartet werden: "
+                    + startFehler.getMessage());
+            return true;   // nicht vorgemerkt: Fehler bereits gemeldet
         }
+    }
+
+    /** ORD-DATA-01b.4: nach Abschluss eines Auftrags die dann aktuelle Auswahl neu bewerten. */
+    private void bewerteGrundmappingNeu() {
+        int bandId = ausgewaehlteBandId();
+        if (bandId <= 0 || aktuelleBildliste.isEmpty() || istGesperrt(Schreibeinstieg.GRUNDMAPPING)
+                || pruefeMappingStatusFuerAktuellesBand() != MappingStatus.NICHT_VORHANDEN) {
+            return;
+        }
+        String anzeige = aktuellesGebiet + " – " + aktuellesBand;
+        starteInitialMappingImHintergrund(GrundmappingAuftrag.erfasse(bandId, aktuelleBildliste), () -> {
+            ladeAktuellesBild();
+            zeigeStatusKurz("Grundmapping erstellt: " + anzeige);
+        });
     }
 
     private String ermittleLogischeSeiteZumAktuellenBild() {

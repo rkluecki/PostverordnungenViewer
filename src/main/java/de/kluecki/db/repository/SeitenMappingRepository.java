@@ -109,6 +109,9 @@ public class SeitenMappingRepository {
         Schreibvorgang.ausfuehren(Schreibeinstieg.MAPPING_EINTRAG_ANLEGEN,
                 "Mapping Band " + mapping.getBandID() + " Bild " + mapping.getBildIndex(), v -> {
             v.sichereBand(mapping.getBandID());
+            // ORD-DATA-01b.2: gemeinsame Integritaetspruefung in derselben Transaktion
+            pruefeEinfuegung(v, mapping.getBandID(), Map.of(mapping.getBildIndex(),
+                    mapping.getDateiname() == null ? "" : mapping.getDateiname()), false);
             try (PreparedStatement stmt = v.verbindung().prepareStatement(sql)) {
 
                 stmt.setInt(1, mapping.getBandID());
@@ -150,32 +153,27 @@ public class SeitenMappingRepository {
         Schreibvorgang.ausfuehren(Schreibeinstieg.GRUNDMAPPING,
                 "Grundmapping Band " + bandId + " (" + dateinamen.size() + " Dateien)", v -> {
             v.sichereBand(bandId);
+            // ORD-DATA-01b.2: gemeinsame Integritaetspruefung in derselben Transaktion; Positionen, an denen
+            // bereits dieselbe Datei steht, werden uebersprungen, jede andere Belegung fuehrt zur Ablehnung
+            Map<Integer, String> geplant = new java.util.LinkedHashMap<>();
+            for (int i = 0; i < dateinamen.size(); i++) {
+                String dateiname = dateinamen.get(i);
+                if (dateiname != null && !dateiname.isBlank()) {
+                    geplant.put(i + 1, dateiname);
+                }
+            }
+            Map<Integer, String> neu = pruefeEinfuegung(v, bandId, geplant, true);
             int angelegt = 0;
             try (PreparedStatement stmt = v.verbindung().prepareStatement(sql)) {
-
-                for (int i = 0; i < dateinamen.size(); i++) {
-
-                    String dateiname = dateinamen.get(i);
-
-                    if (dateiname == null || dateiname.isBlank()) {
-                        continue;
-                    }
-
-                    int bildIndex = i + 1;
-
+                for (Map.Entry<Integer, String> e : neu.entrySet()) {
+                    int bildIndex = e.getKey();
                     stmt.setInt(1, bandId);
                     stmt.setInt(2, bildIndex);
-                    stmt.setString(3, dateiname);
+                    stmt.setString(3, e.getValue());
                     stmt.setString(4, String.valueOf(bildIndex));
-
                     stmt.setInt(5, bandId);
                     stmt.setInt(6, bildIndex);
-
-                    stmt.addBatch();
-                }
-
-                for (int n : stmt.executeBatch()) {
-                    angelegt += Math.max(n, 0);
+                    angelegt += Schreibvorgang.erwarte(stmt.executeUpdate(), 1, "Grundmapping Position " + bildIndex);
                 }
             }
             v.detail("Grundmapping: " + angelegt + " Eintraege angelegt");
@@ -302,38 +300,25 @@ public class SeitenMappingRepository {
             }
             }
 
-            try (PreparedStatement psInsert = conn.prepareStatement(sqlInsert)) {
-
-                int anzahlErgaenzt = 0;
-                int bildIndex = 1;
-
-                for (String dateiname : dateinamen) {
-
-                    if (dateiname == null || dateiname.isBlank()) {
-                        bildIndex++;
-                        continue;
-                    }
-
-                    String key = schluessel(dateiname);
-
-                    if (!vorhandeneDateinamen.contains(key)) {
-                        psInsert.setInt(1, bandId);
-                        psInsert.setInt(2, bildIndex);
-                        psInsert.setString(3, dateiname);
-                        psInsert.setString(4, String.valueOf(bildIndex));
-                        psInsert.addBatch();
-                        anzahlErgaenzt++;
-                    }
-
-                    bildIndex++;
+            Map<Integer, String> geplant = new java.util.LinkedHashMap<>();
+            int bildIndex = 1;
+            for (String dateiname : dateinamen) {
+                if (dateiname != null && !dateiname.isBlank() && !vorhandeneDateinamen.contains(schluessel(dateiname))) {
+                    geplant.put(bildIndex, dateiname);
                 }
-
-                if (anzahlErgaenzt > 0) {
-                    int summe = 0;
-                    for (int n : psInsert.executeBatch()) {
-                        summe += Math.max(n, 0);
-                    }
-                    Schreibvorgang.erwarte(summe, anzahlErgaenzt, "Mapping erweitern");
+                bildIndex++;
+            }
+            // ORD-DATA-01b.2: gemeinsame Integritaetspruefung in derselben Transaktion
+            pruefeEinfuegung(v, bandId, geplant, false);
+            try (PreparedStatement psInsert = conn.prepareStatement(sqlInsert)) {
+                int anzahlErgaenzt = 0;
+                for (Map.Entry<Integer, String> e : geplant.entrySet()) {
+                    psInsert.setInt(1, bandId);
+                    psInsert.setInt(2, e.getKey());
+                    psInsert.setString(3, e.getValue());
+                    psInsert.setString(4, String.valueOf(e.getKey()));
+                    anzahlErgaenzt += Schreibvorgang.erwarte(psInsert.executeUpdate(), 1,
+                            "Mapping erweitern Position " + e.getKey());
                 }
                 v.detail("Mapping erweitert: " + anzahlErgaenzt + " Eintraege");
                 return anzahlErgaenzt;
@@ -449,7 +434,7 @@ public class SeitenMappingRepository {
     }
 
     /** Eine Mapping-Zeile mit ihrem stabilen Datensatzschluessel (ORD-SEC-02b.2c). */
-    private record Zeile(int mappingId, String dateiname) {
+    private record Zeile(int mappingId, String dateiname, int bildIndex) {
     }
 
     /**
@@ -523,7 +508,7 @@ public class SeitenMappingRepository {
                 continue;
             }
             String k = schluessel(z[1]);
-            Zeile zeile = new Zeile(id, z[1]);
+            Zeile zeile = new Zeile(id, z[1], index);
             Zeile frueher = gemappt.putIfAbsent(k, zeile);
             if (frueher != null) {
                 // mehrdeutig (z. B. 'A.jpg' und ' a.jpg'): vor jeder Aenderung abweisen
@@ -578,6 +563,9 @@ public class SeitenMappingRepository {
                         + "(verwaist laut Datenbank: " + b.verwaistZeilen() + ", bestaetigt: " + bestaetigt.size()
                         + ", ohne Dateiname: " + b.ohneName() + "). Bitte den Dialog neu oeffnen.");
             }
+            pruefeVerwaisteOhneBezuege(v, bandId, b.verwaist());
+            pruefeAbweichendeOcrAnGeloeschtenIndizes(b.verwaist(), () -> v.leseAlleGesperrt("dbo.SeitenOCR",
+                    List.of("SeitenOCRID", "Dateiname", "BildIndex"), "BandID = ?", bandId));
             int geloescht = 0;
             try (PreparedStatement ps = v.verbindung().prepareStatement("""
                     DELETE FROM dbo.SeitenMapping
@@ -671,7 +659,33 @@ public class SeitenMappingRepository {
             throw new Schreibvorgang.FachlicheAblehnung("BildIndex-Werte ausserhalb des zulaessigen Bereichs; "
                     + "bitte manuell klaeren.");
         }
-        int verschiebung = Math.max(b.maxIndex(), groesse) + 1;
+        // ORD-DATA-01b: abhaengige Seitenbezuege lesen (gesperrt) und Mitfuehrung planen, bevor etwas geaendert wird
+        Map<Integer, Integer> altNachId = new HashMap<>();
+        Map<Integer, Integer> neuNachId = new HashMap<>();
+        Map<String, Integer> idNachSchluessel = new HashMap<>();
+        for (Map.Entry<String, Zeile> e : b.gemappt().entrySet()) {
+            altNachId.put(e.getValue().mappingId(), e.getValue().bildIndex());
+            idNachSchluessel.put(e.getKey(), e.getValue().mappingId());
+        }
+        // ORD-DATA-01b.1: vollstaendiger Endzustand einschliesslich der einzufuegenden Dateien
+        Map<String, Integer> eingefuegt = new HashMap<>();
+        for (int i = 0; i < groesse; i++) {
+            String d = dateinamen.get(i);
+            Zeile z = d == null || d.isBlank() ? null : b.gemappt().get(schluessel(d));
+            if (z != null) {
+                neuNachId.put(z.mappingId(), i + 1);
+            } else if (einfuegen && d != null && !d.isBlank()) {
+                eingefuegt.put(schluessel(d), i + 1);
+            }
+        }
+        Mitfuehrung plan = planeMitfuehrung(altNachId, neuNachId, idNachSchluessel, eingefuegt,
+                () -> v.leseAlleGesperrt("dbo.SeitenOCR", List.of("SeitenOCRID", "Dateiname", "BildIndex"),
+                        "BandID = ?", bandId),
+                () -> v.leseAlleGesperrt("dbo.OcrPruefentscheidung", List.of("OcrPruefentscheidungID", "BildIndex"),
+                        "BandID = ?", bandId),
+                () -> seitenbezuege(v, bandId));
+
+        int verschiebung = Math.max(Math.max(b.maxIndex(), groesse), plan.maxEntscheidungsIndex()) + 1;
         try (PreparedStatement ps = v.verbindung().prepareStatement("""
                 UPDATE dbo.SeitenMapping
                 SET BildIndex = BildIndex + ?
@@ -726,6 +740,7 @@ public class SeitenMappingRepository {
             }
         }
         Schreibvorgang.erwarte(positioniert, b.anzahl(), "positionierte Mapping-Eintraege");
+        fuehreMit(v, bandId, plan, verschiebung);
 
         Schreibvorgang.erwarte(v.sperreUndZaehle("dbo.SeitenMapping", "BandID = ?", bandId),
                 b.anzahl() + ergaenzt, "Mapping-Eintraege nach dem Neuaufbau");
@@ -734,4 +749,393 @@ public class SeitenMappingRepository {
         return einfuegen ? ergaenzt : positioniert;
     }
 
+
+    // ======================================================================== ORD-DATA-01b
+
+    /** Gesperrtes Lesen abhaengiger Zeilen (nur innerhalb eines laufenden Schreibvorgangs). */
+    @FunctionalInterface
+    interface Leser {
+        List<String[]> lese() throws java.sql.SQLException;
+    }
+
+    /**
+     * Mitfuehrung beim BildIndex-Neuaufbau: OCR-Zeilen und Pruefentscheidungen, jeweils
+     * Datensatzschluessel -> {alter Index, neuer Index}; nur tatsaechlich verschobene Zeilen.
+     */
+    record Mitfuehrung(Map<Integer, int[]> ocr, Map<Integer, int[]> entscheidungen, int maxEntscheidungsIndex) {
+        static final Mitfuehrung LEER = new Mitfuehrung(Map.of(), Map.of(), 0);
+    }
+
+    private static final int MAX_BEISPIELE = 5;
+
+    /**
+     * ORD-DATA-01b/01b.1: Plant die Mitfuehrung abhaengiger Seitenbezuege anhand des vollstaendigen Endzustands
+     * (verschobene, unveraenderte und neu eingefuegte Mapping-Zeilen; geloeschte Zeilen sind beim Aufruf bereits
+     * entfernt und werden zuvor durch {@link #pruefeVerwaisteOhneBezuege} abgesichert). Betroffen ist jede
+     * Position, deren Belegung sich zwischen Bestand und Endzustand unterscheidet.
+     * <ul>
+     *   <li>OCR-Zeilen: Mehrdeutige Zuordnungen (mehrere OCR-Zeilen derselben Datei) werden abgewiesen. Passt eine
+     *       OCR-Zeile zu ihrer Mapping-Zeile, wird sie ueber den Dateinamen mitgefuehrt. Eine bereits abweichende
+     *       Zeile bleibt unberuehrt, solange ihre Mapping-Zeile unveraendert bleibt; sonst Abweisung. Eine OCR-Zeile
+     *       ohne Mapping, deren Datei neu eingefuegt wird, muss bereits den Zielindex tragen; sonst Abweisung.
+     *       Fuer jede bereits abweichende Zeile (ohne Mapping oder mit anderem Index) gilt zusaetzlich: Die Seite am
+     *       gespeicherten OCR-Index darf zwischen Bestand und Endzustand nicht wechseln (auch nicht von unbelegt
+     *       zu belegt oder umgekehrt); sonst Abweisung. Loeschungen prueft
+     *       {@link #pruefeAbweichendeOcrAnGeloeschtenIndizes} vor dem DELETE.</li>
+     *   <li>Pruefentscheidungen: Mitfuehrung ueber die MappingID der bisherigen Indexzeile. Eine verwaiste
+     *       Entscheidung (keine Mapping-Zeile) darf durch den Endzustand keine Seite erhalten; sonst Abweisung.</li>
+     *   <li>Fachliche Seitenbezuege (Heft, HeftEintrag, Inhaltseinheit), die eine betroffene Position erreichen,
+     *       sind ohne stabile Referenz nicht eindeutig umzurechnen: Abweisung.</li>
+     * </ul>
+     * Unterscheidet sich der Endzustand an keiner Position vom Bestand, aendert sich keine Bedeutung; dann wird
+     * nichts gelesen und nichts mitgefuehrt.
+     */
+    static Mitfuehrung planeMitfuehrung(Map<Integer, Integer> altNachId, Map<Integer, Integer> neuNachId,
+                                        Map<String, Integer> idNachSchluessel, Map<String, Integer> eingefuegt,
+                                        Leser ocrLeser, Leser entscheidungsLeser, Leser bezugsLeser)
+            throws java.sql.SQLException {
+        Map<Integer, String> bestand = new HashMap<>();
+        Map<Integer, String> endzustand = new HashMap<>();
+        Map<Integer, Integer> idNachAltIndex = new HashMap<>();
+        for (Map.Entry<Integer, Integer> e : altNachId.entrySet()) {
+            bestand.put(e.getValue(), "M" + e.getKey());
+            idNachAltIndex.put(e.getValue(), e.getKey());
+        }
+        for (Map.Entry<Integer, Integer> e : neuNachId.entrySet()) {
+            endzustand.put(e.getValue(), "M" + e.getKey());
+        }
+        for (Map.Entry<String, Integer> e : eingefuegt.entrySet()) {
+            endzustand.put(e.getValue(), "N" + e.getKey());
+        }
+        int erste = Integer.MAX_VALUE;
+        java.util.Set<Integer> positionen = new HashSet<>(bestand.keySet());
+        positionen.addAll(endzustand.keySet());
+        for (int pos : positionen) {
+            if (!java.util.Objects.equals(bestand.get(pos), endzustand.get(pos))) {
+                erste = Math.min(erste, pos);
+            }
+        }
+        if (erste == Integer.MAX_VALUE) {
+            return Mitfuehrung.LEER;
+        }
+
+        List<String> mehrdeutig = new ArrayList<>();
+        List<String> ohneMapping = new ArrayList<>();
+        List<String> abweichend = new ArrayList<>();
+        Map<Integer, int[]> ocr = new java.util.LinkedHashMap<>();
+        Map<String, Integer> ocrJeDatei = new HashMap<>();
+        List<String[]> ocrZeilen = ocrLeser.lese();
+        for (String[] z : ocrZeilen) {
+            if (z[1] != null && !z[1].isBlank()) {
+                ocrJeDatei.merge(schluessel(z[1]), 1, Integer::sum);
+            }
+        }
+        for (String[] z : ocrZeilen) {
+            int id = Integer.parseInt(z[0].trim());
+            String k = z[1] == null || z[1].isBlank() ? null : schluessel(z[1]);
+            Integer index = z[2] == null ? null : Integer.valueOf(z[2].trim());
+            if (k != null && ocrJeDatei.get(k) > 1) {
+                mehrdeutig.add(id + " (" + z[1] + ")");
+                continue;
+            }
+            Integer mid = k == null ? null : idNachSchluessel.get(k);
+            // ORD-DATA-01b.1: Seitenidentitaet am gespeicherten OCR-Index (Bestand vs. Endzustand, leer = null)
+            boolean indexBelegungAendert = index != null
+                    && !java.util.Objects.equals(bestand.get(index), endzustand.get(index));
+            if (mid == null) {
+                Integer ziel = k == null ? null : eingefuegt.get(k);
+                if (ziel != null) {
+                    if (!ziel.equals(index)) {
+                        ohneMapping.add(id + " (" + z[1] + ": Index " + index + ", neu eingefuegt auf " + ziel + ")");
+                    }
+                } else if (indexBelegungAendert) {
+                    ohneMapping.add(id + " (" + z[1] + ": Seite am Index " + index + " wechselt)");
+                }
+                continue;   // ohne Mapping, Belegung am gespeicherten Index unveraendert: Bedeutung unveraendert
+            }
+            int alt = altNachId.get(mid);
+            int neu = neuNachId.get(mid);
+            if (index == null || index != alt) {
+                // bereits abweichend: weder die Position der zugeordneten Seite noch die Seite am OCR-Index darf wechseln
+                if (neu != alt || indexBelegungAendert) {
+                    abweichend.add(id + " (" + z[1] + ": " + index + " statt " + alt
+                            + (neu != alt ? ", Seite wandert auf " + neu : ", Seite am Index " + index + " wechselt") + ")");
+                }
+                continue;   // abweichend, betroffene Positionen unveraendert: bleibt sichtbar und unberuehrt
+            }
+            if (neu != alt) {
+                ocr.put(id, new int[]{alt, neu});
+            }
+        }
+        if (!mehrdeutig.isEmpty() || !ohneMapping.isEmpty() || !abweichend.isEmpty()) {
+            throw new Schreibvorgang.FachlicheAblehnung("Der BildIndex-Neuaufbau wuerde OCR-Zuordnungen verlieren oder "
+                    + "verfaelschen: " + mehrdeutig.size() + " mehrdeutige OCR-Zeile(n) " + beispiele(mehrdeutig) + ", "
+                    + ohneMapping.size() + " OCR-Zeile(n) ohne Mapping-Eintrag mit abweichendem Zielindex oder "
+                    + "wechselnder Seite am gespeicherten Index "
+                    + beispiele(ohneMapping) + ", " + abweichend.size()
+                    + " OCR-Zeile(n) mit bereits abweichendem BildIndex " + beispiele(abweichend)
+                    + ". Bitte zuerst fachlich klaeren (ORD-DATA-01c); das Mapping wurde nicht geaendert.");
+        }
+
+        List<String> verwaist = new ArrayList<>();
+        Map<Integer, int[]> entscheidungen = new java.util.LinkedHashMap<>();
+        int maxEntscheidung = 0;
+        for (String[] z : entscheidungsLeser.lese()) {
+            int id = Integer.parseInt(z[0].trim());
+            int alt = Integer.parseInt(z[1].trim());
+            maxEntscheidung = Math.max(maxEntscheidung, alt);
+            Integer mid = idNachAltIndex.get(alt);
+            if (mid == null) {
+                if (endzustand.containsKey(alt)) {
+                    verwaist.add(id + " (Index " + alt + " erhielte " + endzustand.get(alt).substring(1) + ")");
+                }
+                continue;   // verwaist und bleibt verwaist: Bedeutung unveraendert
+            }
+            int neu = neuNachId.get(mid);
+            if (neu != alt) {
+                entscheidungen.put(id, new int[]{alt, neu});
+            }
+        }
+        if (!verwaist.isEmpty()) {
+            throw new Schreibvorgang.FachlicheAblehnung("Der BildIndex-Neuaufbau wuerde verwaisten Pruefentscheidungen "
+                    + "eine neue Seite zuordnen: " + verwaist.size() + " Entscheidung(en) " + beispiele(verwaist)
+                    + ". Bitte zuerst fachlich klaeren; das Mapping wurde nicht geaendert.");
+        }
+
+        List<String> bezuege = new ArrayList<>();
+        for (String[] z : bezugsLeser.lese()) {
+            Integer von = z[1] == null ? null : Integer.valueOf(z[1].trim());
+            Integer bis = z[2] == null ? null : Integer.valueOf(z[2].trim());
+            int hoechste = Math.max(von == null ? 0 : von, bis == null ? 0 : bis);
+            if (hoechste >= erste) {
+                bezuege.add(z[0] + " S. " + von + "-" + bis);
+            }
+        }
+        if (!bezuege.isEmpty()) {
+            throw new Schreibvorgang.FachlicheAblehnung("Der BildIndex-Neuaufbau aendert die Seitenbelegung ab Position "
+                    + erste + "; " + bezuege.size() + " fachliche Seitenbezuege (Heft, HeftEintrag, Inhaltseinheit) "
+                    + "reichen in diesen Bereich " + beispiele(bezuege) + ". Sie beruhen auf Bildpositionen und koennen "
+                    + "mit dem bestehenden Schema nicht eindeutig mitgefuehrt werden. Das Mapping wurde nicht geaendert.");
+        }
+        return new Mitfuehrung(ocr, entscheidungen, maxEntscheidung);
+    }
+
+    /**
+     * ORD-DATA-01b.2: gemeinsame Integritaetspruefung der reinen Einfuegepfade (Einzeleintrag, Grundmapping,
+     * Erweiterung) innerhalb der Schreibtransaktion. Liest den Mapping-Bestand gesperrt und verweigert unklare
+     * Seitenidentitaet (Zeilen ohne Dateiname oder Index, mehrfach gemappte Datei, belegte Zielposition, bereits an
+     * anderer Position gemappte oder mehrfach geplante Datei). Danach gilt dieselbe Regel wie fuer Neuaufbau und
+     * Synchronisierung ({@link #planeMitfuehrung}, vorhandene Zeilen bleiben stehen): verwaiste Pruefentscheidungen,
+     * abweichende OCR-Zeilen und fachliche Seitenbezuege an betroffenen Positionen fuehren zur Ablehnung.
+     *
+     * @param geplant Position -> Dateiname der einzufuegenden Zeilen
+     * @param gleicheUeberspringen Position, an der bereits dieselbe Datei steht, auslassen (Grundmapping)
+     * @return die tatsaechlich einzufuegenden Zeilen
+     */
+    static Map<Integer, String> pruefeEinfuegung(Schreibvorgang v, int bandId, Map<Integer, String> geplant,
+                                                 boolean gleicheUeberspringen) throws java.sql.SQLException {
+        if (geplant.isEmpty()) {
+            return geplant;
+        }
+        Map<Integer, Integer> positionNachId = new HashMap<>();
+        Map<String, Integer> idNachSchluessel = new HashMap<>();
+        Map<Integer, String> schluesselNachPosition = new HashMap<>();
+        List<String> unklar = new ArrayList<>();
+        for (String[] z : v.leseAlleGesperrt("dbo.SeitenMapping", List.of("MappingID", "Dateiname", "BildIndex"),
+                "BandID = ?", bandId)) {
+            int id = Integer.parseInt(z[0].trim());
+            if (z[1] == null || z[1].isBlank() || z[2] == null) {
+                unklar.add("MappingID " + id + " ohne Dateiname oder Index");
+                continue;
+            }
+            int index = Integer.parseInt(z[2].trim());
+            positionNachId.put(id, index);
+            schluesselNachPosition.put(index, schluessel(z[1]));
+            if (idNachSchluessel.put(schluessel(z[1]), id) != null) {
+                unklar.add(z[1] + " mehrfach gemappt");
+            }
+        }
+        Map<Integer, String> neu = new java.util.LinkedHashMap<>();
+        Map<String, Integer> eingefuegt = new HashMap<>();
+        for (Map.Entry<Integer, String> e : geplant.entrySet()) {
+            String d = e.getValue();
+            if (d == null || d.isBlank() || e.getKey() == null || e.getKey() < 1) {
+                unklar.add("Eintrag ohne Dateiname oder gueltige Position");
+                continue;
+            }
+            String k = schluessel(d);
+            String dort = schluesselNachPosition.get(e.getKey());
+            if (gleicheUeberspringen && k.equals(dort)) {
+                continue;
+            }
+            if (dort != null) {
+                unklar.add("Position " + e.getKey() + " ist belegt (" + d + ")");
+            } else if (idNachSchluessel.containsKey(k)) {
+                unklar.add(d + " ist bereits an Position " + positionNachId.get(idNachSchluessel.get(k)) + " gemappt");
+            } else if (eingefuegt.put(k, e.getKey()) != null) {
+                unklar.add(d + " mehrfach geplant");
+            } else {
+                neu.put(e.getKey(), d);
+            }
+        }
+        if (!unklar.isEmpty()) {
+            throw new Schreibvorgang.FachlicheAblehnung("Die Seitenidentitaet ist nicht eindeutig: " + unklar.size()
+                    + " Befund(e) " + beispiele(unklar) + ". Das Mapping wurde nicht geaendert.");
+        }
+        Mitfuehrung plan = planeMitfuehrung(positionNachId, positionNachId, idNachSchluessel, eingefuegt,
+                () -> v.leseAlleGesperrt("dbo.SeitenOCR", List.of("SeitenOCRID", "Dateiname", "BildIndex"),
+                        "BandID = ?", bandId),
+                () -> v.leseAlleGesperrt("dbo.OcrPruefentscheidung", List.of("OcrPruefentscheidungID", "BildIndex"),
+                        "BandID = ?", bandId),
+                () -> seitenbezuege(v, bandId));
+        if (!plan.ocr().isEmpty() || !plan.entscheidungen().isEmpty()) {
+            throw new IllegalStateException("Einfuegung ohne Verschiebung darf nichts mitfuehren.");
+        }
+        return neu;
+    }
+
+    /**
+     * ORD-DATA-01b.1: Eine Loeschung entfernt die Seite an ihrem Index. Eine OCR-Zeile einer anderen Datei, die
+     * auf diesem Index gespeichert ist (also bereits abweichend zugeordnet), wuerde ihre Seitenidentitaet
+     * verlieren: Abweisung vor jeder Aenderung. OCR-Zeilen der geloeschten Datei selbst prueft
+     * {@link #pruefeVerwaisteOhneBezuege}.
+     */
+    static void pruefeAbweichendeOcrAnGeloeschtenIndizes(List<Zeile> geloescht, Leser ocrLeser)
+            throws java.sql.SQLException {
+        if (geloescht.isEmpty()) {
+            return;
+        }
+        Map<Integer, String> dateiNachIndex = new HashMap<>();
+        for (Zeile z : geloescht) {
+            dateiNachIndex.put(z.bildIndex(), schluessel(z.dateiname()));
+        }
+        List<String> betroffen = new ArrayList<>();
+        for (String[] z : ocrLeser.lese()) {
+            Integer index = z[2] == null ? null : Integer.valueOf(z[2].trim());
+            if (index == null || !dateiNachIndex.containsKey(index)) {
+                continue;
+            }
+            String k = z[1] == null ? null : schluessel(z[1]);
+            if (!dateiNachIndex.get(index).equals(k)) {
+                betroffen.add(z[0].trim() + " (" + z[1] + " auf Index " + index + ")");
+            }
+        }
+        if (!betroffen.isEmpty()) {
+            throw new Schreibvorgang.FachlicheAblehnung("Die Bereinigung wuerde die Seite am gespeicherten Index "
+                    + betroffen.size() + " bereits abweichend zugeordneter OCR-Zeile(n) entfernen " + beispiele(betroffen)
+                    + ". Bitte zuerst fachlich klaeren; das Mapping wurde nicht geaendert.");
+        }
+    }
+
+    private static String beispiele(List<String> liste) {
+        if (liste.isEmpty()) {
+            return "";
+        }
+        return liste.subList(0, Math.min(MAX_BEISPIELE, liste.size())) + (liste.size() > MAX_BEISPIELE ? " ..." : "");
+    }
+
+    /** Fachliche Seitenbezuege des Bandes: {Bezeichnung, SeiteVon, SeiteBis} (gesperrt gelesen). */
+    private static List<String[]> seitenbezuege(Schreibvorgang v, int bandId) throws java.sql.SQLException {
+        List<String[]> alle = new ArrayList<>();
+        for (String[] z : v.leseAlleGesperrt("dbo.Heft", List.of("HeftID", "SeiteVon", "SeiteBis"), "BandID = ?", bandId)) {
+            alle.add(new String[]{"Heft " + z[0], z[1], z[2]});
+        }
+        for (String[] z : v.leseAlleGesperrt("dbo.HeftEintrag", List.of("HeftEintragID", "SeiteVon", "SeiteBis"),
+                "HeftID IN (SELECT HeftID FROM dbo.Heft WHERE BandID = ?)", bandId)) {
+            alle.add(new String[]{"HeftEintrag " + z[0], z[1], z[2]});
+        }
+        for (String[] z : v.leseAlleGesperrt("dbo.Inhaltseinheit", List.of("InhaltseinheitID", "SeiteVon", "SeiteBis"),
+                "QuelleID = ? OR HeftEintragID IN (SELECT e.HeftEintragID FROM dbo.HeftEintrag e "
+                        + "JOIN dbo.Heft h ON h.HeftID = e.HeftID WHERE h.BandID = ?)", bandId, bandId)) {
+            alle.add(new String[]{"Inhaltseinheit " + z[0], z[1], z[2]});
+        }
+        return alle;
+    }
+
+    /**
+     * Fuehrt OCR-Zeilen und Pruefentscheidungen in derselben Transaktion mit. OCR: je Zeile genau 1 Treffer
+     * (adressiert ueber SeitenOCRID und alten Index). Entscheidungen: zweistufig ueber einen freien Bereich
+     * wegen UQ (BandID, BildIndex), vorher protokolliert.
+     */
+    private static void fuehreMit(Schreibvorgang v, int bandId, Mitfuehrung plan, int verschiebung)
+            throws java.sql.SQLException {
+        if (plan.ocr().isEmpty() && plan.entscheidungen().isEmpty()) {
+            return;
+        }
+        try (PreparedStatement ps = v.verbindung().prepareStatement("""
+                UPDATE dbo.SeitenOCR
+                SET BildIndex = ?
+                WHERE SeitenOCRID = ?
+                  AND BandID = ?
+                  AND BildIndex = ?
+                """)) {
+            for (Map.Entry<Integer, int[]> e : plan.ocr().entrySet()) {
+                ps.setInt(1, e.getValue()[1]);
+                ps.setInt(2, e.getKey());
+                ps.setInt(3, bandId);
+                ps.setInt(4, e.getValue()[0]);
+                Schreibvorgang.erwarte(ps.executeUpdate(), 1, "OCR-Zeile " + e.getKey() + " mitfuehren");
+            }
+        }
+        String sqlEntscheidung = """
+                UPDATE dbo.OcrPruefentscheidung
+                SET BildIndex = ?
+                WHERE OcrPruefentscheidungID = ?
+                  AND BandID = ?
+                  AND BildIndex = ?
+                """;
+        for (Integer id : plan.entscheidungen().keySet()) {
+            v.vorher("dbo.OcrPruefentscheidung", "OcrPruefentscheidungID = ? AND BandID = ?", id, bandId);
+        }
+        for (int stufe = 1; stufe <= 2; stufe++) {
+            try (PreparedStatement ps = v.verbindung().prepareStatement(sqlEntscheidung)) {
+                for (Map.Entry<Integer, int[]> e : plan.entscheidungen().entrySet()) {
+                    int alt = e.getValue()[0];
+                    int neu = e.getValue()[1];
+                    ps.setInt(1, stufe == 1 ? neu + verschiebung : neu);
+                    ps.setInt(2, e.getKey());
+                    ps.setInt(3, bandId);
+                    ps.setInt(4, stufe == 1 ? alt : neu + verschiebung);
+                    Schreibvorgang.erwarte(ps.executeUpdate(), 1, "Pruefentscheidung " + e.getKey() + " mitfuehren");
+                }
+            }
+        }
+        v.detail("Mitgefuehrt: " + plan.ocr().size() + " OCR-Zeilen, " + plan.entscheidungen().size()
+                + " Pruefentscheidungen " + plan.entscheidungen().entrySet().stream()
+                .map(e -> e.getKey() + ":" + e.getValue()[0] + "->" + e.getValue()[1]).toList());
+    }
+
+    /**
+     * ORD-DATA-01b: Verwaiste Mapping-Zeilen werden nur geloescht, wenn keine OCR-Zeile (gleiche Datei) und
+     * keine Pruefentscheidung (gleicher Index) an ihnen haengt; sonst kontrollierte Ablehnung.
+     */
+    private static void pruefeVerwaisteOhneBezuege(Schreibvorgang v, int bandId, List<Zeile> verwaist)
+            throws java.sql.SQLException {
+        if (verwaist.isEmpty()) {
+            return;
+        }
+        Set<String> dateien = new HashSet<>();
+        Set<Integer> indizes = new HashSet<>();
+        for (Zeile z : verwaist) {
+            dateien.add(schluessel(z.dateiname()));
+            indizes.add(z.bildIndex());
+        }
+        List<String> bezuege = new ArrayList<>();
+        for (String[] z : v.leseAlleGesperrt("dbo.SeitenOCR", List.of("SeitenOCRID", "Dateiname"), "BandID = ?", bandId)) {
+            if (z[1] != null && dateien.contains(schluessel(z[1]))) {
+                bezuege.add("OCR " + z[0] + " (" + z[1] + ")");
+            }
+        }
+        for (String[] z : v.leseAlleGesperrt("dbo.OcrPruefentscheidung", List.of("OcrPruefentscheidungID", "BildIndex"),
+                "BandID = ?", bandId)) {
+            if (z[1] != null && indizes.contains(Integer.valueOf(z[1].trim()))) {
+                bezuege.add("Pruefentscheidung " + z[0] + " (Index " + z[1].trim() + ")");
+            }
+        }
+        if (!bezuege.isEmpty()) {
+            throw new Schreibvorgang.FachlicheAblehnung("Die verwaisten Mapping-Eintraege tragen noch " + bezuege.size()
+                    + " Bezuege " + beispiele(bezuege) + "; beim Loeschen ginge ihre Seitenzuordnung verloren. "
+                    + "Bitte zuerst fachlich klaeren; das Mapping wurde nicht geaendert.");
+        }
+    }
 }

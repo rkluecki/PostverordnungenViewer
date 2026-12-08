@@ -303,16 +303,13 @@ public class OcrDownloadService {
             int fehlendeMappings = 0;
 
             for (String canvasId : canvasIds) {
-                SeitenMappingInfo mappingInfo = findeSeitenMappingFuerBlbCanvasId(
-                        canvasId,
-                        mappingSeiten
-                );
+                Zuordnung zuordnung = ordneZu(mappingSeiten, canvasId);
 
-                if (mappingInfo == null) {
+                if (!zuordnung.eindeutig()) {
                     fehlendeMappings++;
 
                     meldeFortschritt(progressCallback,
-                            "FEHLT im SeitenMapping: " + canvasId + ".jpg"
+                            "NICHT EINDEUTIG: " + canvasId + " | " + zuordnung.problem()
                     );
                 }
             }
@@ -343,10 +340,18 @@ public class OcrDownloadService {
                 String canvasId = canvasIds.get(i);
                 int aktuelleNummer = i + 1;
 
-                SeitenMappingInfo mappingInfo = findeSeitenMappingFuerBlbCanvasId(
-                        canvasId,
-                        mappingSeiten
-                );
+                Zuordnung zuordnung = ordneZu(mappingSeiten, canvasId);
+                SeitenMappingInfo mappingInfo = zuordnung.info();
+
+                if (mappingInfo == null) {
+                    // ORD-DATA-01b: Mapping hat sich seit der Vorpruefung geaendert - kontrolliert ueberspringen
+                    fehler++;
+                    meldeFortschritt(progressCallback,
+                            aktuelleNummer + " / " + canvasIds.size()
+                                    + " FEHLER: " + canvasId + " | " + zuordnung.problem()
+                    );
+                    continue;
+                }
 
                 try {
                     String altoUrl = "https://digital.blb-karlsruhe.de/download/fulltext/alto3/" + canvasId;
@@ -447,25 +452,48 @@ public class OcrDownloadService {
         }
     }
 
-    private SeitenMappingInfo findeSeitenMappingFuerBlbCanvasId(
-            String canvasId,
-            List<SeitenMappingInfo> mappingSeiten
-    ) {
-        if (canvasId == null || canvasId.isBlank()
-                || mappingSeiten == null || mappingSeiten.isEmpty()) {
-            return null;
+    /**
+     * ORD-DATA-01b: einzige Zuordnung einer erwarteten Bilddatei zum Seitenmapping im Download-Pfad.
+     * Verglichen wird nach der konsolidierten Identitaetsregel aus SEC-02
+     * ({@link de.kluecki.db.repository.SeitenMappingRepository#schluessel}). Als Kandidaten gelten
+     * {@code stamm.jpg} und {@code stamm.jpeg}; beide werden gesucht, aber nie gleichgesetzt: Treffen
+     * mehrere Mapping-Zeilen zu (doppelter Eintrag oder .jpg und .jpeg nebeneinander), ist die Zuordnung
+     * mehrdeutig und wird abgewiesen.
+     */
+    static Zuordnung ordneZu(List<SeitenMappingInfo> mappingSeiten, String stamm) {
+        if (stamm == null || stamm.isBlank() || mappingSeiten == null) {
+            return new Zuordnung(stamm + ".jpg", List.of());
         }
-
-        String erwarteterDateiname = canvasId + ".jpg";
-
+        java.util.Set<String> ziele = java.util.Set.of(
+                de.kluecki.db.repository.SeitenMappingRepository.schluessel(stamm + ".jpg"),
+                de.kluecki.db.repository.SeitenMappingRepository.schluessel(stamm + ".jpeg"));
+        List<SeitenMappingInfo> treffer = new ArrayList<>();
         for (SeitenMappingInfo info : mappingSeiten) {
-            if (info.dateiname() != null
-                    && info.dateiname().equalsIgnoreCase(erwarteterDateiname)) {
-                return info;
+            if (info.dateiname() != null && !info.dateiname().isBlank()
+                    && ziele.contains(de.kluecki.db.repository.SeitenMappingRepository.schluessel(info.dateiname()))) {
+                treffer.add(info);
             }
         }
+        return new Zuordnung(stamm + ".jpg", List.copyOf(treffer));
+    }
 
-        return null;
+    /** Ergebnis von {@link #ordneZu}: genau ein Treffer ist eindeutig, sonst fehlend oder mehrdeutig. */
+    record Zuordnung(String erwartet, List<SeitenMappingInfo> treffer) {
+        boolean eindeutig() {
+            return treffer.size() == 1;
+        }
+
+        SeitenMappingInfo info() {
+            return eindeutig() ? treffer.get(0) : null;
+        }
+
+        String problem() {
+            if (treffer.isEmpty()) {
+                return "kein Eintrag im SeitenMapping fuer " + erwartet + " (bzw. .jpeg)";
+            }
+            return treffer.size() > 1 ? "mehrdeutige Zuordnung im SeitenMapping fuer " + erwartet + " ("
+                    + treffer.stream().map(i -> i.dateiname() + "@" + i.bildIndex()).toList() + ")" : null;
+        }
     }
 
     private List<String> extrahiereBlbCanvasIds(String manifestText) {
@@ -636,10 +664,25 @@ public class OcrDownloadService {
             );
         }
 
+        // ORD-DATA-01b.1: BSB-Quellidentitaet = Dateinamensstamm; konkurrierende Staemme (z. B. .jpg/.jpeg oder
+        // doppelte Mapping-Eintraege) bezeichnen dieselbe BSB-Seite und werden abgewiesen
+        java.util.Set<String> konkurrierend = konkurrierendeStaemme(seiten);
+
         for (int index = 0; index < seiten.size(); index++) {
 
             SeitenMappingInfo mappingInfo = seiten.get(index);
             int aktuelleNummer = index + 1;
+
+            String stamm = ermittlePageNumAusDateiname(mappingInfo.dateiname());
+            if (stamm != null && konkurrierend.contains(stammSchluessel(stamm))) {
+                fehler++;
+                meldeFortschritt(progressCallback,
+                        aktuelleNummer + " / " + seiten.size()
+                                + " FEHLER: keine eindeutige BSB-Quellidentitaet fuer Seite '" + stamm.strip()
+                                + "' (mehrere Mapping-Eintraege mit diesem Dateinamensstamm): " + mappingInfo.dateiname()
+                );
+                continue;
+            }
 
             try {
                 if (vorhandeneOcrUeberspringen
@@ -912,25 +955,18 @@ public class OcrDownloadService {
             String erwarteterAltoDateiname =
                     String.format("%08d.xml", altoNummer);
 
-            SeitenMappingInfo mappingInfo = null;
-
-            for (SeitenMappingInfo info : mappingSeiten) {
-                if (info.dateiname() != null
-                        && info.dateiname().equalsIgnoreCase(
-                        erwarteterBildDateiname
-                )) {
-                    mappingInfo = info;
-                    break;
-                }
-            }
+            // ORD-DATA-01b: eindeutige Zuordnung (.jpg/.jpeg), mehrdeutige Treffer gelten als fehlend
+            Zuordnung zuordnung = ordneZu(mappingSeiten,
+                    erwarteterBildDateiname.substring(0, erwarteterBildDateiname.lastIndexOf('.')));
+            SeitenMappingInfo mappingInfo = zuordnung.info();
 
             if (mappingInfo == null) {
                 fehlendeMappings++;
 
                 meldeFortschritt(
                         progressCallback,
-                        "KEIN MAPPING: "
-                                + erwarteterBildDateiname
+                        "KEIN EINDEUTIGES MAPPING: "
+                                + zuordnung.problem()
                 );
 
                 continue;
@@ -1137,24 +1173,17 @@ public class OcrDownloadService {
             String erwarteterAltoDateiname =
                     String.format("%08d.xml", altoNummer);
 
-            SeitenMappingInfo mappingInfo = null;
-
-            for (SeitenMappingInfo info : mappingSeiten) {
-                if (info.dateiname() != null
-                        && info.dateiname().equalsIgnoreCase(
-                        erwarteterBildDateiname
-                )) {
-                    mappingInfo = info;
-                    break;
-                }
-            }
+            // ORD-DATA-01b: eindeutige Zuordnung (.jpg/.jpeg), mehrdeutige Treffer gelten als fehlend
+            Zuordnung zuordnung = ordneZu(mappingSeiten,
+                    erwarteterBildDateiname.substring(0, erwarteterBildDateiname.lastIndexOf('.')));
+            SeitenMappingInfo mappingInfo = zuordnung.info();
 
             if (mappingInfo == null) {
                 fehlendeMappings++;
 
                 meldeFortschritt(
                         progressCallback,
-                        "KEIN MAPPING: " + erwarteterBildDateiname
+                        "KEIN EINDEUTIGES MAPPING: " + zuordnung.problem()
                 );
 
                 continue;
@@ -1246,17 +1275,10 @@ public class OcrDownloadService {
             String erwarteterAltoDateiname =
                     String.format("%08d.xml", altoNummer);
 
-            SeitenMappingInfo mappingInfo = null;
-
-            for (SeitenMappingInfo info : mappingSeiten) {
-                if (info.dateiname() != null
-                        && info.dateiname().equalsIgnoreCase(
-                        erwarteterBildDateiname
-                )) {
-                    mappingInfo = info;
-                    break;
-                }
-            }
+            // ORD-DATA-01b: eindeutige Zuordnung (.jpg/.jpeg), mehrdeutige Treffer gelten als fehlend
+            Zuordnung zuordnung = ordneZu(mappingSeiten,
+                    erwarteterBildDateiname.substring(0, erwarteterBildDateiname.lastIndexOf('.')));
+            SeitenMappingInfo mappingInfo = zuordnung.info();
 
             /*
              * Diese Fälle wurden bereits vor dem Import vollständig geprüft.
@@ -1269,8 +1291,8 @@ public class OcrDownloadService {
                 meldeFortschritt(
                         progressCallback,
                         aktuelleNummer + " / " + anzahlBildseiten
-                                + " FEHLER: SeitenMapping fehlt für "
-                                + erwarteterBildDateiname
+                                + " FEHLER: "
+                                + zuordnung.problem()
                 );
 
                 continue;
@@ -1713,7 +1735,34 @@ public class OcrDownloadService {
         return result;
     }
 
+    /** ORD-DATA-01b.1: normalisierter Dateinamensstamm (Identitaetsregel aus SEC-02). */
+    static String stammSchluessel(String stamm) {
+        return de.kluecki.db.repository.SeitenMappingRepository.schluessel(stamm);
+    }
+
+    /** ORD-DATA-01b.1: Dateinamensstaemme, die mehr als einem Mapping-Eintrag zugeordnet sind. */
+    static java.util.Set<String> konkurrierendeStaemme(List<SeitenMappingInfo> seiten) {
+        java.util.Map<String, Integer> anzahl = new java.util.HashMap<>();
+        for (SeitenMappingInfo info : seiten) {
+            String stamm = ermittleStamm(info.dateiname());
+            if (stamm != null && !stamm.isBlank()) {
+                anzahl.merge(stammSchluessel(stamm), 1, Integer::sum);
+            }
+        }
+        java.util.Set<String> ergebnis = new java.util.HashSet<>();
+        anzahl.forEach((k, n) -> {
+            if (n > 1) {
+                ergebnis.add(k);
+            }
+        });
+        return ergebnis;
+    }
+
     private String ermittlePageNumAusDateiname(String dateiname) {
+        return ermittleStamm(dateiname);
+    }
+
+    private static String ermittleStamm(String dateiname) {
 
         if (dateiname == null || dateiname.isBlank()) {
             return null;
@@ -1728,7 +1777,8 @@ public class OcrDownloadService {
         return dateiname.substring(0, punktIndex);
     }
 
-    private String ladeHocr(String url) throws Exception {
+    /** Laedt hOCR (ueberschreibbar nur fuer Tests des Abrufpfads ohne Netz, ORD-DATA-01b.1). */
+    protected String ladeHocr(String url) throws Exception {
         // ORD-SEC-01: Netzzugriff nur, wenn der Betriebsmodus ihn zulaesst (NUR_LESEN: gesperrt).
         de.kluecki.ordinata.security.SicherheitsKontext.aktuell().netzWaechter().pruefe("OCR-Download", url);
 
@@ -1898,7 +1948,7 @@ public class OcrDownloadService {
         return name.toLowerCase();
     }
 
-    private record SeitenMappingInfo(
+    record SeitenMappingInfo(
             int bildIndex,
             String dateiname,
             String logischeSeite

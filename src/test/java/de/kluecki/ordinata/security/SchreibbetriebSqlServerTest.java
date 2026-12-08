@@ -33,6 +33,7 @@ import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -97,6 +98,26 @@ class SchreibbetriebSqlServerTest {
         p.clear();
         DatenbankIdentitaet.lese(c).pruefeGegen(konfiguration);
         return c;
+    }
+
+    /**
+     * ORD-DATA-01b: legt einen Altbestand-Datensatz direkt an (Testdatenbank), wie ihn der fruehere Downloadpfad
+     * erzeugen konnte; der heutige Downloadpfad weist solche Zuordnungen ab.
+     */
+    private void altbestandOcr(int band, String name, int index, String text, String quelle) {
+        try (Connection c = kontext.verbindungsFabrik().oeffneSchreibend();
+             PreparedStatement ps = c.prepareStatement("INSERT INTO dbo.SeitenOCR (BandID, BildIndex, Dateiname, "
+                     + "LogischeSeite, OCRText, OCRQuelle, OCRFormat) VALUES (?, ?, ?, ?, ?, ?, N'TXT')")) {
+            ps.setInt(1, band);
+            ps.setInt(2, index);
+            ps.setString(3, name);
+            ps.setString(4, String.valueOf(index));
+            ps.setString(5, text);
+            ps.setString(6, quelle);
+            assertEquals(1, ps.executeUpdate());
+        } catch (SQLException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static int zahl(Connection c, String sql, Object... parameter) throws SQLException {
@@ -481,7 +502,7 @@ class SchreibbetriebSqlServerTest {
     @Test
     void ocrImportUndKorrekturBleibenErhalten() {
         int band = new QuelleRepository().insertBand(GEBIET, 1870);
-        // ORD-SEC-02c.6f: Originalersetzung uebernimmt den BildIndex aus dem Mapping
+        // ORD-SEC-02c.6f/ORD-DATA-01b.1: Originalersetzung erfordert das Mapping und erhaelt den BildIndex
         new SeitenMappingRepository().initialisiereGrundmappingFuerBand(band, List.of("s1.jpg"));
         SeitenOCRRepository r = new SeitenOCRRepository();
         SeitenOCR ocr = new SeitenOCR();
@@ -508,11 +529,14 @@ class SchreibbetriebSqlServerTest {
         assertEquals("Neues Original", nachher.getOcrText());
         assertEquals("manuell korrigiert", nachher.getOcrTextKorrigiert());
         assertEquals(SeitenOCRRepository.STATUS_PRUEFEN, nachher.getOcrKorrekturStatus());
-        assertEquals(1, nachher.getBildIndex(), "BildIndex aus dem Mapping");
+        assertEquals(1, nachher.getBildIndex(), "BildIndex unveraendert");
         assertFalse(kontext.schreibjournal().istGesperrt(), "alle Vorgaenge abgeschlossen");
     }
 
-    /** ORD-SEC-02c.6f: TXT-Import speichert den 1-basierten Mapping-Index, nie den Listenindex der Oberflaeche. */
+    /**
+     * ORD-SEC-02c.6f: TXT-Import speichert bei Neuanlage den 1-basierten Mapping-Index, nie den Listenindex der
+     * Oberflaeche. ORD-DATA-01b.1: vorhandene Zeilen behalten BildIndex und logische Seite (einheitliche Regel).
+     */
     @Test
     void txtImportUebernimmtBildIndexAusDemMapping() {
         int band = new QuelleRepository().insertBand(GEBIET, 1871);
@@ -525,15 +549,14 @@ class SchreibbetriebSqlServerTest {
         assertEquals(1, r.findByBandIdAndDateiname(band, "t1.jpg").getBildIndex());
         assertEquals(3, r.findByBandIdAndDateiname(band, "t3.jpg").getBildIndex());
 
-        // vorhandener Datensatz mit falschem Index (Altfehler): Ergaenzen setzt den Mapping-Index
-        SeitenOCR alt = txt(band, "t2.jpg", 1);
-        alt.setOcrText(" ");
-        r.insertOrUpdate(alt);
+        // vorhandener Datensatz mit abweichendem Index (Altfehler): Ergaenzen erhaelt den Index (sichtbar, ORD-DATA-01b.1)
+        altbestandOcr(band, "t2.jpg", 1, " ", "Extern");   // ORD-DATA-01b: Download setzt keinen falschen Index mehr
         assertEquals(1, r.findByBandIdAndDateiname(band, "t2.jpg").getBildIndex(), "Ausgangslage falscher Index");
         assertEquals(SeitenOCRRepository.ImportErgebnis.ERGAENZT, r.importiereTxt(txt(band, "t2.jpg", 1)));
-        assertEquals(2, r.findByBandIdAndDateiname(band, "t2.jpg").getBildIndex());
+        assertEquals(1, r.findByBandIdAndDateiname(band, "t2.jpg").getBildIndex());
+        assertNotNull(r.seitenabweichung(band, "t2.jpg"), "Abweichung wird gemeldet");
 
-        // vorhandenes Original: ersetzen mit Mapping-Index
+        // vorhandenes Original: ersetzen, Index bleibt
         r.ersetzeOriginalOcr(txt(band, "t3.jpg", 99));
         assertEquals(3, r.findByBandIdAndDateiname(band, "t3.jpg").getBildIndex());
 
@@ -576,10 +599,7 @@ class SchreibbetriebSqlServerTest {
         // b) Mapping identisch, einziger OCR-Treffer der Datenbank ist eine fremde Datei
         int bandB = new QuelleRepository().insertBand(GEBIET, 1873);
         m.initialisiereGrundmappingFuerBand(bandB, List.of("straße.jpg"));
-        SeitenOCR fremd = txt(bandB, "strasse.jpg", 7);
-        fremd.setOcrText("fremdes Original");
-        fremd.setOcrQuelle("Fremd");
-        r.insertOrUpdate(fremd);
+        altbestandOcr(bandB, "strasse.jpg", 7, "fremdes Original", "Fremd");   // Altbestand ohne Mapping
         for (boolean ersetzen : new boolean[]{false, true}) {
             SchreibFehler sf = assertThrows(SchreibFehler.class, () -> {
                 if (ersetzen) {
@@ -678,9 +698,7 @@ class SchreibbetriebSqlServerTest {
         new SeitenMappingRepository().initialisiereGrundmappingFuerBand(band, List.of("d.jpg"));
         SeitenOCRRepository r = new SeitenOCRRepository();
         for (String name : List.of("d.jpg", " d.jpg")) {
-            SeitenOCR alt = txt(band, name, 1);
-            alt.setOcrText("Altbestand " + name);
-            r.insertOrUpdate(alt);   // Downloadpfad: Kollationsvergleich, ' d.jpg' ist dort eine eigene Zeile
+            altbestandOcr(band, name, 1, "Altbestand " + name, "Extern");   // Altbestand (frueherer Downloadpfad)
         }
         assertThrows(SeitenOCRRepository.MehrdeutigeZuordnung.class, () -> r.findByBandIdAndDateiname(band, "d.jpg"));
         for (boolean ersetzen : new boolean[]{false, true}) {

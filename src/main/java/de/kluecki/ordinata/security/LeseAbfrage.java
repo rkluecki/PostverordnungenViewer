@@ -209,68 +209,44 @@ public enum LeseAbfrage {
     /** InhaltstypRepository#findAllInhaltstypen */
     INHALTSTYP_ALLE("INHALTSTYP.ALLE", List.of(), "SELECT InhaltstypID, Bezeichnung FROM dbo.Inhaltstyp ORDER BY InhaltstypID"),
 
-    /** OcrPruefungRepository#pruefeBand */
-    OCRPRUEFUNG_BAND("OCRPRUEFUNG.BAND", List.of(GANZZAHL, TEXT, TEXT, TEXT), """
+    /**
+     * OcrPruefungRepository#pruefeBand: Mapping-Zeilen mit Pruefentscheidung (Schluessel BandID, BildIndex der
+     * Mapping-Zeile). ORD-DATA-01b: die OCR-Zuordnung erfolgt nicht mehr ueber Indexgleichheit, sondern in Java
+     * ueber die Dateinamenidentitaet (siehe {@link #OCRPRUEFUNG_OCR_ZU_BAND}); Ansichtsfilter ebenfalls in Java.
+     */
+    OCRPRUEFUNG_BAND("OCRPRUEFUNG.BAND", List.of(GANZZAHL), """
             SELECT
                 sm.BandID,
                 sm.BildIndex,
                 sm.Dateiname,
                 sm.LogischeSeite,
-
-                so.SeitenOCRID,
-                so.OCRQuelle,
-                so.OCRFormat,
-
-                CASE
-                    WHEN so.SeitenOCRID IS NULL
-                        THEN 'Kein OCR-Datensatz'
-                    WHEN so.OCRText IS NULL
-                         OR LTRIM(RTRIM(so.OCRText)) = ''
-                        THEN 'OCR leer'
-                    ELSE 'OCR vorhanden'
-                END AS OCRStatus,
-
+                pe.OcrPruefentscheidungID,
                 pe.Entscheidungsart,
                 pe.Bemerkung AS PruefBemerkung,
                 pe.GepruefteQuelle,
                 pe.IstErledigt
-
             FROM dbo.SeitenMapping sm
-
-            LEFT JOIN dbo.SeitenOCR so
-                ON so.BandID = sm.BandID
-               AND so.BildIndex = sm.BildIndex
-
             LEFT JOIN dbo.OcrPruefentscheidung pe
                 ON pe.BandID = sm.BandID
                AND pe.BildIndex = sm.BildIndex
-
             WHERE sm.BandID = ?
-
-              AND (
-                    so.SeitenOCRID IS NULL
-                    OR so.OCRText IS NULL
-                    OR LTRIM(RTRIM(so.OCRText)) = ''
-                  )
-
-              AND (
-                    ? = 'ALLE'
-
-                    OR (
-                        ? = 'OFFEN'
-                        AND (
-                            pe.OcrPruefentscheidungID IS NULL
-                            OR pe.IstErledigt = 0
-                        )
-                    )
-
-                    OR (
-                        ? = 'GEKLAERT'
-                        AND pe.IstErledigt = 1
-                    )
-                  )
-
             ORDER BY sm.BildIndex;
+            """),
+
+    /** OcrPruefungRepository#pruefeBand: OCR-Zeilen des Bandes zur Zuordnung ueber den Dateinamen (ORD-DATA-01b). */
+    OCRPRUEFUNG_OCR_ZU_BAND("OCRPRUEFUNG.OCR_ZU_BAND", List.of(GANZZAHL), """
+            SELECT
+                SeitenOCRID,
+                Dateiname,
+                BildIndex,
+                OCRQuelle,
+                OCRFormat,
+                CASE
+                    WHEN OCRText IS NULL OR LTRIM(RTRIM(OCRText)) = '' THEN 1
+                    ELSE 0
+                END AS OhneText
+            FROM dbo.SeitenOCR
+            WHERE BandID = ?
             """),
 
     /** OrdinataOcrKontrolleRepository#findAll */
@@ -589,14 +565,6 @@ public enum LeseAbfrage {
                 FROM dbo.SeitenOCR
                 WHERE SeitenOCRID = ?
                 """),
-
-    /** SeitenOCRRepository#existsByBandIdAndDateiname */
-    SEITENOCR_VORHANDEN("SEITENOCR.VORHANDEN", List.of(GANZZAHL, TEXT), """
-            SELECT 1
-            FROM dbo.SeitenOCR
-            WHERE BandID = ?
-              AND Dateiname = ?
-            """),
 
     /** SeitenOCRRepository#sucheOcrText */
     OCRSUCHE_BAND("OCRSUCHE.BAND", List.of(GANZZAHL, TEXT, TEXT, GANZZAHL, GANZZAHL), """

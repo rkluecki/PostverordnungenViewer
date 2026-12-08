@@ -469,21 +469,24 @@ class SchreibbetriebTest {
         assertTrue(letzteAusfuehrung(f, "INSERT INTO dbo.SeitenOCR").startsWith("INSERT INTO dbo.SeitenOCR [1, 3, s3.jpg"));
 
         // vorhandener OCR-Datensatz (identisch nach der Normalisierungsregel, z. B. 'S3.JPG' mit altem Index):
-        // Aktualisierung setzt den Mapping-Index und adressiert die Zeile ueber ihre SeitenOCRID
+        // ORD-DATA-01b.1: Aktualisierung laesst BildIndex/LogischeSeite unveraendert, adressiert ueber die SeitenOCRID
         bestand(f, band, List.of(band.get(1)), List.of(ocrZeile(10, "S3.JPG")), List.of(ocrZeile(10, "S3.JPG")));
         f.zeilen.put("SELECT OCRText FROM dbo.SeitenOCR", List.of(zeile("OCRText", "Original")));
         assertEquals(SeitenOCRRepository.ImportErgebnis.ORIGINAL_BEHALTEN, repo.importiereTxt(txtSeite("s3.jpg", 2)));
-        assertTrue(letzteAusfuehrung(f, "UPDATE dbo.SeitenOCR").matches("UPDATE dbo\\.SeitenOCR \\[3, L3, .*, 10\\]"),
-                letzteAusfuehrung(f, "UPDATE dbo.SeitenOCR"));
+        assertEquals("UPDATE dbo.SeitenOCR [Text, Extern, TXT, 10]", letzteAusfuehrung(f, "UPDATE dbo.SeitenOCR"));
+        assertTrue(f.sqlTexte.stream().filter(s -> s.startsWith("UPDATE dbo.SeitenOCR"))
+                .noneMatch(s -> s.contains("BildIndex") || s.contains("LogischeSeite")), "Seitenzuordnung bleibt");
         assertTrue(f.sqlTexte.stream().anyMatch(s -> s.contains("UPDATE dbo.SeitenOCR") && s.contains("WHERE SeitenOCRID = ?")
                 && !s.contains("Dateiname = ?")), "Aktualisierung nur ueber SeitenOCRID");
 
-        // Originalersetzung: ebenfalls Mapping-Index, Vorher-Wert und Aenderung nur fuer SeitenOCRID 10
+        // Originalersetzung: eindeutiges Mapping erforderlich, Seitenzuordnung bleibt, Aenderung nur fuer SeitenOCRID 10
         f.zeilen.put("UPDATE dbo.SeitenOCR", List.of(Map.of("Gekennzeichnet", 0)));
         int vorher = f.sqlTexte.size();
         assertFalse(repo.ersetzeOriginalOcr(txtSeite("s3.jpg", 2)));
         List<String> neu = f.sqlTexte.subList(vorher, f.sqlTexte.size());
-        assertTrue(neu.stream().anyMatch(s -> s.startsWith(MAPPING_BAND)), "Originalersetzung liest den Mapping-Index");
+        assertTrue(neu.stream().anyMatch(s -> s.startsWith(MAPPING_BAND)), "Originalersetzung prueft das Mapping");
+        assertTrue(neu.stream().filter(s -> s.contains("OCRKorrekturStatus = CASE"))
+                .noneMatch(s -> s.contains("BildIndex = ?") || s.contains("LogischeSeite = ?")), "Seitenzuordnung bleibt");
         assertTrue(neu.stream().anyMatch(s -> s.equals("SELECT * FROM dbo.SeitenOCR" + GESPERRT + "SeitenOCRID = ?")),
                 "Vorher-Wert nur fuer die identische Zeile");
         assertTrue(neu.stream().anyMatch(s -> s.contains("OCRKorrekturStatus = CASE") && s.contains("WHERE SeitenOCRID = ?")
@@ -563,13 +566,25 @@ class SchreibbetriebTest {
         assertTrue(f.ereignisse.contains("rollback") && !f.ereignisse.contains("commit"), f.ereignisse.toString());
     }
 
+    /**
+     * ORD-DATA-01b (ersetzt die SEC-02-Festschreibung "Downloadpfad unveraendert"): Der Download verwendet
+     * dieselbe Identitaetsregel wie der TXT-Import; ohne eindeutigen Mapping-Eintrag wird nichts gespeichert,
+     * neue Zeilen erhalten den Mapping-Index statt des uebergebenen Werts.
+     */
     @Test
-    void downloadImportBehaeltUebergebenenBildIndexUnveraendert() throws Exception {
+    void downloadImportVerwendetDieEindeutigeMappingZuordnung() throws Exception {
         SchreibFake f = ocrFake();
         starteKorrektur(f, "OCR_IMPORT");
-        new SeitenOCRRepository().insertOrUpdate(txtSeite("d.jpg", 7));
-        assertTrue(letzteAusfuehrung(f, "INSERT INTO dbo.SeitenOCR").startsWith("INSERT INTO dbo.SeitenOCR [1, 7, d.jpg"));
-        assertTrue(f.sqlTexte.stream().noneMatch(s -> s.contains("dbo.SeitenMapping")), "Downloadpfad unveraendert");
+        SchreibFehler sf = assertThrows(SchreibFehler.class,
+                () -> new SeitenOCRRepository().insertOrUpdate(txtSeite("d.jpg", 7)));
+        assertTrue(sf.getMessage().contains("keinen Eintrag"), sf.getMessage());
+        assertTrue(f.ausfuehrungen.isEmpty(), "ohne Mapping nichts gespeichert: " + f.ausfuehrungen);
+
+        List<Map<String, Object>> band = List.of(mapping(4, "d.jpg", 4));
+        bestand(f, band, List.of(band.get(0)), List.of(), List.of());
+        assertEquals(SeitenOCRRepository.ImportErgebnis.NEU, new SeitenOCRRepository().insertOrUpdate(txtSeite("d.jpg", 7)));
+        assertTrue(letzteAusfuehrung(f, "INSERT INTO dbo.SeitenOCR").startsWith("INSERT INTO dbo.SeitenOCR [1, 4, d.jpg"),
+                letzteAusfuehrung(f, "INSERT INTO dbo.SeitenOCR"));
     }
 
     @Test

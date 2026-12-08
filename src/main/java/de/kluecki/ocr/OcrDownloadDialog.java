@@ -27,7 +27,10 @@ public class OcrDownloadDialog {
     public static void show(
             Stage owner,
             int bandId,
-            String bandAnzeige
+            String bandAnzeige,
+            java.util.function.BooleanSupplier freigabe,   // ORD-DATA-01b.11: gemeinsame Freigabepruefung
+            // ORD-DATA-01b.14: startet die Arbeit unter der gemeinsamen Auftragsfreigabe; false = belegt
+            java.util.function.Predicate<Runnable> auftragsStart
     ) {
         Stage dialog = new Stage();
 
@@ -329,6 +332,10 @@ public class OcrDownloadDialog {
 
         btnStart.setOnAction(e -> {
 
+            if (!freigabe.getAsBoolean()) {
+                return;
+            }
+
             String objectId = txtObjectId.getText() != null
                     ? txtObjectId.getText().trim()
                     : "";
@@ -362,131 +369,140 @@ public class OcrDownloadDialog {
             String archivAnzeige = getArchivTypAnzeige(archivTyp);
             String idLabelText = getArchivTypIdLabel(archivTyp);
 
-            if (archivTyp == OcrArchivTyp.LOKALE_ALTO_DATEIEN) {
+            // ORD-DATA-01b.13: Pruefungen und Jahreswarnung unterbrechen den Ablauf; die gemeinsame Freigabe wird
+            // danach unmittelbar vor dem Start erneut geprueft.
+            if (OcrFreigabeAblauf.<OcrArchivTyp>freigegebenNach(() -> {
 
-                if (objectId.isBlank()) {
-                    txtStatus.setText("Bitte zuerst einen ALTO-Ordner auswählen.");
-                    return;
-                }
+                if (archivTyp == OcrArchivTyp.LOKALE_ALTO_DATEIEN) {
 
-                if (altoSeiteVonText.isBlank() || altoSeiteBisText.isBlank()) {
-                    txtStatus.setText(
-                            "Bitte Bildseite von und Bildseite bis eingeben."
-                    );
-                    return;
-                }
+                    if (objectId.isBlank()) {
+                        txtStatus.setText("Bitte zuerst einen ALTO-Ordner auswählen.");
+                        return Optional.empty();
+                    }
 
-                int altoSeiteVon;
-                int altoSeiteBis;
-
-                try {
-                    altoSeiteVon = Integer.parseInt(altoSeiteVonText);
-                    altoSeiteBis = Integer.parseInt(altoSeiteBisText);
-                } catch (NumberFormatException ex) {
-                    txtStatus.setText(
-                            "Bildseite von und Bildseite bis müssen ganze Zahlen sein."
-                    );
-                    return;
-                }
-
-                if (altoSeiteVon < 0 || altoSeiteBis < 0) {
-                    txtStatus.setText(
-                            "Die Bildseitennummern dürfen nicht negativ sein."
-                    );
-                    return;
-                }
-
-                if (altoSeiteVon > altoSeiteBis) {
-                    txtStatus.setText(
-                            "Bildseite von darf nicht größer als Bildseite bis sein."
-                    );
-                    return;
-                }
-
-                String bandJahr = ermittleJahr(bandAnzeige);
-                String ordnerJahr = ermittleJahr(objectId);
-
-                if (bandJahr != null
-                        && ordnerJahr != null
-                        && !bandJahr.equals(ordnerJahr)) {
-
-                    Alert warnung = new Alert(
-                            Alert.AlertType.CONFIRMATION
-                    );
-
-                    warnung.initOwner(dialog);
-                    warnung.setTitle("Jahr stimmt nicht überein");
-                    warnung.setHeaderText(
-                            "Der ausgewählte Band und der ALTO-Ordner "
-                                    + "haben unterschiedliche Jahresangaben."
-                    );
-
-                    warnung.setContentText(
-                            "Ausgewählter Band: "
-                                    + bandAnzeige
-                                    + System.lineSeparator()
-                                    + "Erkanntes Bandjahr: "
-                                    + bandJahr
-                                    + System.lineSeparator()
-                                    + System.lineSeparator()
-                                    + "ALTO-Ordner: "
-                                    + objectId
-                                    + System.lineSeparator()
-                                    + "Erkanntes Ordnerjahr: "
-                                    + ordnerJahr
-                                    + System.lineSeparator()
-                                    + System.lineSeparator()
-                                    + "Soll der Import trotzdem gestartet werden?"
-                    );
-
-                    ButtonType btnTrotzdem =
-                            new ButtonType("Trotzdem importieren");
-
-                    ButtonType btnAbbrechen =
-                            new ButtonType(
-                                    "Abbrechen",
-                                    ButtonBar.ButtonData.CANCEL_CLOSE
-                            );
-
-                    warnung.getButtonTypes().setAll(
-                            btnTrotzdem,
-                            btnAbbrechen
-                    );
-
-                    Optional<ButtonType> ergebnis =
-                            warnung.showAndWait();
-
-                    if (ergebnis.isEmpty()
-                            || ergebnis.get() != btnTrotzdem) {
+                    if (altoSeiteVonText.isBlank() || altoSeiteBisText.isBlank()) {
                         txtStatus.setText(
-                                "Import wegen abweichender Jahresangaben abgebrochen."
+                                "Bitte Bildseite von und Bildseite bis eingeben."
                         );
-                        return;
+                        return Optional.empty();
+                    }
+
+                    int altoSeiteVon;
+                    int altoSeiteBis;
+
+                    try {
+                        altoSeiteVon = Integer.parseInt(altoSeiteVonText);
+                        altoSeiteBis = Integer.parseInt(altoSeiteBisText);
+                    } catch (NumberFormatException ex) {
+                        txtStatus.setText(
+                                "Bildseite von und Bildseite bis müssen ganze Zahlen sein."
+                        );
+                        return Optional.empty();
+                    }
+
+                    if (altoSeiteVon < 0 || altoSeiteBis < 0) {
+                        txtStatus.setText(
+                                "Die Bildseitennummern dürfen nicht negativ sein."
+                        );
+                        return Optional.empty();
+                    }
+
+                    if (altoSeiteVon > altoSeiteBis) {
+                        txtStatus.setText(
+                                "Bildseite von darf nicht größer als Bildseite bis sein."
+                        );
+                        return Optional.empty();
+                    }
+
+                    String bandJahr = ermittleJahr(bandAnzeige);
+                    String ordnerJahr = ermittleJahr(objectId);
+
+                    if (bandJahr != null
+                            && ordnerJahr != null
+                            && !bandJahr.equals(ordnerJahr)) {
+
+                        Alert warnung = new Alert(
+                                Alert.AlertType.CONFIRMATION
+                        );
+
+                        warnung.initOwner(dialog);
+                        warnung.setTitle("Jahr stimmt nicht überein");
+                        warnung.setHeaderText(
+                                "Der ausgewählte Band und der ALTO-Ordner "
+                                        + "haben unterschiedliche Jahresangaben."
+                        );
+
+                        warnung.setContentText(
+                                "Ausgewählter Band: "
+                                        + bandAnzeige
+                                        + System.lineSeparator()
+                                        + "Erkanntes Bandjahr: "
+                                        + bandJahr
+                                        + System.lineSeparator()
+                                        + System.lineSeparator()
+                                        + "ALTO-Ordner: "
+                                        + objectId
+                                        + System.lineSeparator()
+                                        + "Erkanntes Ordnerjahr: "
+                                        + ordnerJahr
+                                        + System.lineSeparator()
+                                        + System.lineSeparator()
+                                        + "Soll der Import trotzdem gestartet werden?"
+                        );
+
+                        ButtonType btnTrotzdem =
+                                new ButtonType("Trotzdem importieren");
+
+                        ButtonType btnAbbrechen =
+                                new ButtonType(
+                                        "Abbrechen",
+                                        ButtonBar.ButtonData.CANCEL_CLOSE
+                                );
+
+                        warnung.getButtonTypes().setAll(
+                                btnTrotzdem,
+                                btnAbbrechen
+                        );
+
+                        Optional<ButtonType> ergebnis =
+                                warnung.showAndWait();
+
+                        if (ergebnis.isEmpty()
+                                || ergebnis.get() != btnTrotzdem) {
+                            txtStatus.setText(
+                                    "Import wegen abweichender Jahresangaben abgebrochen."
+                            );
+                            return Optional.empty();
+                        }
                     }
                 }
-            }
 
-            if (blbBereichAktiv) {
+                if (blbBereichAktiv) {
 
-                if (manifestVonText.isBlank() || manifestBisText.isBlank()) {
-                    txtStatus.setText("Bitte Manifest-ID von und Manifest-ID bis eingeben.");
-                    return;
+                    if (manifestVonText.isBlank() || manifestBisText.isBlank()) {
+                        txtStatus.setText("Bitte Manifest-ID von und Manifest-ID bis eingeben.");
+                        return Optional.empty();
+                    }
+
+                    try {
+                        Integer.parseInt(manifestVonText);
+                        Integer.parseInt(manifestBisText);
+                    } catch (NumberFormatException ex) {
+                        txtStatus.setText("Manifest-ID von/bis müssen ganze Zahlen sein.");
+                        return Optional.empty();
+                    }
+
+                } else {
+
+                    if (objectId.isBlank()) {
+                        txtStatus.setText("Bitte zuerst eine " + idLabelText + " eingeben.");
+                        return Optional.empty();
+                    }
                 }
 
-                try {
-                    Integer.parseInt(manifestVonText);
-                    Integer.parseInt(manifestBisText);
-                } catch (NumberFormatException ex) {
-                    txtStatus.setText("Manifest-ID von/bis müssen ganze Zahlen sein.");
-                    return;
-                }
-
-            } else {
-
-                if (objectId.isBlank()) {
-                    txtStatus.setText("Bitte zuerst eine " + idLabelText + " eingeben.");
-                    return;
-                }
+                return Optional.of(archivTyp);
+            }, freigabe).isEmpty()) {
+                return;
             }
 
             btnStart.setDisable(true);
@@ -651,8 +667,18 @@ public class OcrDownloadDialog {
             });
 
             // ORD-SEC-02b.1 (W10): vor dem Threadstart angemeldet, Abmeldung erst nach tatsaechlichem Ende
+            // ORD-DATA-01b.14: atomar gegen Grundmapping und andere OCR-Importe belegt; Freigabe nach Arbeitsende
             try {
-                de.kluecki.ordinata.security.Schreibvorgang.starteHintergrund("OCR-Import", task);
+                if (!auftragsStart.test(task)) {
+                    txtStatus.appendText("OCR-Import nicht gestartet: Es läuft noch ein Grundmapping oder "
+                            + "ein anderer OCR-Import. Bitte warten." + System.lineSeparator());
+                    txtObjectId.setDisable(false);
+                    txtManifestVon.setDisable(false);
+                    txtManifestBis.setDisable(false);
+                    chkBlbBereich.setDisable(false);
+                    cmbArchivTyp.setDisable(false);
+                    btnStart.setDisable(false);
+                }
             } catch (RuntimeException | Error startFehler) {
                 txtStatus.appendText("OCR-Import konnte nicht gestartet werden: " + startFehler.getMessage()
                         + System.lineSeparator());

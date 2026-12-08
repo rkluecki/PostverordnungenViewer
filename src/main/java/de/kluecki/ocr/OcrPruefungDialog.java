@@ -28,7 +28,8 @@ public final class OcrPruefungDialog {
             Stage ownerStage,
             int bandID,
             String bandAnzeige,
-            Consumer<OcrPruefungEintrag> onTrefferOeffnen
+            Consumer<OcrPruefungEintrag> onTrefferOeffnen,
+            java.util.function.BooleanSupplier freigabe   // ORD-DATA-01b.11: gemeinsame Freigabepruefung
     ) {
         Stage stage = new Stage();
 
@@ -271,18 +272,29 @@ public final class OcrPruefungDialog {
                     return;
                 }
 
-                if ("Kein OCR-Datensatz".equals(item.getOcrStatus())) {
+                String status = item.getOcrStatus() == null ? "" : item.getOcrStatus();
+                // ORD-DATA-01b.1: abweichende oder mehrdeutige Zuordnung hat Vorrang in der Hervorhebung
+                boolean zuordnungAuffaellig = status.contains("abweichend") || status.contains("mehrdeutig");
+                if (!zuordnungAuffaellig && "Kein OCR-Datensatz".equals(status)) {
                     setStyle("""
                     -fx-background-color: #f6dfbd;
                     -fx-text-fill: #5a3b12;
                     -fx-border-color: transparent transparent #d8c39f transparent;
                     -fx-border-width: 0 0 1 0;
                     """);
-                } else if ("OCR leer".equals(item.getOcrStatus())) {
+                } else if (!zuordnungAuffaellig && "OCR leer".equals(status)) {
                     setStyle("""
                     -fx-background-color: #f3ebc8;
                     -fx-text-fill: #514817;
                     -fx-border-color: transparent transparent #d6cfa8 transparent;
+                    -fx-border-width: 0 0 1 0;
+                    """);
+                } else if (zuordnungAuffaellig) {
+                    // ORD-DATA-01b: abweichende oder mehrdeutige Seitenzuordnung (fachlich zu klaeren)
+                    setStyle("""
+                    -fx-background-color: #f2cfcf;
+                    -fx-text-fill: #5a1f1f;
+                    -fx-border-color: transparent transparent #d8a9a9 transparent;
                     -fx-border-width: 0 0 1 0;
                     """);
                 } else {
@@ -311,6 +323,10 @@ public final class OcrPruefungDialog {
         });
 
         Runnable pruefungLaden = () -> {
+
+            if (!freigabe.getAsBoolean()) {
+                return;
+            }
 
             btnPruefen.setDisable(true);
             cmbAnsicht.setDisable(true);
@@ -393,6 +409,10 @@ public final class OcrPruefungDialog {
 
         btnEntscheidung.setOnAction(e -> {
 
+            if (!freigabe.getAsBoolean()) {
+                return;
+            }
+
             OcrPruefungEintrag eintrag =
                     table.getSelectionModel().getSelectedItem();
 
@@ -400,16 +420,19 @@ public final class OcrPruefungDialog {
                 return;
             }
 
+            // ORD-DATA-01b.13: der Entscheidungsdialog unterbricht den Ablauf; die gemeinsame Freigabe wird danach
+            // unmittelbar vor dem Speichern erneut geprueft.
             Optional<OcrPruefentscheidungDialog.Ergebnis> ergebnis =
-                    OcrPruefentscheidungDialog.showAndWait(
-                            stage,
-                            eintrag.getDateiname(),
-                            eintrag.getOcrStatus(),
-                            eintrag.getEntscheidungsart(),
-                            eintrag.getPruefBemerkung(),
-                            eintrag.getGepruefteQuelle(),
-                            eintrag.getIstErledigt()
-                    );
+                    OcrFreigabeAblauf.freigegebenNach(() ->
+                            OcrPruefentscheidungDialog.showAndWait(
+                                    stage,
+                                    eintrag.getDateiname(),
+                                    eintrag.getOcrStatus(),
+                                    eintrag.getEntscheidungsart(),
+                                    eintrag.getPruefBemerkung(),
+                                    eintrag.getGepruefteQuelle(),
+                                    eintrag.getIstErledigt()
+                            ), freigabe);
 
             if (ergebnis.isEmpty()) {
                 return;

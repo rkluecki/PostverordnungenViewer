@@ -51,13 +51,13 @@ class SqlAbfrageKatalogTest {
 
     private static final SqlAbfrageKatalog K = SqlAbfrageKatalog.STANDARD;
 
-    /** Inventar der statischen Leseabfragen der Anwendung (46). */
+    /** Inventar der statischen Leseabfragen der Anwendung (46; ORD-DATA-01b: +OCRPRUEFUNG.OCR_ZU_BAND; ORD-DATA-01b.1: -SEITENOCR.VORHANDEN). */
     private static final Set<String> ERWARTET_ANWENDUNG = Set.of(
             "HEFTEINTRAG.NACH_HEFT", "HEFTEINTRAG.ANZAHL_ZU_HEFT", "HEFTEINTRAG.TITELSUCHE",
             "HEFTEINTRAG.TITELSUCHE_IM_BAND", "HEFTEINTRAG.TITELSUCHE_IM_GEBIET", "HEFTEINTRAGTYP.AKTIVE",
             "HEFT.NACH_BAND", "HEFT.ANZAHL_ZU_BAND", "HEFT.NACH_ID",
             "INHALTSTYP.ID_NACH_BEZEICHNUNG", "INHALTSEINHEIT.NACH_HEFTEINTRAG", "INHALTSTYP.ALLE",
-            "OCRPRUEFUNG.BAND", "OCRKONTROLLE.ALLE",
+            "OCRPRUEFUNG.BAND", "OCRPRUEFUNG.OCR_ZU_BAND", "OCRKONTROLLE.ALLE",
             "QUELLE.ALLE", "BAND.ID_NACH_ZEITRAUM", "BAND.ID_NACH_JAHR", "HAUPTBAND.ID_NACH_ZEITRAUM",
             "HAUPTBAND.ID_NACH_JAHR", "HAUPTBAND.JAHRE_IM_GEBIET", "BAND.NAVIGATION_IM_GEBIET",
             "HAUPTBAENDE.IM_GEBIET", "UNTERBAENDE.ZU_BAND", "UNTERBAND.TITEL_ZU_BAND", "UNTERBAND.ANZAHL_ZU_BAND",
@@ -67,7 +67,7 @@ class SqlAbfrageKatalogTest {
             "SEITENMAPPING.NACH_BAND", "SEITENMAPPING.LOGISCHE_SEITE_NACH_BILDINDEX", "SEITENMAPPING.ANZAHL_ZU_BAND",
             "SEITENMAPPING.LOGISCHE_SEITEN_ZU_BAND","SEITENMAPPING.DATEINAME_NACH_LOGISCHER_SEITE",
             "SEITENMAPPING.DATEINAMEN_ZU_BAND",
-            "SEITENOCR.DATEINAMEN_ZU_BAND", "SEITENOCR.NACH_ID", "SEITENOCR.VORHANDEN", "OCRSUCHE.BAND", "OCRSUCHE.ALLE_GEBIETE",
+            "SEITENOCR.DATEINAMEN_ZU_BAND", "SEITENOCR.NACH_ID", "OCRSUCHE.BAND", "OCRSUCHE.ALLE_GEBIETE",
             "OCRDOWNLOAD.SEITENMAPPING_ZU_BAND");
 
     /** Nur aus einer gesperrten Schreibmethode erreichbar (synchronisiereMappingMitDateiliste). */
@@ -112,7 +112,7 @@ class SqlAbfrageKatalogTest {
         assertEquals(Set.of("SICHERHEIT.IDENTITAET", "SICHERHEIT.RECHTE"), pruefung);
         assertEquals(List.of(OcrGebietssuche.FORM), K.formen());
         assertEquals(1 + OcrGebietssuche.MAX_SUCHWOERTER, OcrGebietssuche.FORM.alleVarianten().size());
-        assertEquals(45 + 2 + 1 + OcrGebietssuche.MAX_SUCHWOERTER /* ORD-SEC-02b.1: MAX_BILDINDEX entfallen; ORD-SEC-02c.6i: +SEITENOCR.NACH_ID */, K.alle().size());
+        assertEquals(45 + 2 + 1 + 1 - 1 + OcrGebietssuche.MAX_SUCHWOERTER /* ORD-SEC-02b.1: MAX_BILDINDEX entfallen; ORD-SEC-02c.6i: +SEITENOCR.NACH_ID; ORD-DATA-01b: +OCRPRUEFUNG.OCR_ZU_BAND; ORD-DATA-01b.1: -SEITENOCR.VORHANDEN (Identitaetsregel) */, K.alle().size());
         for (RegistrierteAbfrage a : K.alle()) {
             assertSame(a, K.abfrage(a.kennung()));
             assertEquals(RegistrierteAbfrage.Zugriffsart.LESEN, a.zugriffsart());
@@ -436,7 +436,10 @@ class SqlAbfrageKatalogTest {
         }
         // ORD-SEC-02b: 37 (SeitenOCR-Import getrennt in UPDATE/INSERT, Hilfe-Reihenfolge in einer Transaktion)
         // ORD-SEC-02b.1: 36 (Mapping-Neuaufbau gemeinsam: Loeschen, Verschieben, Einfuegen, Positionieren)
-        assertEquals(36, texte.size(), "Anzahl schreibender SQL-Texte in den Repositories hat sich geaendert");
+        // ORD-DATA-01b: 39 (OCR-Update getrennt nach TXT/Download; Neuaufbau fuehrt SeitenOCR und
+        //               OcrPruefentscheidung mit)
+        // ORD-DATA-01b.1: 38 (einheitliche OCR-Schreibregel: ein gemeinsames Update ohne Seitenangaben)
+        assertEquals(38, texte.size(), "Anzahl schreibender SQL-Texte in den Repositories hat sich geaendert");
         FakeJdbc treiber = new FakeJdbc();
         Connection c = SchreibgeschuetzteVerbindung.umhuelle(treiber.verbindung(), s -> { });
         for (String sql : texte) {
@@ -524,7 +527,7 @@ class SqlAbfrageKatalogTest {
     @Test
     void gemeinsamerTextindexIstVollstaendigEindeutigUndUnveraenderlich() {
         java.util.Map<String, RegistrierteAbfrage> index = K.textindex();
-        assertEquals(45 + 2 + 1 + OcrGebietssuche.MAX_SUCHWOERTER /* ORD-SEC-02b.1: MAX_BILDINDEX entfallen; ORD-SEC-02c.6i: +SEITENOCR.NACH_ID */, index.size());
+        assertEquals(45 + 2 + 1 + 1 - 1 + OcrGebietssuche.MAX_SUCHWOERTER /* ORD-SEC-02b.1: MAX_BILDINDEX entfallen; ORD-SEC-02c.6i: +SEITENOCR.NACH_ID; ORD-DATA-01b: +OCRPRUEFUNG.OCR_ZU_BAND; ORD-DATA-01b.1: -SEITENOCR.VORHANDEN (Identitaetsregel) */, index.size());
         index.forEach((text, a) -> assertEquals(text, a.sql()));
         assertEquals(index.size(), K.alle().stream().map(RegistrierteAbfrage::kennung).distinct().count());
         assertEquals(new java.util.HashSet<>(index.values()), new java.util.HashSet<>(K.alle()));

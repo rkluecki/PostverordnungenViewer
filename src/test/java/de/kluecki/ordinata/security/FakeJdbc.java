@@ -46,6 +46,8 @@ final class FakeJdbc {
     /** Optional: Warnungskette, die getWarnings() an Verbindung, Anweisung und Ergebnis liefert. */
     java.sql.SQLWarning warnung;
     final Map<String, Map<String, Object>> antworten = new HashMap<>();
+    /** ORD-DATA-01b.1: optionale mehrzeilige Antworten je SQL-Text (haben Vorrang vor {@link #antworten}). */
+    final Map<String, List<Map<String, Object>>> mehrzeilig = new HashMap<>();
     boolean geschlossen;
     Boolean nurLesen;
     /** Nebenlaeufigkeit der gelieferten ResultSets (Standard: nur lesend). */
@@ -153,6 +155,9 @@ final class FakeJdbc {
                             if (ausfuehrungsFehler != null && !istPruefabfrage(sql)) {
                                 throw ausfuehrungsFehler;
                             }
+                            if (mehrzeilig.containsKey(sql)) {
+                                return ergebnisListe(mehrzeilig.get(sql));
+                            }
                             return ergebnis(antworten.get(sql));
                         case "executeUpdate":
                         case "executeBatch":
@@ -166,6 +171,39 @@ final class FakeJdbc {
                             return proxy == args[0];
                         case "getWarnings":
                             return warnung;
+                        default:
+                            return null;
+                    }
+                });
+    }
+
+    /** Mehrzeiliges Ergebnis: Zeilen nacheinander, je Zeile wie {@link #ergebnis(Map)}. */
+    private ResultSet ergebnisListe(List<Map<String, Object>> zeilen) {
+        int[] pos = {-1};
+        Object[] letzter = {null};
+        return (ResultSet) Proxy.newProxyInstance(FakeJdbc.class.getClassLoader(), new Class<?>[]{ResultSet.class},
+                (proxy, m, args) -> {
+                    switch (m.getName()) {
+                        case "next":
+                            return ++pos[0] < zeilen.size();
+                        case "getString":
+                            letzter[0] = zeilen.get(pos[0]).get((String) args[0]);
+                            return letzter[0] == null ? null : letzter[0].toString();
+                        case "getInt":
+                            letzter[0] = zeilen.get(pos[0]).get((String) args[0]);
+                            return letzter[0] == null ? 0 : ((Number) letzter[0]).intValue();
+                        case "getObject":
+                        case "getTimestamp":
+                            letzter[0] = zeilen.get(pos[0]).get((String) args[0]);
+                            return letzter[0];
+                        case "getConcurrency":
+                            return ergebnisNebenlaeufigkeit;
+                        case "wasNull":
+                            return letzter[0] == null;
+                        case "hashCode":
+                            return System.identityHashCode(proxy);
+                        case "equals":
+                            return proxy == args[0];
                         default:
                             return null;
                     }
