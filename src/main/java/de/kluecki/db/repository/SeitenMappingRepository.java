@@ -212,9 +212,22 @@ public class SeitenMappingRepository {
      * bei mehrdeutiger Zuordnung null.
      */
     public String findLogischeSeiteByBandIdAndDateiname(int bandId, String dateiname) {
+        try {
+            return ladeMappingAnzeige(bandId, dateiname).logischeSeite();
+        } catch (Exception e) {
+            e.printStackTrace();
+            return null;
+        }
+    }
+
+    public record MappingAnzeige(int anzahl, String logischeSeite) {
+    }
+
+    /** Anzahl und identische Dateizuordnung aus denselben Mapping-Zeilen. */
+    public MappingAnzeige ladeMappingAnzeige(int bandId, String dateiname) throws java.sql.SQLException {
 
         if (dateiname == null || dateiname.isBlank()) {
-            return null;
+            return new MappingAnzeige(0, null);
         }
 
         String sql = LeseAbfrage.SEITENMAPPING_LOGISCHE_SEITEN_ZU_BAND.sql();
@@ -232,13 +245,10 @@ public class SeitenMappingRepository {
                 }
             }
 
-        } catch (Exception e) {
-            e.printStackTrace();
-            return null;
         }
 
         List<String[]> treffer = identischeZeilen(zeilen, dateiname);
-        return treffer.size() == 1 ? treffer.get(0)[2] : null;
+        return new MappingAnzeige(zeilen.size(), treffer.size() == 1 ? treffer.get(0)[2] : null);
     }
 
     public String findDateinameByBandIdAndLogischeSeite(int bandId, String logischeSeite) {

@@ -48,6 +48,17 @@ public class SeitenOCRRepository {
      * @throws MehrdeutigeZuordnung wenn mehrere Datensaetze identisch sind
      */
     public SeitenOCR findByBandIdAndDateiname(int bandId, String dateiname) {
+        try {
+            return ladeOcrSeite(bandId, dateiname);
+        } catch (MehrdeutigeZuordnung e) {
+            throw e;
+        } catch (Exception e) {
+            e.printStackTrace();
+            return null;
+        }
+    }
+
+    public SeitenOCR ladeOcrSeite(int bandId, String dateiname) throws java.sql.SQLException {
 
         if (dateiname == null || dateiname.isBlank()) {
             return null;
@@ -114,10 +125,6 @@ public class SeitenOCRRepository {
                 }
             }
 
-        } catch (MehrdeutigeZuordnung e) {
-            throw e;
-        } catch (Exception e) {
-            e.printStackTrace();
         }
 
         return null;

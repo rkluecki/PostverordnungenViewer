@@ -162,8 +162,16 @@ public class QuelleRepository {
         return liste;
     }
 
-    public List<BandNavigationEintrag> findBandNavigationByGebiet(
-            String gebiet) {
+    public List<BandNavigationEintrag> findBandNavigationByGebiet(String gebiet) {
+        try {
+            return ladeBandNavigation(gebiet);
+        } catch (Exception e) {
+            e.printStackTrace();
+            return List.of();
+        }
+    }
+
+    public List<BandNavigationEintrag> ladeBandNavigation(String gebiet) throws java.sql.SQLException {
 
         List<BandNavigationEintrag> liste = new ArrayList<>();
 
@@ -199,8 +207,6 @@ public class QuelleRepository {
                 }
             }
 
-        } catch (Exception e) {
-            e.printStackTrace();
         }
 
         return liste;

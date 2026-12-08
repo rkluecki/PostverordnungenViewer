@@ -22,6 +22,15 @@ public class HeftRepository {
     // schliesst Connection, Statement und ResultSet per try-with-resources.
 
     public List<Heft> findByBand(int bandID) {
+        try {
+            return ladeHefte(bandID);
+        } catch (Exception e) {
+            e.printStackTrace();
+            return List.of();
+        }
+    }
+
+    public List<Heft> ladeHefte(int bandID) throws SQLException {
         List<Heft> liste = new ArrayList<>();
 
         String sql = LeseAbfrage.HEFT_NACH_BAND.sql();
@@ -53,8 +62,6 @@ public class HeftRepository {
                     liste.add(h);
                 }
             }
-        } catch (Exception e) {
-            e.printStackTrace();
         }
 
         return liste;
