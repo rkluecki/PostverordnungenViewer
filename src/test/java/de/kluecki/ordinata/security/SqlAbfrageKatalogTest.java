@@ -51,7 +51,7 @@ class SqlAbfrageKatalogTest {
 
     private static final SqlAbfrageKatalog K = SqlAbfrageKatalog.STANDARD;
 
-    /** Inventar der statischen Leseabfragen der Anwendung (45). */
+    /** Inventar der statischen Leseabfragen der Anwendung (46). */
     private static final Set<String> ERWARTET_ANWENDUNG = Set.of(
             "HEFTEINTRAG.NACH_HEFT", "HEFTEINTRAG.ANZAHL_ZU_HEFT", "HEFTEINTRAG.TITELSUCHE",
             "HEFTEINTRAG.TITELSUCHE_IM_BAND", "HEFTEINTRAG.TITELSUCHE_IM_GEBIET", "HEFTEINTRAGTYP.AKTIVE",
@@ -65,9 +65,9 @@ class SqlAbfrageKatalogTest {
             "HILFE.THEMEN_AKTIV", "HILFE.SCHRITTE_ZU_THEMA", "HILFE.HINWEISE_ZU_SCHRITT",
             "HILFE.THEMEN_AKTIV_EDITOR", "HILFE.SCHRITTE_ZU_THEMA_EDITOR",
             "SEITENMAPPING.NACH_BAND", "SEITENMAPPING.LOGISCHE_SEITE_NACH_BILDINDEX", "SEITENMAPPING.ANZAHL_ZU_BAND",
-            "SEITENMAPPING.LOGISCHE_SEITE_NACH_DATEINAME", "SEITENMAPPING.DATEINAME_NACH_LOGISCHER_SEITE",
+            "SEITENMAPPING.LOGISCHE_SEITEN_ZU_BAND","SEITENMAPPING.DATEINAME_NACH_LOGISCHER_SEITE",
             "SEITENMAPPING.DATEINAMEN_ZU_BAND",
-            "SEITENOCR.NACH_DATEINAME", "SEITENOCR.VORHANDEN", "OCRSUCHE.BAND", "OCRSUCHE.ALLE_GEBIETE",
+            "SEITENOCR.DATEINAMEN_ZU_BAND", "SEITENOCR.NACH_ID", "SEITENOCR.VORHANDEN", "OCRSUCHE.BAND", "OCRSUCHE.ALLE_GEBIETE",
             "OCRDOWNLOAD.SEITENMAPPING_ZU_BAND");
 
     /** Nur aus einer gesperrten Schreibmethode erreichbar (synchronisiereMappingMitDateiliste). */
@@ -112,7 +112,7 @@ class SqlAbfrageKatalogTest {
         assertEquals(Set.of("SICHERHEIT.IDENTITAET", "SICHERHEIT.RECHTE"), pruefung);
         assertEquals(List.of(OcrGebietssuche.FORM), K.formen());
         assertEquals(1 + OcrGebietssuche.MAX_SUCHWOERTER, OcrGebietssuche.FORM.alleVarianten().size());
-        assertEquals(44 + 2 + 1 + OcrGebietssuche.MAX_SUCHWOERTER /* ORD-SEC-02b.1: MAX_BILDINDEX entfallen */, K.alle().size());
+        assertEquals(45 + 2 + 1 + OcrGebietssuche.MAX_SUCHWOERTER /* ORD-SEC-02b.1: MAX_BILDINDEX entfallen; ORD-SEC-02c.6i: +SEITENOCR.NACH_ID */, K.alle().size());
         for (RegistrierteAbfrage a : K.alle()) {
             assertSame(a, K.abfrage(a.kennung()));
             assertEquals(RegistrierteAbfrage.Zugriffsart.LESEN, a.zugriffsart());
@@ -241,6 +241,8 @@ class SqlAbfrageKatalogTest {
         sm.findeVerwaisteDateinamenZuBand(2, List.of("a.jpg"));
         sm.findeNichtGemappteDateinamenZuBand(2, List.of("a.jpg"));
         SeitenOCRRepository so = new SeitenOCRRepository();
+        // ORD-SEC-02c.6i: ein identischer Kandidat, damit auch der Datensatz nach SeitenOCRID gelesen wird
+        treiber.antwort(LeseAbfrage.SEITENOCR_DATEINAMEN_ZU_BAND.sql(), java.util.Map.of("SeitenOCRID", 7, "Dateiname", " A.JPG"));
         so.findByBandIdAndDateiname(2, "a.jpg");
         so.existsByBandIdAndDateiname(2, "a.jpg");
         so.sucheOcrText(2, "Post", "enthält", 0, 50);
@@ -522,7 +524,7 @@ class SqlAbfrageKatalogTest {
     @Test
     void gemeinsamerTextindexIstVollstaendigEindeutigUndUnveraenderlich() {
         java.util.Map<String, RegistrierteAbfrage> index = K.textindex();
-        assertEquals(44 + 2 + 1 + OcrGebietssuche.MAX_SUCHWOERTER /* ORD-SEC-02b.1: MAX_BILDINDEX entfallen */, index.size());
+        assertEquals(45 + 2 + 1 + OcrGebietssuche.MAX_SUCHWOERTER /* ORD-SEC-02b.1: MAX_BILDINDEX entfallen; ORD-SEC-02c.6i: +SEITENOCR.NACH_ID */, index.size());
         index.forEach((text, a) -> assertEquals(text, a.sql()));
         assertEquals(index.size(), K.alle().stream().map(RegistrierteAbfrage::kennung).distinct().count());
         assertEquals(new java.util.HashSet<>(index.values()), new java.util.HashSet<>(K.alle()));

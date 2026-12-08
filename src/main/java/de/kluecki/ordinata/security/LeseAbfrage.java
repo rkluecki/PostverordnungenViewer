@@ -540,12 +540,11 @@ public enum LeseAbfrage {
             WHERE BandID = ?
             """),
 
-    /** SeitenMappingRepository#findLogischeSeiteByBandIdAndDateiname */
-    SEITENMAPPING_LOGISCHE_SEITE_NACH_DATEINAME("SEITENMAPPING.LOGISCHE_SEITE_NACH_DATEINAME", List.of(GANZZAHL, TEXT), """
-        SELECT LogischeSeite
+    /** SeitenMappingRepository#findLogischeSeiteByBandIdAndDateiname (ORD-SEC-02c.6i: Identitaet in Java) */
+    SEITENMAPPING_LOGISCHE_SEITEN_ZU_BAND("SEITENMAPPING.LOGISCHE_SEITEN_ZU_BAND", List.of(GANZZAHL), """
+        SELECT MappingID, Dateiname, LogischeSeite
         FROM SeitenMapping
         WHERE BandID = ?
-          AND Dateiname = ?
         """),
 
     /** SeitenMappingRepository#findDateinameByBandIdAndLogischeSeite */
@@ -563,8 +562,15 @@ public enum LeseAbfrage {
             WHERE BandID = ?
             """),
 
-    /** SeitenOCRRepository#findByBandIdAndDateiname */
-    SEITENOCR_NACH_DATEINAME("SEITENOCR.NACH_DATEINAME", List.of(GANZZAHL, TEXT), """
+    /** SeitenOCRRepository#findByBandIdAndDateiname: Kandidaten, Identitaet in Java (ORD-SEC-02c.6i) */
+    SEITENOCR_DATEINAMEN_ZU_BAND("SEITENOCR.DATEINAMEN_ZU_BAND", List.of(GANZZAHL), """
+            SELECT SeitenOCRID, Dateiname
+            FROM dbo.SeitenOCR
+            WHERE BandID = ?
+            """),
+
+    /** SeitenOCRRepository#findByBandIdAndDateiname: Datensatz der identischen Zeile (ORD-SEC-02c.6i) */
+    SEITENOCR_NACH_ID("SEITENOCR.NACH_ID", List.of(GANZZAHL), """
                 SELECT
                     SeitenOCRID,
                     BandID,
@@ -581,8 +587,7 @@ public enum LeseAbfrage {
                     KorrigiertAm,
                     GeprueftAm
                 FROM dbo.SeitenOCR
-                WHERE BandID = ?
-                  AND Dateiname = ?
+                WHERE SeitenOCRID = ?
                 """),
 
     /** SeitenOCRRepository#existsByBandIdAndDateiname */

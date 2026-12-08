@@ -367,6 +367,9 @@ class SchreibbetriebTest {
 
         // E7: Original ersetzen erhaelt die Korrektur und kennzeichnet sie
         f.zeilen.put("UPDATE dbo.SeitenOCR", List.of(Map.of("Gekennzeichnet", 1)));
+        f.zeilen.put(OCR_KOLLATION, List.of(ocrZeile(5, "a.jpg")));
+        bestand(f, List.of(mapping(2, "a.jpg", 2)), List.of(mapping(2, "a.jpg", 2)),
+                List.of(ocrZeile(5, "a.jpg")), List.of(ocrZeile(5, "a.jpg")));
         SeitenOCR neu = new SeitenOCR();
         neu.setBandID(1);
         neu.setDateiname("a.jpg");
@@ -376,6 +379,197 @@ class SchreibbetriebTest {
                 && s.contains("OCRKorrekturStatus = CASE") && !s.contains("OCRTextKorrigiert = ")),
                 "OCRTextKorrigiert wird nie ueberschrieben");
         assertFalse(k.schreibjournal().istGesperrt());
+    }
+
+    // ------------------------------------------------------------------ ORD-SEC-02c.6f/6h: BildIndex beim TXT-Import
+
+    private static final String GESPERRT = " WITH (UPDLOCK, HOLDLOCK) WHERE ";
+    /** Alle Mapping-Zeilen des Bandes (Identitaetspruefung in Java). */
+    private static final String MAPPING_BAND = "SELECT MappingID, Dateiname, BildIndex, LogischeSeite FROM dbo.SeitenMapping" + GESPERRT
+            + "BandID = ?";
+    /** Von der Datenbank (Kollation) als gleichnamig behandelte Mapping-Zeilen. */
+    private static final String MAPPING_KOLLATION = "SELECT MappingID, Dateiname FROM dbo.SeitenMapping" + GESPERRT
+            + "BandID = ? AND Dateiname = ?";
+    private static final String OCR_KOLLATION = "SELECT SeitenOCRID, Dateiname FROM dbo.SeitenOCR" + GESPERRT
+            + "BandID = ? AND Dateiname = ?";
+    private static final String OCR_BAND = "SELECT SeitenOCRID, Dateiname FROM dbo.SeitenOCR" + GESPERRT + "BandID = ?";
+
+    private static SeitenOCR txtSeite(String dateiname, int bildIndexAusOberflaeche) {
+        SeitenOCR o = new SeitenOCR();
+        o.setBandID(1);
+        o.setBildIndex(bildIndexAusOberflaeche);
+        o.setDateiname(dateiname);
+        o.setLogischeSeite("1");
+        o.setOcrText("Text");
+        o.setOcrQuelle("Extern");
+        o.setOcrFormat("TXT");
+        return o;
+    }
+
+    /** Zeile mit fester Spaltenreihenfolge (die Attrappe liest Spalten auch ueber ihre Position). */
+    private static Map<String, Object> zeile(Object... namenUndWerte) {
+        Map<String, Object> z = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < namenUndWerte.length; i += 2) {
+            z.put((String) namenUndWerte[i], namenUndWerte[i + 1]);
+        }
+        return z;
+    }
+
+    private static Map<String, Object> mapping(int id, String dateiname, Integer bildIndex) {
+        return zeile("MappingID", id, "Dateiname", dateiname, "BildIndex", bildIndex, "LogischeSeite",
+                bildIndex == null ? null : "L" + bildIndex);
+    }
+
+    private static Map<String, Object> ocrZeile(int id, String dateiname) {
+        return zeile("SeitenOCRID", id, "Dateiname", dateiname);
+    }
+
+    /** Setzt Band- und Kollationsantwort fuer Mapping und OCR (Kollationsantwort ohne BildIndex-Spalte). */
+    private static void bestand(SchreibFake f, List<Map<String, Object>> mappingBand, List<Map<String, Object>> mappingKollation,
+                                List<Map<String, Object>> ocrBand, List<Map<String, Object>> ocrKollation) {
+        f.zeilen.put(MAPPING_BAND, mappingBand);
+        f.zeilen.put(MAPPING_KOLLATION, mappingKollation.stream()
+                .map(m -> zeile("MappingID", m.get("MappingID"), "Dateiname", m.get("Dateiname"))).toList());
+        f.zeilen.put(OCR_BAND, ocrBand);
+        f.zeilen.put(OCR_KOLLATION, ocrKollation);
+    }
+
+    /** Schreibattrappe, deren Band (QuelleID 1) fuer {@code sichereBand} vorhanden ist. */
+    private static SchreibFake ocrFake() {
+        SchreibFake f = SchreibFake.gueltig(SCHREIBER, 1, 0);
+        f.zeilen.put("SELECT COUNT(*) FROM dbo.Quelle", List.of(Map.of("Anzahl", 1)));
+        // Reihenfolge: die laengere Kollationsabfrage vor der Bandabfrage (Praefixvergleich der Attrappe)
+        bestand(f, List.of(), List.of(), List.of(), List.of());
+        f.zeilen.remove(OCR_BAND);
+        f.zeilen.put(OCR_BAND, List.of());
+        return f;
+    }
+
+    private static String letzteAusfuehrung(SchreibFake f, String praefix) {
+        return f.ausfuehrungen.stream().filter(s -> s.startsWith(praefix)).reduce((a, b) -> b).orElseThrow();
+    }
+
+    @Test
+    void txtImportUebernimmtBildIndexAusMappingFuerErsteUndWeitereSeitenSowieVorhandeneOcr() throws Exception {
+        SchreibFake f = ocrFake();
+        SicherheitsKontext k = starteKorrektur(f, "OCR_IMPORT,OCR_ORIGINAL_ERSETZEN");
+        SeitenOCRRepository repo = new SeitenOCRRepository();
+        List<Map<String, Object>> band = List.of(mapping(1, "s1.jpg", 1), mapping(3, "s3.jpg", 3));
+
+        // erste Bildseite: Oberflaeche liefert 0 (Listenindex), gespeichert wird Mapping-Index 1
+        bestand(f, band, List.of(band.get(0)), List.of(), List.of());
+        assertEquals(SeitenOCRRepository.ImportErgebnis.NEU, repo.importiereTxt(txtSeite("s1.jpg", 0)));
+        // ORD-SEC-02c.6i: logische Seite aus derselben Mapping-Zeile ('L1'), nicht aus der Oberflaeche ('1')
+        assertEquals("INSERT INTO dbo.SeitenOCR [1, 1, s1.jpg, L1, Text, Extern, TXT]",
+                letzteAusfuehrung(f, "INSERT INTO dbo.SeitenOCR"));
+
+        // weitere Bildseite: Oberflaeche 2, Mapping 3
+        bestand(f, band, List.of(band.get(1)), List.of(), List.of());
+        repo.importiereTxt(txtSeite("s3.jpg", 2));
+        assertTrue(letzteAusfuehrung(f, "INSERT INTO dbo.SeitenOCR").startsWith("INSERT INTO dbo.SeitenOCR [1, 3, s3.jpg"));
+
+        // vorhandener OCR-Datensatz (identisch nach der Normalisierungsregel, z. B. 'S3.JPG' mit altem Index):
+        // Aktualisierung setzt den Mapping-Index und adressiert die Zeile ueber ihre SeitenOCRID
+        bestand(f, band, List.of(band.get(1)), List.of(ocrZeile(10, "S3.JPG")), List.of(ocrZeile(10, "S3.JPG")));
+        f.zeilen.put("SELECT OCRText FROM dbo.SeitenOCR", List.of(zeile("OCRText", "Original")));
+        assertEquals(SeitenOCRRepository.ImportErgebnis.ORIGINAL_BEHALTEN, repo.importiereTxt(txtSeite("s3.jpg", 2)));
+        assertTrue(letzteAusfuehrung(f, "UPDATE dbo.SeitenOCR").matches("UPDATE dbo\\.SeitenOCR \\[3, L3, .*, 10\\]"),
+                letzteAusfuehrung(f, "UPDATE dbo.SeitenOCR"));
+        assertTrue(f.sqlTexte.stream().anyMatch(s -> s.contains("UPDATE dbo.SeitenOCR") && s.contains("WHERE SeitenOCRID = ?")
+                && !s.contains("Dateiname = ?")), "Aktualisierung nur ueber SeitenOCRID");
+
+        // Originalersetzung: ebenfalls Mapping-Index, Vorher-Wert und Aenderung nur fuer SeitenOCRID 10
+        f.zeilen.put("UPDATE dbo.SeitenOCR", List.of(Map.of("Gekennzeichnet", 0)));
+        int vorher = f.sqlTexte.size();
+        assertFalse(repo.ersetzeOriginalOcr(txtSeite("s3.jpg", 2)));
+        List<String> neu = f.sqlTexte.subList(vorher, f.sqlTexte.size());
+        assertTrue(neu.stream().anyMatch(s -> s.startsWith(MAPPING_BAND)), "Originalersetzung liest den Mapping-Index");
+        assertTrue(neu.stream().anyMatch(s -> s.equals("SELECT * FROM dbo.SeitenOCR" + GESPERRT + "SeitenOCRID = ?")),
+                "Vorher-Wert nur fuer die identische Zeile");
+        assertTrue(neu.stream().anyMatch(s -> s.contains("OCRKorrekturStatus = CASE") && s.contains("WHERE SeitenOCRID = ?")
+                && !s.contains("Dateiname = ?")), "Aenderung nur ueber SeitenOCRID");
+        assertTrue(f.ereignisse.contains("commit"));
+        assertFalse(k.schreibjournal().istGesperrt());
+    }
+
+    @Test
+    void txtImportOhneEindeutigesMappingBrichtOhneDatenaenderungAb() throws Exception {
+        SchreibFake f = ocrFake();
+        SicherheitsKontext k = starteKorrektur(f, "OCR_IMPORT,OCR_ORIGINAL_ERSETZEN");
+        SeitenOCRRepository repo = new SeitenOCRRepository();
+        Map<String, List<List<Map<String, Object>>>> faelle = new java.util.LinkedHashMap<>();
+        faelle.put("keinen Eintrag", List.of(List.of(mapping(2, "andere.jpg", 2)), List.of()));
+        faelle.put("mehrdeutige Zuordnung", List.of(List.of(mapping(1, "s1.jpg", 1), mapping(2, " S1.jpg", 2)),
+                List.of(mapping(1, "s1.jpg", 1))));
+        faelle.put("keinen gueltigen BildIndex", List.of(List.of(mapping(1, "s1.jpg", null)), List.of(mapping(1, "s1.jpg", null))));
+
+        for (Map.Entry<String, List<List<Map<String, Object>>>> fall : faelle.entrySet()) {
+            bestand(f, fall.getValue().get(0), fall.getValue().get(1), List.of(ocrZeile(10, "s1.jpg")),
+                    List.of(ocrZeile(10, "s1.jpg")));
+            for (boolean ersetzen : new boolean[]{false, true}) {
+                pruefeAbbruchOhneAenderung(f, repo, "s1.jpg", ersetzen, fall.getKey());
+            }
+        }
+        assertFalse(k.schreibjournal().istGesperrt(), "Ablehnung sperrt das Journal nicht");
+    }
+
+    /**
+     * ORD-SEC-02c.6h: genau ein kollationsgleicher, aber nicht identischer Treffer ('strasse.jpg' fuer
+     * 'straße.jpg') wird weder im Mapping noch bei der OCR-Zeile akzeptiert, auch nicht bei der
+     * Originalersetzung; es wird nichts geschrieben und kein fremder Datensatz gesichert oder geaendert.
+     */
+    @Test
+    void kollationsgleicherFremdtrefferWirdBeiImportUndOriginalersetzungAbgewiesen() throws Exception {
+        SchreibFake f = ocrFake();
+        SicherheitsKontext k = starteKorrektur(f, "OCR_IMPORT,OCR_ORIGINAL_ERSETZEN");
+        SeitenOCRRepository repo = new SeitenOCRRepository();
+        String datei = "straße.jpg";
+
+        // a) Mapping: einziger Datenbanktreffer ist eine fremde Datei
+        bestand(f, List.of(mapping(5, "strasse.jpg", 5)), List.of(mapping(5, "strasse.jpg", 5)), List.of(), List.of());
+        for (boolean ersetzen : new boolean[]{false, true}) {
+            pruefeAbbruchOhneAenderung(f, repo, datei, ersetzen, "kollationsgleich, nicht identisch");
+        }
+
+        // b) OCR-Zeile: Mapping identisch, einziger OCR-Treffer der Datenbank ist eine fremde Datei
+        bestand(f, List.of(mapping(4, datei, 4)), List.of(mapping(4, datei, 4)),
+                List.of(ocrZeile(20, "strasse.jpg")), List.of(ocrZeile(20, "strasse.jpg")));
+        f.zeilen.put("SELECT OCRText FROM dbo.SeitenOCR", List.of(zeile("OCRText", "fremdes Original")));
+        for (boolean ersetzen : new boolean[]{false, true}) {
+            int vorher = f.sqlTexte.size();
+            pruefeAbbruchOhneAenderung(f, repo, datei, ersetzen, "kollationsgleich, nicht identisch");
+            List<String> neu = f.sqlTexte.subList(vorher, f.sqlTexte.size());
+            assertTrue(neu.stream().noneMatch(s -> s.startsWith("SELECT * FROM dbo.SeitenOCR")
+                    || s.contains("UPDATE dbo.SeitenOCR") || s.contains("INSERT INTO dbo.SeitenOCR")), neu.toString());
+        }
+        assertFalse(Files.readString(k.schreibjournal().aktuelleDatei()).contains("fremdes Original"),
+                "kein Vorher-Wert des fremden Datensatzes");
+        assertFalse(k.schreibjournal().istGesperrt(), "Ablehnung sperrt das Journal nicht");
+    }
+
+    private static void pruefeAbbruchOhneAenderung(SchreibFake f, SeitenOCRRepository repo, String datei, boolean ersetzen,
+                                                   String erwartet) {
+        f.ausfuehrungen.clear();
+        f.ereignisse.clear();
+        SchreibFehler sf = assertThrows(SchreibFehler.class, () -> {
+            if (ersetzen) {
+                repo.ersetzeOriginalOcr(txtSeite(datei, 0));
+            } else {
+                repo.importiereTxt(txtSeite(datei, 0));
+            }
+        });
+        assertTrue(sf.getMessage().contains(erwartet) && sf.getMessage().contains("nichts gespeichert"), sf.getMessage());
+        assertTrue(f.ausfuehrungen.isEmpty(), "keine Aenderung: " + f.ausfuehrungen);
+        assertTrue(f.ereignisse.contains("rollback") && !f.ereignisse.contains("commit"), f.ereignisse.toString());
+    }
+
+    @Test
+    void downloadImportBehaeltUebergebenenBildIndexUnveraendert() throws Exception {
+        SchreibFake f = ocrFake();
+        starteKorrektur(f, "OCR_IMPORT");
+        new SeitenOCRRepository().insertOrUpdate(txtSeite("d.jpg", 7));
+        assertTrue(letzteAusfuehrung(f, "INSERT INTO dbo.SeitenOCR").startsWith("INSERT INTO dbo.SeitenOCR [1, 7, d.jpg"));
+        assertTrue(f.sqlTexte.stream().noneMatch(s -> s.contains("dbo.SeitenMapping")), "Downloadpfad unveraendert");
     }
 
     @Test

@@ -209,27 +209,38 @@ public class SeitenMappingRepository {
         });
     }
 
+    /**
+     * ORD-SEC-02c.6i: Logische Seite der identischen Mapping-Zeile ({@link #identischeZeilen}); ohne oder
+     * bei mehrdeutiger Zuordnung null.
+     */
     public String findLogischeSeiteByBandIdAndDateiname(int bandId, String dateiname) {
 
-        String sql = LeseAbfrage.SEITENMAPPING_LOGISCHE_SEITE_NACH_DATEINAME.sql();
+        if (dateiname == null || dateiname.isBlank()) {
+            return null;
+        }
+
+        String sql = LeseAbfrage.SEITENMAPPING_LOGISCHE_SEITEN_ZU_BAND.sql();
+        List<String[]> zeilen = new ArrayList<>();
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
 
             stmt.setInt(1, bandId);
-            stmt.setString(2, dateiname);
 
             try (ResultSet rs = stmt.executeQuery()) {
-                if (rs.next()) {
-                    return rs.getString("LogischeSeite");
+                while (rs.next()) {
+                    zeilen.add(new String[]{rs.getString("MappingID"), rs.getString("Dateiname"),
+                            rs.getString("LogischeSeite")});
                 }
             }
 
         } catch (Exception e) {
             e.printStackTrace();
+            return null;
         }
 
-        return null;
+        List<String[]> treffer = identischeZeilen(zeilen, dateiname);
+        return treffer.size() == 1 ? treffer.get(0)[2] : null;
     }
 
     public String findDateinameByBandIdAndLogischeSeite(int bandId, String logischeSeite) {
@@ -460,6 +471,26 @@ public class SeitenMappingRepository {
     public static String schluessel(String dateiname) {
         return java.text.Normalizer.normalize(dateiname, java.text.Normalizer.Form.NFC).strip()
                 .toLowerCase(java.util.Locale.ROOT);
+    }
+
+    /**
+     * ORD-SEC-02c.6i: einzige Identitaetspruefung fuer Dateinamen im TXT-OCR-Ablauf, gemeinsam fuer
+     * Lese- und Schreibpfade (Anzeige, Import-/Ersetzungsentscheidung, logische Seite, TXT-Import,
+     * Originalersetzung): die Zeilen, deren zweite Spalte nach {@link #schluessel} mit {@code dateiname}
+     * uebereinstimmt, unabhaengig von der Spaltenkollation. Ein leerer Name stimmt nie ueberein.
+     */
+    public static List<String[]> identischeZeilen(List<String[]> zeilen, String dateiname) {
+        List<String[]> treffer = new ArrayList<>();
+        if (dateiname == null || dateiname.isBlank()) {
+            return treffer;
+        }
+        String ziel = schluessel(dateiname);
+        for (String[] z : zeilen) {
+            if (z[1] != null && schluessel(z[1]).equals(ziel)) {
+                treffer.add(z);
+            }
+        }
+        return treffer;
     }
 
     /** Normalisierte, eindeutige Dateiliste; doppelte Namen fuehren zur Ablehnung. */

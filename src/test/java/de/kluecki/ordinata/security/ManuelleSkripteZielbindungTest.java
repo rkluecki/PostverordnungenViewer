@@ -32,9 +32,13 @@ class ManuelleSkripteZielbindungTest {
         assertTrue(noexec >= 0 && noexec < nullPruefung, "NOEXEC-Schutz zuerst");
         assertTrue(nullPruefung < throwNull && throwNull < vergleich && vergleich < ersteAenderung,
                 "fehlende Ist-Werte und Abweichungen vor der ersten Aenderung abgewiesen");
-        assertTrue(s.contains("@istGuid uniqueidentifier   = (SELECT database_guid FROM sys.database_recovery_status"));
-        assertTrue(s.contains("@istErstellt datetime       = (SELECT create_date FROM sys.databases"));
-        assertFalse(s.contains(") <> @zielGuid"), "kein NULL-durchlaessiger Direktvergleich mehr");
+        // ORD-SEC-02c.6f.1: unabhaengig von Spaltenausrichtung und Anzahl der Leerzeichen
+        String n = s.replaceAll("\\s+", " ");
+        assertTrue(n.contains("DECLARE @istGuid uniqueidentifier = (SELECT database_guid FROM sys.database_recovery_status"
+                + " WHERE database_id = DB_ID());"), "GUID-Ist-Wert aus sys.database_recovery_status der aktuellen DB");
+        assertTrue(n.contains("DECLARE @istErstellt datetime = (SELECT create_date FROM sys.databases"
+                + " WHERE database_id = DB_ID());"), "Erstellungszeitpunkt aus sys.databases der aktuellen DB");
+        assertFalse(n.contains(") <> @zielGuid"), "kein NULL-durchlaessiger Direktvergleich mehr");
     }
 
     @Test

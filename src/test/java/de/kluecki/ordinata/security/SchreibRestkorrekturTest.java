@@ -791,6 +791,25 @@ class SchreibRestkorrekturTest {
                 "innere Leerzeichen bleiben");
     }
 
+    /** ORD-SEC-02c.6i: gemeinsame Identitaetspruefung der Lese- und Schreibpfade des TXT-OCR-Ablaufs. */
+    @Test
+    void identischeZeilenFolgenDerEinzigenNormalisierungsregel() {
+        List<String[]> zeilen = List.of(new String[]{"1", "a.jpg"}, new String[]{"2", "B.JPG"},
+                new String[]{"3", "é.jpg"}, new String[]{"4", " c.jpg\t"}, new String[]{"5", "strasse.jpg"},
+                new String[]{"6", null}, new String[]{"7", "x.jpg"}, new String[]{"8", " X.JPG"});
+        java.util.function.Function<String, List<String>> ids = d -> SeitenMappingRepository.identischeZeilen(zeilen, d)
+                .stream().map(z -> z[0]).toList();
+        assertEquals(List.of("1"), ids.apply("a.jpg"), "identisch");
+        assertEquals(List.of("2"), ids.apply("b.jpg"), "Gross-/Kleinschreibung");
+        assertEquals(List.of("3"), ids.apply("é.jpg"), "Unicode NFC/NFD");
+        assertEquals(List.of("4"), ids.apply("c.jpg "), "Rand-Leerraum");
+        assertEquals(List.of(), ids.apply("straße.jpg"), "kollationsgleich, aber andere Datei");
+        assertEquals(List.of(), ids.apply("fehlt.jpg"), "fehlende Zuordnung");
+        assertEquals(List.of("7", "8"), ids.apply("x.jpg"), "mehrdeutige Zuordnung");
+        assertEquals(List.of(), ids.apply(" "), "leerer Name stimmt nie ueberein");
+        assertEquals(List.of(), ids.apply(null));
+    }
+
     @Test
     void k3_bestaetigteGeloeschteUndNeuindizierteZeilenSindIdentisch() throws Exception {
         SchreibFake f = zuordnungsFake(List.of(mz(11, "Bild_A.JPG", 5), mz(12, "  bild_b.jpg ", 6),

@@ -3087,20 +3087,21 @@ public class PostverordnungenApp extends Application {
                 SeitenOCR neuesOcr = new SeitenOCR();
 
                 neuesOcr.setBandID(bandId);
-                neuesOcr.setBildIndex(aktuellerBildIndex);
+                // ORD-SEC-02c.6f/6i: BildIndex und logische Seite nicht aus der Oberflaeche; das Repository
+                // uebernimmt beide in der Schreibtransaktion aus dem eindeutigen Mapping-Eintrag.
                 neuesOcr.setDateiname(dateiname);
-                neuesOcr.setLogischeSeite(
-                        ermittleLogischeSeiteZumAktuellenDateinamen()
-                );
                 neuesOcr.setOcrText(ocrText);
                 neuesOcr.setOcrQuelle("Extern");
                 neuesOcr.setOcrFormat("TXT");
 
-                SeitenOCR vorhandenesOcr =
-                        seitenOCRRepository.findByBandIdAndDateiname(
-                                bandId,
-                                dateiname
-                        );
+                // ORD-SEC-02c.6i: dieselbe Identitaetsregel wie Anzeige und Schreibpfad
+                SeitenOCR vorhandenesOcr;
+                try {
+                    vorhandenesOcr = seitenOCRRepository.findByBandIdAndDateiname(bandId, dateiname);
+                } catch (SeitenOCRRepository.MehrdeutigeZuordnung mehrdeutig) {
+                    showAlert("OCR-Import", mehrdeutig.getMessage() + "\n\nEs wurde nichts gespeichert.");
+                    return;
+                }
 
                 boolean originalOcrVorhanden =
                         vorhandenesOcr != null
@@ -3155,7 +3156,7 @@ public class PostverordnungenApp extends Application {
 
                     SeitenOCRRepository.ImportErgebnis importErgebnis;
                     try {
-                        importErgebnis = seitenOCRRepository.insertOrUpdate(neuesOcr);
+                        importErgebnis = seitenOCRRepository.importiereTxt(neuesOcr);
                     } catch (RuntimeException schreibfehler) {
                         SchreibfehlerAnzeige.zeige(null, "OCR-Import", schreibfehler);
                         aktualisiereOcrAnzeige();
@@ -4121,10 +4122,17 @@ public class PostverordnungenApp extends Application {
             return;
         }
 
-        SeitenOCR ocr = seitenOCRRepository.findByBandIdAndDateiname(
-                bandId,
-                dateiname
-        );
+        SeitenOCR ocr;
+        try {
+            ocr = seitenOCRRepository.findByBandIdAndDateiname(bandId, dateiname);
+        } catch (SeitenOCRRepository.MehrdeutigeZuordnung mehrdeutig) {
+            // ORD-SEC-02c.6i: keinen von mehreren Datensaetzen anzeigen oder zur Korrektur anbieten
+            txtOcrText.setPromptText(mehrdeutig.getMessage());
+            if (lblOcrInfo != null) {
+                lblOcrInfo.setText("OCR-Zuordnung mehrdeutig | " + dateiname);
+            }
+            return;
+        }
 
         aktuelleSeitenOCR = ocr;
 

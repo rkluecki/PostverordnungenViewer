@@ -11,6 +11,7 @@ import de.kluecki.db.model.SeitenOCRSuchtreffer;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -31,52 +32,90 @@ public class SeitenOCRRepository {
         return Math.min(limit, MAX_SUCH_LIMIT);
     }
 
+    /** ORD-SEC-02c.6i: Mehr als ein OCR-Datensatz des Bandes ist mit dem Dateinamen identisch. */
+    public static final class MehrdeutigeZuordnung extends IllegalStateException {
+        public MehrdeutigeZuordnung(String meldung) {
+            super(meldung);
+        }
+    }
+
+    /**
+     * ORD-SEC-02c.6i: OCR-Datensatz der Bilddatei nach der gemeinsamen Identitaetsregel
+     * ({@link SeitenMappingRepository#identischeZeilen}), dieselbe wie beim TXT-Import und bei der
+     * Originalersetzung; ein nur kollationsgleicher Datensatz einer anderen Datei wird nicht geliefert.
+     *
+     * @return der Datensatz oder null (keiner vorhanden, kein Dateiname, Lesefehler)
+     * @throws MehrdeutigeZuordnung wenn mehrere Datensaetze identisch sind
+     */
     public SeitenOCR findByBandIdAndDateiname(int bandId, String dateiname) {
 
-        String sql = LeseAbfrage.SEITENOCR_NACH_DATEINAME.sql();
+        if (dateiname == null || dateiname.isBlank()) {
+            return null;
+        }
 
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)) {
+        try (Connection conn = DatabaseConnection.getConnection()) {
 
-            stmt.setInt(1, bandId);
-            stmt.setString(2, dateiname);
-
-            try (ResultSet rs = stmt.executeQuery()) {
-
-                if (rs.next()) {
-                    SeitenOCR ocr = new SeitenOCR();
-
-                    ocr.setSeitenOCRID(rs.getInt("SeitenOCRID"));
-                    ocr.setBandID(rs.getInt("BandID"));
-                    ocr.setBildIndex(rs.getInt("BildIndex"));
-                    ocr.setDateiname(rs.getString("Dateiname"));
-                    ocr.setLogischeSeite(rs.getString("LogischeSeite"));
-                    ocr.setOcrText(rs.getString("OCRText"));
-                    ocr.setOcrTextKorrigiert(rs.getString("OCRTextKorrigiert"));
-                    ocr.setOcrKorrekturStatus(rs.getString("OCRKorrekturStatus"));
-                    ocr.setOcrQuelle(rs.getString("OCRQuelle"));
-                    ocr.setOcrFormat(rs.getString("OCRFormat"));
-
-                    if (rs.getTimestamp("ErstelltAm") != null) {
-                        ocr.setErstelltAm(rs.getTimestamp("ErstelltAm").toLocalDateTime());
+            List<String[]> kandidaten = new ArrayList<>();
+            try (PreparedStatement stmt = conn.prepareStatement(LeseAbfrage.SEITENOCR_DATEINAMEN_ZU_BAND.sql())) {
+                stmt.setInt(1, bandId);
+                try (ResultSet rs = stmt.executeQuery()) {
+                    while (rs.next()) {
+                        kandidaten.add(new String[]{String.valueOf(rs.getInt("SeitenOCRID")), rs.getString("Dateiname")});
                     }
+                }
+            }
+            List<String[]> treffer = SeitenMappingRepository.identischeZeilen(kandidaten, dateiname);
+            if (treffer.size() > 1) {
+                throw new MehrdeutigeZuordnung("Zur Bilddatei '" + dateiname + "' gibt es " + treffer.size()
+                        + " OCR-Datensaetze (mehrdeutige Zuordnung). Bitte bereinigen.");
+            }
+            if (treffer.isEmpty()) {
+                return null;
+            }
 
-                    if (rs.getTimestamp("GeaendertAm") != null) {
-                        ocr.setGeaendertAm(rs.getTimestamp("GeaendertAm").toLocalDateTime());
+            try (PreparedStatement stmt = conn.prepareStatement(LeseAbfrage.SEITENOCR_NACH_ID.sql())) {
+
+                stmt.setInt(1, Integer.parseInt(treffer.get(0)[0]));
+
+                try (ResultSet rs = stmt.executeQuery()) {
+
+                    if (rs.next()) {
+                        SeitenOCR ocr = new SeitenOCR();
+
+                        ocr.setSeitenOCRID(rs.getInt("SeitenOCRID"));
+                        ocr.setBandID(rs.getInt("BandID"));
+                        ocr.setBildIndex(rs.getInt("BildIndex"));
+                        ocr.setDateiname(rs.getString("Dateiname"));
+                        ocr.setLogischeSeite(rs.getString("LogischeSeite"));
+                        ocr.setOcrText(rs.getString("OCRText"));
+                        ocr.setOcrTextKorrigiert(rs.getString("OCRTextKorrigiert"));
+                        ocr.setOcrKorrekturStatus(rs.getString("OCRKorrekturStatus"));
+                        ocr.setOcrQuelle(rs.getString("OCRQuelle"));
+                        ocr.setOcrFormat(rs.getString("OCRFormat"));
+
+                        if (rs.getTimestamp("ErstelltAm") != null) {
+                            ocr.setErstelltAm(rs.getTimestamp("ErstelltAm").toLocalDateTime());
+                        }
+
+                        if (rs.getTimestamp("GeaendertAm") != null) {
+                            ocr.setGeaendertAm(rs.getTimestamp("GeaendertAm").toLocalDateTime());
+                        }
+
+                        if (rs.getTimestamp("KorrigiertAm") != null) {
+                            ocr.setKorrigiertAm(rs.getTimestamp("KorrigiertAm").toLocalDateTime());
+                        }
+
+                        if (rs.getTimestamp("GeprueftAm") != null) {
+                            ocr.setGeprueftAm(rs.getTimestamp("GeprueftAm").toLocalDateTime());
+                        }
+
+                        return ocr;
                     }
-
-                    if (rs.getTimestamp("KorrigiertAm") != null) {
-                        ocr.setKorrigiertAm(rs.getTimestamp("KorrigiertAm").toLocalDateTime());
-                    }
-
-                    if (rs.getTimestamp("GeprueftAm") != null) {
-                        ocr.setGeprueftAm(rs.getTimestamp("GeprueftAm").toLocalDateTime());
-                    }
-
-                    return ocr;
                 }
             }
 
+        } catch (MehrdeutigeZuordnung e) {
+            throw e;
         } catch (Exception e) {
             e.printStackTrace();
         }
@@ -795,6 +834,97 @@ public class SeitenOCRRepository {
      * Original-OCR und manuelle Korrekturen werden nie ueberschrieben.
      */
     public ImportErgebnis insertOrUpdate(SeitenOCR ocr) {
+        return uebernehme(ocr, false);
+    }
+
+    /**
+     * ORD-SEC-02c.6f: TXT-Import einer Seite. Der BildIndex wird ausschliesslich innerhalb der
+     * Schreibtransaktion aus dem eindeutigen Mapping-Eintrag (BandID, Dateiname) uebernommen, fuer
+     * Neuanlage und Aktualisierung, ebenso die logische Seite (ORD-SEC-02c.6i); uebergebene Werte werden
+     * ignoriert. Fehlt der Eintrag oder ist er mehrdeutig, wird ohne Datenaenderung abgebrochen.
+     */
+    public ImportErgebnis importiereTxt(SeitenOCR ocr) {
+        return uebernehme(ocr, true);
+    }
+
+    /**
+     * ORD-SEC-02c.6h: Zeilen des Bandes, deren Dateiname nach der einzigen Identitaetsregel
+     * ({@link SeitenMappingRepository#identischeZeilen}, ORD-SEC-02c.6i: dieselbe wie im Lesepfad) mit
+     * {@code dateiname} uebereinstimmt; die Pruefung erfolgt in Java, unabhaengig von der Spaltenkollation. Alle Zeilen des Bandes und alle von der
+     * Datenbank als gleich behandelten Zeilen sind bis Transaktionsende gesperrt. Ein kollationsgleicher,
+     * aber nicht identischer Treffer oder mehr als eine identische Zeile fuehrt zum Abbruch (Rollback).
+     *
+     * @param spalten erste Spalte = Datensatzschluessel, zweite = Dateiname, weitere beliebig
+     * @return hoechstens eine Zeile
+     */
+    static List<String[]> identischeZeilen(Schreibvorgang v, String tabelle, List<String> spalten, int bandId,
+                                           String dateiname) throws SQLException {
+        if (dateiname == null || dateiname.isBlank()) {
+            throw new Schreibvorgang.FachlicheAblehnung("Es ist kein Dateiname angegeben; es wurde nichts gespeichert.");
+        }
+        List<String[]> identisch = SeitenMappingRepository.identischeZeilen(
+                v.leseAlleGesperrt(tabelle, spalten, "BandID = ?", bandId), dateiname);
+        java.util.Set<String> identischeIds = new java.util.HashSet<>();
+        for (String[] z : identisch) {
+            identischeIds.add(z[0]);
+        }
+        for (String[] k : v.leseAlleGesperrt(tabelle, spalten.subList(0, 2), "BandID = ? AND Dateiname = ?",
+                bandId, dateiname)) {
+            if (!identischeIds.contains(k[0])) {
+                throw new Schreibvorgang.FachlicheAblehnung("Der Eintrag '" + k[1] + "' in " + tabelle
+                        + " wird von der Datenbank als gleichnamig mit '" + dateiname + "' behandelt, bezeichnet aber "
+                        + "nicht dieselbe Datei (kollationsgleich, nicht identisch). Bitte manuell klaeren; "
+                        + "es wurde nichts gespeichert.");
+            }
+        }
+        if (identisch.size() > 1) {
+            throw new Schreibvorgang.FachlicheAblehnung("Die Bilddatei '" + dateiname + "' ist in " + tabelle
+                    + " des Bandes " + identisch.size() + "-mal eingetragen (mehrdeutige Zuordnung). Bitte bereinigen; "
+                    + "es wurde nichts gespeichert.");
+        }
+        return identisch;
+    }
+
+    /** BildIndex und logische Seite aus genau einer identischen Mapping-Zeile (ORD-SEC-02c.6i). */
+    record MappingSeite(int bildIndex, String logischeSeite) {
+    }
+
+    /**
+     * ORD-SEC-02c.6f/6h/6i: BildIndex und logische Seite der Seite aus derselben Mapping-Zeile (gesperrt
+     * bis Transaktionsende). Genau ein identischer Eintrag mit gesetztem BildIndex ist erforderlich, sonst
+     * fachliche Ablehnung (Rollback).
+     */
+    static MappingSeite seiteAusMapping(Schreibvorgang v, int bandId, String dateiname) throws SQLException {
+        List<String[]> treffer = identischeZeilen(v, "dbo.SeitenMapping",
+                List.of("MappingID", "Dateiname", "BildIndex", "LogischeSeite"), bandId, dateiname);
+        if (treffer.isEmpty()) {
+            throw new Schreibvorgang.FachlicheAblehnung("Fuer die Bilddatei '" + dateiname
+                    + "' gibt es im Seitenmapping des Bandes keinen Eintrag. Bitte zuerst das Mapping ergaenzen; "
+                    + "es wurde nichts gespeichert.");
+        }
+        String wert = treffer.get(0)[2];
+        int bildIndex;
+        try {
+            bildIndex = wert == null ? 0 : Integer.parseInt(wert.trim());
+        } catch (NumberFormatException e) {
+            bildIndex = 0;
+        }
+        if (bildIndex <= 0) {
+            throw new Schreibvorgang.FachlicheAblehnung("Der Mapping-Eintrag der Bilddatei '" + dateiname
+                    + "' hat keinen gueltigen BildIndex. Bitte das Mapping pruefen; es wurde nichts gespeichert.");
+        }
+        return new MappingSeite(bildIndex, treffer.get(0)[3]);
+    }
+
+    /**
+     * ORD-SEC-02c.6h: SeitenOCRID der identischen OCR-Zeile (oder null), siehe {@link #identischeZeilen}.
+     */
+    static Integer identischeOcrId(Schreibvorgang v, int bandId, String dateiname) throws SQLException {
+        List<String[]> z = identischeZeilen(v, "dbo.SeitenOCR", List.of("SeitenOCRID", "Dateiname"), bandId, dateiname);
+        return z.isEmpty() ? null : Integer.valueOf(z.get(0)[0].trim());
+    }
+
+    private ImportErgebnis uebernehme(SeitenOCR ocr, boolean indexAusMapping) {
         de.kluecki.ordinata.security.Schreibschutz.pruefe(
                 de.kluecki.ordinata.security.Schreibeinstieg.OCR_IMPORT);
 
@@ -819,6 +949,9 @@ public class SeitenOCRRepository {
                 WHERE BandID = ?
                   AND Dateiname = ?
                 """;
+        // ORD-SEC-02c.6h: gleiche Aenderung, adressiert ueber die SeitenOCRID (TXT-Import)
+        String sqlUpdateNachId = sqlUpdate.substring(0, sqlUpdate.indexOf("WHERE BandID = ?"))
+                + "WHERE SeitenOCRID = ?\n";
         String sqlInsert = """
                 INSERT INTO dbo.SeitenOCR
                 (BandID, BildIndex, Dateiname, LogischeSeite, OCRText, OCRQuelle, OCRFormat)
@@ -829,37 +962,51 @@ public class SeitenOCRRepository {
                 "OCR Band " + ocr.getBandID() + " Datei " + ocr.getDateiname() + " (" + ocr.getOcrFormat() + ")", v -> {
             Connection conn = v.verbindung();
             v.sichereBand(ocr.getBandID());
-            Schreibvorgang.Gelesen bestand = v.leseGesperrt("dbo.SeitenOCR", "OCRText",
-                    "BandID = ? AND Dateiname = ?", ocr.getBandID(), ocr.getDateiname());
+            // ORD-SEC-02c.6i: TXT-Import uebernimmt BildIndex und logische Seite aus derselben Mapping-Zeile
+            MappingSeite seite = indexAusMapping ? seiteAusMapping(v, ocr.getBandID(), ocr.getDateiname()) : null;
+            int bildIndex = seite != null ? seite.bildIndex() : ocr.getBildIndex();
+            String logischeSeite = seite != null ? seite.logischeSeite() : ocr.getLogischeSeite();
+            // ORD-SEC-02c.6h: TXT-Import adressiert die OCR-Zeile nur ueber die identische SeitenOCRID
+            Integer ocrId = indexAusMapping ? identischeOcrId(v, ocr.getBandID(), ocr.getDateiname()) : null;
+            Schreibvorgang.Gelesen bestand = !indexAusMapping
+                    ? v.leseGesperrt("dbo.SeitenOCR", "OCRText",
+                            "BandID = ? AND Dateiname = ?", ocr.getBandID(), ocr.getDateiname())
+                    : ocrId == null
+                            ? new Schreibvorgang.Gelesen(false, null)
+                            : v.leseGesperrt("dbo.SeitenOCR", "OCRText", "SeitenOCRID = ?", ocrId);
             boolean vorhanden = bestand.vorhanden();
             boolean textVorhanden = bestand.wert() != null && !bestand.wert().isBlank();
             if (!vorhanden) {
                 try (PreparedStatement stmt = conn.prepareStatement(sqlInsert)) {
                     stmt.setInt(1, ocr.getBandID());
-                    stmt.setInt(2, ocr.getBildIndex());
+                    stmt.setInt(2, bildIndex);
                     stmt.setString(3, ocr.getDateiname());
-                    stmt.setString(4, ocr.getLogischeSeite());
+                    stmt.setString(4, logischeSeite);
                     stmt.setString(5, ocr.getOcrText());
                     stmt.setString(6, ocr.getOcrQuelle());
                     stmt.setString(7, ocr.getOcrFormat());
                     Schreibvorgang.erwarte(stmt.executeUpdate(), 1, "OCR-Seite anlegen");
                 }
-                v.detail("NEU, Zeichen " + laenge(ocr.getOcrText()));
+                v.detail("NEU, BildIndex " + bildIndex + ", Zeichen " + laenge(ocr.getOcrText()));
                 return ImportErgebnis.NEU;
             }
-            try (PreparedStatement stmt = conn.prepareStatement(sqlUpdate)) {
+            try (PreparedStatement stmt = conn.prepareStatement(indexAusMapping ? sqlUpdateNachId : sqlUpdate)) {
                 int i = 1;
-                stmt.setInt(i++, ocr.getBildIndex());
-                stmt.setString(i++, ocr.getLogischeSeite());
+                stmt.setInt(i++, bildIndex);
+                stmt.setString(i++, logischeSeite);
                 stmt.setString(i++, ocr.getOcrText());
                 stmt.setString(i++, ocr.getOcrQuelle());
                 stmt.setString(i++, ocr.getOcrFormat());
-                stmt.setInt(i++, ocr.getBandID());
-                stmt.setString(i, ocr.getDateiname());
+                if (indexAusMapping) {
+                    stmt.setInt(i, ocrId);
+                } else {
+                    stmt.setInt(i++, ocr.getBandID());
+                    stmt.setString(i, ocr.getDateiname());
+                }
                 Schreibvorgang.erwarte(stmt.executeUpdate(), 1, "OCR-Seite aktualisieren");
             }
             ImportErgebnis ergebnis = textVorhanden ? ImportErgebnis.ORIGINAL_BEHALTEN : ImportErgebnis.ERGAENZT;
-            v.detail(ergebnis + ", Zeichen " + laenge(ocr.getOcrText()));
+            v.detail(ergebnis + ", BildIndex " + bildIndex + ", Zeichen " + laenge(ocr.getOcrText()));
             return ergebnis;
         });
     }
@@ -871,7 +1018,9 @@ public class SeitenOCRRepository {
     /**
      * Ersetzt das Original-OCR einer Seite (R3). ORD-SEC-02b (E7): Eine vorhandene manuelle
      * Korrektur bleibt erhalten und wird als ueberpruefungsbeduerftig gekennzeichnet
-     * ({@link #STATUS_PRUEFEN}). Vorher-Werte stehen im Schreibjournal.
+     * ({@link #STATUS_PRUEFEN}). Vorher-Werte stehen im Schreibjournal. ORD-SEC-02c.6f/6i: BildIndex
+     * und logische Seite werden ausschliesslich aus dem eindeutigen Mapping-Eintrag uebernommen; fehlt
+     * er oder ist er mehrdeutig, wird ohne Datenaenderung abgebrochen.
      *
      * @return true, wenn eine vorhandene Korrektur gekennzeichnet wurde
      */
@@ -894,24 +1043,29 @@ public class SeitenOCRRepository {
                 GeaendertAm = SYSUTCDATETIME()
             OUTPUT CASE WHEN INSERTED.OCRTextKorrigiert IS NOT NULL
                          AND LTRIM(RTRIM(INSERTED.OCRTextKorrigiert)) <> '' THEN 1 ELSE 0 END
-            WHERE BandID = ?
-              AND Dateiname = ?
+            WHERE SeitenOCRID = ?
             """;
 
         return Schreibvorgang.ausfuehren(Schreibeinstieg.OCR_ORIGINAL_ERSETZEN,
                 "Original-OCR ersetzen Band " + ocr.getBandID() + " Datei " + ocr.getDateiname(), v -> {
-            v.vorher("dbo.SeitenOCR", "BandID = ? AND Dateiname = ?", ocr.getBandID(), ocr.getDateiname());
+            MappingSeite seite = seiteAusMapping(v, ocr.getBandID(), ocr.getDateiname());
+            // ORD-SEC-02c.6h: nur die identische OCR-Zeile, adressiert ueber ihre SeitenOCRID
+            Integer ocrId = identischeOcrId(v, ocr.getBandID(), ocr.getDateiname());
+            if (ocrId == null) {
+                throw new Schreibvorgang.FachlicheAblehnung("Fuer die Bilddatei '" + ocr.getDateiname()
+                        + "' ist kein OCR-Datensatz vorhanden, der ersetzt werden koennte; es wurde nichts gespeichert.");
+            }
+            v.vorher("dbo.SeitenOCR", "SeitenOCRID = ?", ocrId);
             int zeilen = 0;
             boolean korrekturGekennzeichnet = false;
             try (PreparedStatement stmt = v.verbindung().prepareStatement(sql)) {
-                stmt.setInt(1, ocr.getBildIndex());
-                stmt.setString(2, ocr.getLogischeSeite());
+                stmt.setInt(1, seite.bildIndex());
+                stmt.setString(2, seite.logischeSeite());
                 stmt.setString(3, ocr.getOcrText());
                 stmt.setString(4, ocr.getOcrQuelle());
                 stmt.setString(5, ocr.getOcrFormat());
                 stmt.setString(6, STATUS_PRUEFEN);
-                stmt.setInt(7, ocr.getBandID());
-                stmt.setString(8, ocr.getDateiname());
+                stmt.setInt(7, ocrId);
                 try (ResultSet rs = stmt.executeQuery()) {
                     while (rs.next()) {
                         zeilen++;
@@ -920,7 +1074,7 @@ public class SeitenOCRRepository {
                 }
             }
             Schreibvorgang.erwarte(zeilen, 1, "Original-OCR ersetzen");
-            v.detail("ersetzt durch " + ocr.getOcrQuelle() + ", Zeichen " + laenge(ocr.getOcrText())
+            v.detail("ersetzt durch " + ocr.getOcrQuelle() + ", BildIndex " + seite.bildIndex() + ", Zeichen " + laenge(ocr.getOcrText())
                     + (korrekturGekennzeichnet ? "; manuelle Korrektur erhalten und als '" + STATUS_PRUEFEN
                     + "' gekennzeichnet" : ""));
             return korrekturGekennzeichnet;

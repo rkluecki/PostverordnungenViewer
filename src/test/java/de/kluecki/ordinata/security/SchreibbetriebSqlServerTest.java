@@ -481,6 +481,8 @@ class SchreibbetriebSqlServerTest {
     @Test
     void ocrImportUndKorrekturBleibenErhalten() {
         int band = new QuelleRepository().insertBand(GEBIET, 1870);
+        // ORD-SEC-02c.6f: Originalersetzung uebernimmt den BildIndex aus dem Mapping
+        new SeitenMappingRepository().initialisiereGrundmappingFuerBand(band, List.of("s1.jpg"));
         SeitenOCRRepository r = new SeitenOCRRepository();
         SeitenOCR ocr = new SeitenOCR();
         ocr.setBandID(band);
@@ -506,7 +508,208 @@ class SchreibbetriebSqlServerTest {
         assertEquals("Neues Original", nachher.getOcrText());
         assertEquals("manuell korrigiert", nachher.getOcrTextKorrigiert());
         assertEquals(SeitenOCRRepository.STATUS_PRUEFEN, nachher.getOcrKorrekturStatus());
+        assertEquals(1, nachher.getBildIndex(), "BildIndex aus dem Mapping");
         assertFalse(kontext.schreibjournal().istGesperrt(), "alle Vorgaenge abgeschlossen");
+    }
+
+    /** ORD-SEC-02c.6f: TXT-Import speichert den 1-basierten Mapping-Index, nie den Listenindex der Oberflaeche. */
+    @Test
+    void txtImportUebernimmtBildIndexAusDemMapping() {
+        int band = new QuelleRepository().insertBand(GEBIET, 1871);
+        new SeitenMappingRepository().initialisiereGrundmappingFuerBand(band, List.of("t1.jpg", "t2.jpg", "t3.jpg"));
+        SeitenOCRRepository r = new SeitenOCRRepository();
+
+        // erste und weitere Bildseite (Oberflaeche liefert 0 bzw. 2)
+        assertEquals(SeitenOCRRepository.ImportErgebnis.NEU, r.importiereTxt(txt(band, "t1.jpg", 0)));
+        assertEquals(SeitenOCRRepository.ImportErgebnis.NEU, r.importiereTxt(txt(band, "t3.jpg", 2)));
+        assertEquals(1, r.findByBandIdAndDateiname(band, "t1.jpg").getBildIndex());
+        assertEquals(3, r.findByBandIdAndDateiname(band, "t3.jpg").getBildIndex());
+
+        // vorhandener Datensatz mit falschem Index (Altfehler): Ergaenzen setzt den Mapping-Index
+        SeitenOCR alt = txt(band, "t2.jpg", 1);
+        alt.setOcrText(" ");
+        r.insertOrUpdate(alt);
+        assertEquals(1, r.findByBandIdAndDateiname(band, "t2.jpg").getBildIndex(), "Ausgangslage falscher Index");
+        assertEquals(SeitenOCRRepository.ImportErgebnis.ERGAENZT, r.importiereTxt(txt(band, "t2.jpg", 1)));
+        assertEquals(2, r.findByBandIdAndDateiname(band, "t2.jpg").getBildIndex());
+
+        // vorhandenes Original: ersetzen mit Mapping-Index
+        r.ersetzeOriginalOcr(txt(band, "t3.jpg", 99));
+        assertEquals(3, r.findByBandIdAndDateiname(band, "t3.jpg").getBildIndex());
+
+        // fehlendes Mapping: Abbruch ohne Datenaenderung
+        SchreibFehler sf = assertThrows(SchreibFehler.class, () -> r.importiereTxt(txt(band, "fehlt.jpg", 3)));
+        assertTrue(sf.getMessage().contains("keinen Eintrag"), sf.getMessage());
+        assertNull(r.findByBandIdAndDateiname(band, "fehlt.jpg"), "nichts gespeichert");
+        assertFalse(kontext.schreibjournal().istGesperrt(), "alle Vorgaenge abgeschlossen");
+    }
+
+    /**
+     * ORD-SEC-02c.6h: Unter Latin1_General_CI_AS gilt 'straße.jpg' = 'strasse.jpg'. Ein solcher einzelner
+     * Fremdtreffer wird im Mapping und bei der OCR-Zeile abgewiesen, auch bei der Originalersetzung; der
+     * fremde OCR-Datensatz bleibt unveraendert.
+     */
+    @Test
+    void kollationsgleicherFremdtrefferWirdNichtUeberschrieben() throws Exception {
+        try (Connection c = roheLeseverbindung()) {
+            Assumptions.assumeTrue(zahl(c, "SELECT CASE WHEN N'straße.jpg' COLLATE DATABASE_DEFAULT = N'strasse.jpg' "
+                    + "THEN 1 ELSE 0 END") == 1, "Kollation behandelt ß und ss nicht als gleich");
+        }
+        SeitenMappingRepository m = new SeitenMappingRepository();
+        SeitenOCRRepository r = new SeitenOCRRepository();
+
+        // a) einziger Mapping-Treffer der Datenbank ist eine fremde Datei
+        int bandA = new QuelleRepository().insertBand(GEBIET, 1872);
+        m.initialisiereGrundmappingFuerBand(bandA, List.of("strasse.jpg"));
+        for (boolean ersetzen : new boolean[]{false, true}) {
+            SchreibFehler sf = assertThrows(SchreibFehler.class, () -> {
+                if (ersetzen) {
+                    r.ersetzeOriginalOcr(txt(bandA, "straße.jpg", 0));
+                } else {
+                    r.importiereTxt(txt(bandA, "straße.jpg", 0));
+                }
+            });
+            assertTrue(sf.getMessage().contains("kollationsgleich, nicht identisch"), sf.getMessage());
+        }
+        assertNull(r.findByBandIdAndDateiname(bandA, "strasse.jpg"), "nichts angelegt");
+
+        // b) Mapping identisch, einziger OCR-Treffer der Datenbank ist eine fremde Datei
+        int bandB = new QuelleRepository().insertBand(GEBIET, 1873);
+        m.initialisiereGrundmappingFuerBand(bandB, List.of("straße.jpg"));
+        SeitenOCR fremd = txt(bandB, "strasse.jpg", 7);
+        fremd.setOcrText("fremdes Original");
+        fremd.setOcrQuelle("Fremd");
+        r.insertOrUpdate(fremd);
+        for (boolean ersetzen : new boolean[]{false, true}) {
+            SchreibFehler sf = assertThrows(SchreibFehler.class, () -> {
+                if (ersetzen) {
+                    r.ersetzeOriginalOcr(txt(bandB, "straße.jpg", 0));
+                } else {
+                    r.importiereTxt(txt(bandB, "straße.jpg", 0));
+                }
+            });
+            assertTrue(sf.getMessage().contains("kollationsgleich, nicht identisch"), sf.getMessage());
+        }
+        try (Connection c = roheLeseverbindung()) {
+            assertEquals(1, zahl(c, "SELECT COUNT(*) FROM dbo.SeitenOCR WHERE BandID = ? AND Dateiname = N'strasse.jpg' "
+                    + "COLLATE Latin1_General_BIN2 AND OCRText = N'fremdes Original' AND OCRQuelle = N'Fremd' AND BildIndex = 7",
+                    bandB), "fremder OCR-Datensatz unveraendert");
+            assertEquals(1, zahl(c, "SELECT COUNT(*) FROM dbo.SeitenOCR WHERE BandID = ?", bandB), "keine weitere Zeile");
+        }
+        // ORD-SEC-02c.6i: Anzeige und Mapping-Lesepfad liefern den fremden Datensatz nicht
+        assertNull(r.findByBandIdAndDateiname(bandB, "straße.jpg"), "Anzeige: kein fremder OCR-Datensatz");
+        assertEquals("fremdes Original", r.findByBandIdAndDateiname(bandB, "strasse.jpg").getOcrText());
+        assertNull(m.findLogischeSeiteByBandIdAndDateiname(bandA, "straße.jpg"), "keine fremde logische Seite");
+        assertFalse(kontext.schreibjournal().istGesperrt(), "alle Vorgaenge abgeschlossen");
+    }
+
+    /**
+     * ORD-SEC-02c.6i: Gesamte TXT-OCR-Kette mit einer Identitaetsregel. Fuer identische Namen, abweichende
+     * Gross-/Kleinschreibung, NFD/NFC und Rand-Leerraum zwischen Mapping und Bildliste gilt: Import legt
+     * genau einen Datensatz mit BildIndex und logischer Seite des Mappings an, die Anzeige findet ihn,
+     * die Korrektur trifft ihn, erneuter Import behaelt das Original, Originalersetzung erhaelt die
+     * Korrektur und die Anzeige zeigt danach den ersetzten Stand.
+     */
+    @Test
+    void txtOcrAblaufNutztDurchgaengigDieselbeDateinamenidentitaet() throws Exception {
+        String[][] faelle = {
+                {"a.jpg", "a.jpg"},                 // identisch
+                {"B.JPG", "b.jpg"},                 // Gross-/Kleinschreibung
+                {"é.jpg", "é.jpg"},      // Mapping NFD, Bildliste NFC
+                {" c.jpg ", "c.jpg"}};              // Rand-Leerraum
+        int band = new QuelleRepository().insertBand(GEBIET, 1874);
+        SeitenMappingRepository m = new SeitenMappingRepository();
+        m.initialisiereGrundmappingFuerBand(band, Arrays.stream(faelle).map(f -> f[0]).toList());
+        SeitenOCRRepository r = new SeitenOCRRepository();
+
+        for (int i = 0; i < faelle.length; i++) {
+            String mappingName = faelle[i][0];
+            String bild = faelle[i][1];
+            int index = i + 1;
+            String fall = "Fall '" + mappingName + "'/'" + bild + "'";
+
+            assertEquals(String.valueOf(index), m.findLogischeSeiteByBandIdAndDateiname(band, bild), fall);
+            assertNull(r.findByBandIdAndDateiname(band, bild), fall + ": vorher kein OCR");
+
+            SeitenOCR neu = txt(band, bild, 0);
+            neu.setLogischeSeite("Oberflaeche");
+            assertEquals(SeitenOCRRepository.ImportErgebnis.NEU, r.importiereTxt(neu), fall);
+            SeitenOCR angezeigt = r.findByBandIdAndDateiname(band, bild);
+            assertEquals(index, angezeigt.getBildIndex(), fall + ": BildIndex aus dem Mapping");
+            assertEquals(String.valueOf(index), angezeigt.getLogischeSeite(), fall + ": logische Seite aus dem Mapping");
+            assertEquals(angezeigt.getSeitenOCRID(), r.findByBandIdAndDateiname(band, mappingName).getSeitenOCRID(),
+                    fall + ": Mapping- und Bildname bezeichnen denselben Datensatz");
+
+            r.updateKorrigiertenText(angezeigt.getSeitenOCRID(), "Korrektur " + index);
+            SeitenOCR nochmal = txt(band, bild, 0);
+            nochmal.setOcrText("zweiter Import");
+            assertEquals(SeitenOCRRepository.ImportErgebnis.ORIGINAL_BEHALTEN, r.importiereTxt(nochmal), fall);
+
+            SeitenOCR ersatz = txt(band, bild, 99);
+            ersatz.setOcrText("Ersatz " + index);
+            assertTrue(r.ersetzeOriginalOcr(ersatz), fall + ": Korrektur gekennzeichnet");
+            SeitenOCR nachher = r.findByBandIdAndDateiname(band, bild);
+            assertEquals(angezeigt.getSeitenOCRID(), nachher.getSeitenOCRID(), fall);
+            assertEquals("Ersatz " + index, nachher.getOcrText(), fall);
+            assertEquals("Korrektur " + index, nachher.getOcrTextKorrigiert(), fall);
+            assertEquals(SeitenOCRRepository.STATUS_PRUEFEN, nachher.getOcrKorrekturStatus(), fall);
+            assertEquals(index, nachher.getBildIndex(), fall);
+        }
+        try (Connection c = roheLeseverbindung()) {
+            assertEquals(faelle.length, zahl(c, "SELECT COUNT(*) FROM dbo.SeitenOCR WHERE BandID = ?", band),
+                    "genau ein Datensatz je Bilddatei");
+        }
+
+        // fehlende Zuordnung: Abbruch ohne Datenaenderung
+        assertThrows(SchreibFehler.class, () -> r.importiereTxt(txt(band, "fehlt.jpg", 0)));
+        assertThrows(SchreibFehler.class, () -> r.ersetzeOriginalOcr(txt(band, "fehlt.jpg", 0)));
+        assertNull(r.findByBandIdAndDateiname(band, "fehlt.jpg"));
+        assertFalse(kontext.schreibjournal().istGesperrt(), "alle Vorgaenge abgeschlossen");
+    }
+
+    /**
+     * ORD-SEC-02c.6i: Zwei OCR-Datensaetze, die nach der Identitaetsregel dieselbe Datei bezeichnen
+     * (Altbestand 'd.jpg' und ' d.jpg'): Anzeige liefert keinen von beiden, Import und Originalersetzung
+     * brechen ohne Datenaenderung ab.
+     */
+    @Test
+    void mehrdeutigeOcrZuordnungWirdWederAngezeigtNochGeschrieben() throws Exception {
+        int band = new QuelleRepository().insertBand(GEBIET, 1875);
+        new SeitenMappingRepository().initialisiereGrundmappingFuerBand(band, List.of("d.jpg"));
+        SeitenOCRRepository r = new SeitenOCRRepository();
+        for (String name : List.of("d.jpg", " d.jpg")) {
+            SeitenOCR alt = txt(band, name, 1);
+            alt.setOcrText("Altbestand " + name);
+            r.insertOrUpdate(alt);   // Downloadpfad: Kollationsvergleich, ' d.jpg' ist dort eine eigene Zeile
+        }
+        assertThrows(SeitenOCRRepository.MehrdeutigeZuordnung.class, () -> r.findByBandIdAndDateiname(band, "d.jpg"));
+        for (boolean ersetzen : new boolean[]{false, true}) {
+            SchreibFehler sf = assertThrows(SchreibFehler.class, () -> {
+                if (ersetzen) {
+                    r.ersetzeOriginalOcr(txt(band, "d.jpg", 0));
+                } else {
+                    r.importiereTxt(txt(band, "d.jpg", 0));
+                }
+            });
+            assertTrue(sf.getMessage().contains("mehrdeutige Zuordnung"), sf.getMessage());
+        }
+        try (Connection c = roheLeseverbindung()) {
+            assertEquals(2, zahl(c, "SELECT COUNT(*) FROM dbo.SeitenOCR WHERE BandID = ? AND OCRText LIKE N'Altbestand %' "
+                    + "AND OCRQuelle = N'Extern' AND BildIndex = 1", band), "Altbestand unveraendert");
+        }
+        assertFalse(kontext.schreibjournal().istGesperrt(), "alle Vorgaenge abgeschlossen");
+    }
+
+    private static SeitenOCR txt(int band, String dateiname, int bildIndexAusOberflaeche) {
+        SeitenOCR o = new SeitenOCR();
+        o.setBandID(band);
+        o.setBildIndex(bildIndexAusOberflaeche);
+        o.setDateiname(dateiname);
+        o.setLogischeSeite("1");
+        o.setOcrText("Text " + dateiname);
+        o.setOcrQuelle("Extern");
+        o.setOcrFormat("TXT");
+        return o;
     }
 
     @FunctionalInterface
