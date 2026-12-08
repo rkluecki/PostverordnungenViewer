@@ -78,6 +78,7 @@ import de.kluecki.db.model.SeitenOCRSuchtreffer;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
 import de.kluecki.db.core.AppInfo;
+import de.kluecki.ordinata.security.Betriebsmodus;
 import de.kluecki.ordinata.security.SchreibFehler;
 import de.kluecki.ordinata.security.SchreibSperre;
 import de.kluecki.ordinata.security.Schreibeinstieg;
@@ -455,7 +456,8 @@ public class PostverordnungenApp extends Application {
         );
 
         stage.setMaximized(true);
-        stage.setTitle(AppInfo.TITEL_MIT_VERSION + "   —   " + SicherheitsKontext.aktuell().modusAnzeige());
+        stage.setTitle(ModusHinweis.fenstertitel(SicherheitsKontext.aktuell().modus(),
+                AppInfo.TITEL_MIT_VERSION, SicherheitsKontext.aktuell().modusAnzeige()));
 
         stage.getIcons().add(
                 new Image(AppResourcePaths.getIconPngPath().toUri().toString())
@@ -2008,20 +2010,16 @@ public class PostverordnungenApp extends Application {
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
 
-        // ORD-SEC-01: Deutliche, dauerhafte Modusanzeige
-        Label modusLabel = new Label(SicherheitsKontext.aktuell().modus().anzeige());
+        // ORD-SEC-01 / ORD-SEC-02c.10: Modushinweis je Betriebsmodus (im Regelbetrieb ausgeblendet)
+        Betriebsmodus modus = SicherheitsKontext.aktuell().modus();
+        String zielAnzeige = SicherheitsKontext.aktuell().modusAnzeige();
+        Label modusLabel = new Label(ModusHinweis.text(modus, zielAnzeige));
         modusLabel.setId("betriebsmodusLabel");
-        modusLabel.setStyle("""
-            -fx-background-color: #7a1f1f;
-            -fx-text-fill: white;
-            -fx-font-weight: bold;
-            -fx-padding: 2 10 2 10;
-            -fx-background-radius: 3;
-            -fx-cursor: hand;
-        """);
-        modusLabel.setTooltip(new Tooltip(SicherheitsKontext.aktuell().modusAnzeige()
-                + " – Änderungen sind gesperrt. Klick: Sicherheitsstatus"));
+        modusLabel.setStyle(ModusHinweis.stil(modus));
+        modusLabel.setTooltip(new Tooltip(ModusHinweis.tooltip(modus, zielAnzeige)));
         modusLabel.setOnMouseClicked(e -> zeigeSicherheitsstatus());
+        modusLabel.setVisible(ModusHinweis.sichtbar(modus));
+        modusLabel.setManaged(ModusHinweis.sichtbar(modus));
 
         HBox statusBar = new HBox(10, modusLabel, statusLabel, spacer, appInfoLabel);
         statusBar.setAlignment(Pos.CENTER_LEFT);
