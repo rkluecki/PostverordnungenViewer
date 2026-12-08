@@ -192,7 +192,7 @@ public class PostverordnungenApp extends Application {
     /** ORD-DATA-01b.4: anwendungsweit hoechstens ein Grundmapping-Auftrag. */
     private final GrundmappingSteuerung grundmappingSteuerung = new GrundmappingSteuerung();
 
-    private final GebietsLader gebietsLader = new GebietsLader(Platform::runLater);
+    private final Leseauftraege gebietsLader = new Leseauftraege(Platform::runLater, "Gebiets- und Bandauswahl");
     private final PauseTransition statusPause = new PauseTransition(Duration.seconds(3));
     private boolean navigationSynchron;
     private BandVorschau bandVorschau;

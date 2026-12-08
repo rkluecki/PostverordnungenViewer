@@ -214,6 +214,17 @@ public class SeitenOCRRepository {
             int offset,
             int limit
     ) {
+        return sucheOcrText(bandId, suchbegriff, suchart, offset, limit, new OcrSuchabbruch());
+    }
+
+    public List<SeitenOCRSuchtreffer> sucheOcrText(
+            int bandId,
+            String suchbegriff,
+            String suchart,
+            int offset,
+            int limit,
+            OcrSuchabbruch abbruch
+    ) {
 
         List<SeitenOCRSuchtreffer> treffer = new ArrayList<>();
 
@@ -226,8 +237,10 @@ public class SeitenOCRRepository {
 
         String sql = LeseAbfrage.OCRSUCHE_BAND.sql();
 
+        abbruch.pruefe();
         try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)) {
+             PreparedStatement stmt = conn.prepareStatement(sql);
+             var registrierung = abbruch.registriere(stmt)) {
 
             String suchbegriffBereinigt = suchbegriff.trim();
             String muster = baueLikeMuster(suchbegriffBereinigt, suchart);
@@ -238,9 +251,11 @@ public class SeitenOCRRepository {
             stmt.setInt(4, offsetBereinigt);
             stmt.setInt(5, limitBereinigt);
 
+            abbruch.pruefe();
             try (ResultSet rs = stmt.executeQuery()) {
 
                 while (rs.next()) {
+                    abbruch.pruefe();
                     SeitenOCRSuchtreffer suchtreffer = new SeitenOCRSuchtreffer();
 
                     String ocrText = rs.getString("OCRText");
@@ -290,10 +305,12 @@ public class SeitenOCRRepository {
             }
 
         } catch (Exception e) {
+            abbruch.pruefe();
             // ORD-SEC-02b (ORD-028/085): Fehler nicht als leere Trefferliste darstellen
             throw new IllegalStateException("OCR-Suche fehlgeschlagen: " + e.getMessage(), e);
         }
 
+        abbruch.pruefe();
         return treffer;
     }
 
@@ -328,6 +345,19 @@ public class SeitenOCRRepository {
             int offset,
             int limit
     ) {
+        return sucheOcrTextImGebiet(gebiet, suchbegriff, suchart, jahrVon, jahrBis, offset, limit, new OcrSuchabbruch());
+    }
+
+    public List<SeitenOCRSuchtreffer> sucheOcrTextImGebiet(
+            String gebiet,
+            String suchbegriff,
+            String suchart,
+            Integer jahrVon,
+            Integer jahrBis,
+            int offset,
+            int limit,
+            OcrSuchabbruch abbruch
+    ) {
 
         List<SeitenOCRSuchtreffer> treffer = new ArrayList<>();
 
@@ -354,8 +384,10 @@ public class SeitenOCRRepository {
                 ? OcrGebietssuche.alleWoerter(suchwoerter.length).sql()
                 : OcrGebietssuche.einzelmuster().sql();
 
+        abbruch.pruefe();
         try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)) {
+             PreparedStatement stmt = conn.prepareStatement(sql);
+             var registrierung = abbruch.registriere(stmt)) {
 
             String suchbegriffBereinigt = suchbegriff.trim();
             String muster = baueLikeMuster(suchbegriffBereinigt, suchart);
@@ -389,9 +421,11 @@ public class SeitenOCRRepository {
             stmt.setInt(parameterIndex++, offsetBereinigt);
             stmt.setInt(parameterIndex, limitBereinigt);
 
+            abbruch.pruefe();
             try (ResultSet rs = stmt.executeQuery()) {
 
                 while (rs.next()) {
+                    abbruch.pruefe();
                     SeitenOCRSuchtreffer suchtreffer = new SeitenOCRSuchtreffer();
 
                     String ocrText = rs.getString("OCRText");
@@ -454,10 +488,12 @@ public class SeitenOCRRepository {
             }
 
         } catch (Exception e) {
+            abbruch.pruefe();
             // ORD-SEC-02b (ORD-028/085): Fehler nicht als leere Trefferliste darstellen
             throw new IllegalStateException("OCR-Suche fehlgeschlagen: " + e.getMessage(), e);
         }
 
+        abbruch.pruefe();
         return treffer;
     }
 
@@ -471,6 +507,16 @@ public class SeitenOCRRepository {
             int offset,
             int limit
     ) {
+        return sucheOcrTextAlleGebiete(suchbegriff, suchart, offset, limit, new OcrSuchabbruch());
+    }
+
+    public List<SeitenOCRSuchtreffer> sucheOcrTextAlleGebiete(
+            String suchbegriff,
+            String suchart,
+            int offset,
+            int limit,
+            OcrSuchabbruch abbruch
+    ) {
 
         List<SeitenOCRSuchtreffer> treffer = new ArrayList<>();
 
@@ -483,8 +529,10 @@ public class SeitenOCRRepository {
 
         String sql = LeseAbfrage.OCRSUCHE_ALLE_GEBIETE.sql();
 
+        abbruch.pruefe();
         try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)) {
+             PreparedStatement stmt = conn.prepareStatement(sql);
+             var registrierung = abbruch.registriere(stmt)) {
 
             String suchbegriffBereinigt = suchbegriff.trim();
             String muster = baueLikeMuster(suchbegriffBereinigt, suchart);
@@ -494,9 +542,11 @@ public class SeitenOCRRepository {
             stmt.setInt(3, offsetBereinigt);
             stmt.setInt(4, limitBereinigt);
 
+            abbruch.pruefe();
             try (ResultSet rs = stmt.executeQuery()) {
 
                 while (rs.next()) {
+                    abbruch.pruefe();
                     SeitenOCRSuchtreffer suchtreffer = new SeitenOCRSuchtreffer();
 
                     String ocrText = rs.getString("OCRText");
@@ -553,10 +603,12 @@ public class SeitenOCRRepository {
             }
 
         } catch (Exception e) {
+            abbruch.pruefe();
             // ORD-SEC-02b (ORD-028/085): Fehler nicht als leere Trefferliste darstellen
             throw new IllegalStateException("OCR-Suche fehlgeschlagen: " + e.getMessage(), e);
         }
 
+        abbruch.pruefe();
         return treffer;
     }
 

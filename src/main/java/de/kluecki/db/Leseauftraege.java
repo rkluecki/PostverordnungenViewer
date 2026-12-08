@@ -7,25 +7,25 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
-/** Ein aktiver Leselauf und höchstens eine wartende Gebiets- oder Bandauswahl. Aufruf und Übergabe erfolgen im FX-Thread. */
-final class GebietsLader implements AutoCloseable {
-    private final ThreadPoolExecutor hintergrund = new ThreadPoolExecutor(
-            1, 1, 0, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(),
-            arbeit -> new Thread(arbeit, "Gebiets- und Bandauswahl"));
+/** Ein aktiver Leselauf und höchstens ein wartender Auftrag. Aufruf und Übergabe erfolgen im FX-Thread. */
+public final class Leseauftraege implements AutoCloseable {
+    private final ThreadPoolExecutor hintergrund;
     private final Executor oberflaeche;
     private volatile long generation;
     private boolean laedt;
 
-    GebietsLader(Executor oberflaeche) {
+    public Leseauftraege(Executor oberflaeche, String threadName) {
         this.oberflaeche = oberflaeche;
+        hintergrund = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
+                new LinkedBlockingQueue<>(), arbeit -> new Thread(arbeit, threadName));
     }
 
     @FunctionalInterface
-    interface Leselauf<T> {
+    public interface Leselauf<T> {
         T lade(Runnable pruefeAktualitaet) throws Exception;
     }
 
-    <T> void lade(Leselauf<T> leselauf, Consumer<T> erfolg, Consumer<Exception> fehler) {
+    public <T> void lade(Leselauf<T> leselauf, Consumer<T> erfolg, Consumer<Exception> fehler) {
         verwerfe();
         long auftrag = generation;
         laedt = true;
@@ -58,11 +58,11 @@ final class GebietsLader implements AutoCloseable {
         }
     }
 
-    boolean laedt() {
+    public boolean laedt() {
         return laedt;
     }
 
-    void verwerfe() {
+    public void verwerfe() {
         generation++;
         laedt = false;
         hintergrund.getQueue().clear();

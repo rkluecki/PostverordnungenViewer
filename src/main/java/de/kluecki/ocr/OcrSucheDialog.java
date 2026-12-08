@@ -1,6 +1,9 @@
 package de.kluecki.ocr;
 
+import de.kluecki.db.Leseauftraege;
+import de.kluecki.db.repository.OcrSuchabbruch;
 import de.kluecki.ordinata.security.OcrGebietssuche;
+import javafx.application.Platform;
 import de.kluecki.db.model.SeitenOCRSuchtreffer;
 import de.kluecki.db.repository.SeitenOCRRepository;
 import javafx.collections.FXCollections;
@@ -157,8 +160,25 @@ public class OcrSucheDialog {
         -fx-padding: 5 12 5 12;
         """);
 
-        final int[] aktuellerOffset = {0};
-        final boolean[] offsetVorSucheZuruecksetzen = {true};
+        var leseauftraege = new Leseauftraege(Platform::runLater, "OCR-Suche");
+        var repository = new SeitenOCRRepository();
+        OcrSuchabbruch[] laufendeSuche = {null};
+        Suchanfrage[] angezeigteSuche = {null};
+        Button btnAbbrechen = new Button("Suche abbrechen");
+        btnAbbrechen.setDisable(true);
+
+        Runnable verwerfeSuche = () -> {
+            leseauftraege.verwerfe();
+            if (laufendeSuche[0] != null) {
+                laufendeSuche[0].abbrechen();
+                laufendeSuche[0] = null;
+            }
+            btnAbbrechen.setDisable(true);
+        };
+        dialog.setOnHidden(e -> {
+            verwerfeSuche.run();
+            leseauftraege.close();
+        });
 
         Button btnVorherigeTreffer = new Button("← Vorherige Treffer");
         btnVorherigeTreffer.setDisable(true);
@@ -321,13 +341,46 @@ public class OcrSucheDialog {
             }
         });
 
-        // TODO Paginierung: Suchausführung im nächsten Schritt in Hilfsmethode auslagern.
-        btnSuchen.setOnAction(e -> {
-            if (offsetVorSucheZuruecksetzen[0]) {
-                aktuellerOffset[0] = 0;
-            }
+        Consumer<Suchanfrage> suche = anfrage -> {
+            verwerfeSuche.run();
+            angezeigteSuche[0] = null;
+            tblTreffer.getItems().clear();
+            btnVorherigeTreffer.setDisable(true);
+            btnWeitereTreffer.setDisable(true);
+            btnAbbrechen.setDisable(false);
+            lblStatus.setText("Suche läuft: " + anfrage.begriff());
+            var abbruch = new OcrSuchabbruch();
+            laufendeSuche[0] = abbruch;
 
-            offsetVorSucheZuruecksetzen[0] = true;
+            leseauftraege.lade(pruefe -> suche(repository, anfrage, bandId, gebiet, bandAnzeige, abbruch),
+                    treffer -> {
+                        laufendeSuche[0] = null;
+                        angezeigteSuche[0] = anfrage;
+                        btnAbbrechen.setDisable(true);
+                        tblTreffer.setItems(FXCollections.observableArrayList(treffer));
+                        btnVorherigeTreffer.setDisable(anfrage.offset() == 0);
+                        btnWeitereTreffer.setDisable(treffer.size() < TREFFER_PRO_SEITE);
+                        lblStatus.setText(anfrage.status(treffer.size()));
+                    },
+                    fehler -> {
+                        laufendeSuche[0] = null;
+                        btnAbbrechen.setDisable(true);
+                        lblStatus.setText("Suche fehlgeschlagen (kein Suchergebnis): " + anfrage.begriff());
+                        Alert alert = new Alert(Alert.AlertType.ERROR);
+                        alert.setTitle("OCR-Suche");
+                        alert.setHeaderText("Die Suche ist fehlgeschlagen");
+                        alert.setContentText(fehler.getMessage());
+                        alert.initOwner(dialog);
+                        alert.show();
+                    });
+        };
+
+        btnAbbrechen.setOnAction(e -> {
+            verwerfeSuche.run();
+            lblStatus.setText("Suche abgebrochen.");
+        });
+
+        btnSuchen.setOnAction(e -> {
             String suchbegriff = txtSuche.getText() != null
                     ? txtSuche.getText().trim()
                     : "";
@@ -377,8 +430,6 @@ public class OcrSucheDialog {
                 return;
             }
 
-            SeitenOCRRepository repository = new SeitenOCRRepository();
-
             String suchart = cmbSuchart.getValue() != null
                     ? cmbSuchart.getValue()
                     : "enthält";
@@ -404,106 +455,21 @@ public class OcrSucheDialog {
                 return;
             }
 
-            List<SeitenOCRSuchtreffer> treffer;
-
-            // ORD-SEC-02b (ORD-028/085): Suchfehler nicht als "keine Treffer" darstellen
-            try {
-            if ("aktuelles Gebiet".equals(suchbereich)) {
-
-                treffer = repository.sucheOcrTextImGebiet(
-                        gebiet,
-                        suchbegriff,
-                        suchart,
-                        jahrVon,
-                        jahrBis,
-                        aktuellerOffset[0],
-                        TREFFER_PRO_SEITE
-                );
-
-            } else if ("alle Gebiete".equals(suchbereich)) {
-
-                treffer = repository.sucheOcrTextAlleGebiete(
-                        suchbegriff,
-                        suchart,
-                        aktuellerOffset[0],
-                        TREFFER_PRO_SEITE
-                );
-
-            }  else {
-
-                treffer = repository.sucheOcrText(
-                        bandId,
-                        suchbegriff,
-                        suchart,
-                        aktuellerOffset[0],
-                        TREFFER_PRO_SEITE
-                );
-
-            for (SeitenOCRSuchtreffer t : treffer) {
-                t.setGebiet(gebiet);
-                t.setBandAnzeige(bandAnzeige);
-            }
-        }
-            } catch (RuntimeException suchfehler) {
-                tblTreffer.getItems().clear();
-                btnVorherigeTreffer.setDisable(true);
-                btnWeitereTreffer.setDisable(true);
-                lblStatus.setText("Suche fehlgeschlagen (kein Suchergebnis): " + suchbegriff);
-                Alert alert = new Alert(Alert.AlertType.ERROR);
-                alert.setTitle("OCR-Suche");
-                alert.setHeaderText("Die Suche ist fehlgeschlagen");
-                alert.setContentText("Es liegt kein gueltiges Suchergebnis vor; die Trefferliste ist nicht "
-                        + "\"keine Treffer\".\n\n" + suchfehler.getMessage());
-                alert.initOwner(dialog);
-                alert.showAndWait();
-                return;
-            }
-
-            tblTreffer.setItems(FXCollections.observableArrayList(treffer));
-
-            btnVorherigeTreffer.setDisable(aktuellerOffset[0] == 0);
-            btnWeitereTreffer.setDisable(treffer.size() < TREFFER_PRO_SEITE);
-
-            String statusZusatz = " | Bereich: " + suchbereich + " | Suchart: " + suchart;
-
-            if (treffer.isEmpty()) {
-                if (aktuellerOffset[0] == 0) {
-                    lblStatus.setText("Keine Treffer für: " + suchbegriff + statusZusatz);
-                } else {
-                    lblStatus.setText(
-                            "Keine weiteren Treffer ab Treffer "
-                                    + (aktuellerOffset[0] + 1)
-                                    + " für: "
-                                    + suchbegriff
-                                    + statusZusatz
-                    );
-                }
-            } else {
-                int von = aktuellerOffset[0] + 1;
-                int bis = aktuellerOffset[0] + treffer.size();
-
-                lblStatus.setText(
-                        "Treffer "
-                                + von
-                                + "–"
-                                + bis
-                                + " für: "
-                                + suchbegriff
-                                + statusZusatz
-                );
-            }
+            suche.accept(new Suchanfrage(suchbegriff, suchart, suchbereich, jahrVon, jahrBis, 0));
         });
 
         btnWeitereTreffer.setOnAction(e -> {
-            aktuellerOffset[0] += TREFFER_PRO_SEITE;
-            offsetVorSucheZuruecksetzen[0] = false;
-            btnSuchen.fire();
+            var anfrage = angezeigteSuche[0];
+            if (anfrage != null) {
+                suche.accept(anfrage.mitOffset(anfrage.offset() + TREFFER_PRO_SEITE));
+            }
         });
 
         btnVorherigeTreffer.setOnAction(e -> {
-            aktuellerOffset[0] = Math.max(0, aktuellerOffset[0] - TREFFER_PRO_SEITE);
-            offsetVorSucheZuruecksetzen[0] = false;
-            btnSuchen.fire();
+            var anfrage = angezeigteSuche[0];
+            if (anfrage != null) {
+                suche.accept(anfrage.mitOffset(Math.max(0, anfrage.offset() - TREFFER_PRO_SEITE)));
+            }
         });
 
         btnZuruecksetzen.setOnAction(e -> {
@@ -517,8 +483,8 @@ public class OcrSucheDialog {
                 txtJahrBis.clear();
             }
 
-            aktuellerOffset[0] = 0;
-            offsetVorSucheZuruecksetzen[0] = true;
+            verwerfeSuche.run();
+            angezeigteSuche[0] = null;
 
             tblTreffer.getItems().clear();
 
@@ -637,7 +603,7 @@ public class OcrSucheDialog {
         Region buttonAbstand = new Region();
         HBox.setHgrow(buttonAbstand, Priority.ALWAYS);
 
-        HBox buttons = new HBox(8, trefferNavigation, buttonAbstand, btnSchliessen);
+        HBox buttons = new HBox(8, trefferNavigation, buttonAbstand, btnAbbrechen, btnSchliessen);
         buttons.setPadding(new Insets(8, 0, 0, 0));
         buttons.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
         VBox root = new VBox(12);
@@ -661,6 +627,41 @@ public class OcrSucheDialog {
         Scene scene = new Scene(root, 1250, 650);
         dialog.setScene(scene);
         dialog.show();
+    }
+
+    private static List<SeitenOCRSuchtreffer> suche(SeitenOCRRepository repository, Suchanfrage anfrage,
+                                                   int bandId, String gebiet, String bandAnzeige,
+                                                   OcrSuchabbruch abbruch) {
+        return switch (anfrage.bereich()) {
+            case "aktuelles Gebiet" -> repository.sucheOcrTextImGebiet(gebiet, anfrage.begriff(), anfrage.art(),
+                    anfrage.jahrVon(), anfrage.jahrBis(), anfrage.offset(), TREFFER_PRO_SEITE, abbruch);
+            case "alle Gebiete" -> repository.sucheOcrTextAlleGebiete(anfrage.begriff(), anfrage.art(),
+                    anfrage.offset(), TREFFER_PRO_SEITE, abbruch);
+            default -> {
+                var treffer = repository.sucheOcrText(bandId, anfrage.begriff(), anfrage.art(),
+                        anfrage.offset(), TREFFER_PRO_SEITE, abbruch);
+                for (var t : treffer) {
+                    t.setGebiet(gebiet);
+                    t.setBandAnzeige(bandAnzeige);
+                }
+                yield treffer;
+            }
+        };
+    }
+
+    private record Suchanfrage(String begriff, String art, String bereich, Integer jahrVon, Integer jahrBis, int offset) {
+        Suchanfrage mitOffset(int neuerOffset) {
+            return new Suchanfrage(begriff, art, bereich, jahrVon, jahrBis, neuerOffset);
+        }
+
+        String status(int anzahl) {
+            String zusatz = begriff + " | Bereich: " + bereich + " | Suchart: " + art;
+            if (anzahl == 0) {
+                return offset == 0 ? "Keine Treffer für: " + zusatz
+                        : "Keine weiteren Treffer ab Treffer " + (offset + 1) + " für: " + zusatz;
+            }
+            return "Treffer " + (offset + 1) + "-" + (offset + anzahl) + " für: " + zusatz;
+        }
     }
 
     private static void zeigeSuchhilfeDialog(Stage owner) {

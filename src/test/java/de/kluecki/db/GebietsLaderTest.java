@@ -21,7 +21,7 @@ class GebietsLaderTest {
         var weiter = new CountDownLatch(1);
         var zwischengebietGelesen = new AtomicBoolean();
         var angezeigt = new ArrayList<String>();
-        try (var lader = new GebietsLader(oberflaeche::add)) {
+        try (var lader = new Leseauftraege(oberflaeche::add, "Test-Leseauftrag")) {
             lader.lade(pruefe -> {
                 begonnen.countDown();
                 assertTrue(weiter.await(5, TimeUnit.SECONDS));
@@ -49,7 +49,7 @@ class GebietsLaderTest {
 
     @Test
     void bereitsEingereihteRueckmeldungWirdBeimAbwaehlenVerworfen() throws Exception {
-        try (var lader = new GebietsLader(oberflaeche::add)) {
+        try (var lader = new Leseauftraege(oberflaeche::add, "Test-Leseauftrag")) {
             lader.lade(pruefe -> "alt", wert -> fail("Überholte Anzeige"), e -> fail(e));
             Runnable alt = rueckmeldung();
             lader.verwerfe();
@@ -61,7 +61,7 @@ class GebietsLaderTest {
     @Test
     void fehlerUndLeeresErgebnisGebenDieAuswahlWiederFrei() throws Exception {
         var ursache = new IOException("Lesefehler");
-        try (var lader = new GebietsLader(oberflaeche::add)) {
+        try (var lader = new Leseauftraege(oberflaeche::add, "Test-Leseauftrag")) {
             var fehler = new ArrayList<Exception>();
             lader.lade(pruefe -> { throw ursache; }, wert -> fail("Kein Ergebnis erwartet"), fehler::add);
             rueckmeldung().run();
@@ -81,7 +81,7 @@ class GebietsLaderTest {
         var begonnen = new CountDownLatch(1);
         var weiter = new CountDownLatch(1);
         var resourceGeschlossen = new CountDownLatch(1);
-        var lader = new GebietsLader(oberflaeche::add);
+        var lader = new Leseauftraege(oberflaeche::add, "Test-Leseauftrag");
         lader.lade(pruefe -> {
             try {
                 begonnen.countDown();
@@ -105,7 +105,7 @@ class GebietsLaderTest {
     @Test
     void jahreswahlErsetztGebietsergebnisUndAltenJahresfehler() throws Exception {
         var angezeigt = new ArrayList<String>();
-        try (var lader = new GebietsLader(oberflaeche::add)) {
+        try (var lader = new Leseauftraege(oberflaeche::add, "Test-Leseauftrag")) {
             lader.lade(pruefe -> "Gebiet Baden", angezeigt::add, e -> fail(e));
             Runnable altesGebiet = rueckmeldung();
 
@@ -131,7 +131,7 @@ class GebietsLaderTest {
         var bandWeiter = new CountDownLatch(1);
         var bandGeschlossen = new AtomicBoolean();
         var angezeigt = new ArrayList<String>();
-        try (var lader = new GebietsLader(oberflaeche::add)) {
+        try (var lader = new Leseauftraege(oberflaeche::add, "Test-Leseauftrag")) {
             lader.lade(pruefe -> {
                 try {
                     bandBegonnen.countDown();
