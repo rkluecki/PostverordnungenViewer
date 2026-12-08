@@ -84,7 +84,7 @@ try {
 
     # ---- 2. Login-Zuordnung. ORD-SEC-02b.2d (W7): Jede andere Datenbank muss pruefbar sein (ONLINE und
     #      zugreifbar); sonst Abbruch, weil eine SID-Zuordnung dort nicht ausgeschlossen werden kann.
-    $nichtPruefbar = Wert $con "SELECT STRING_AGG(name + N' (' + state_desc + N')', N', ') FROM sys.databases WHERE database_id <> @i AND (state <> 0 OR HAS_DBACCESS(name) IS NULL OR HAS_DBACCESS(name) <> 1)" @{ '@i' = $dbId }
+    $nichtPruefbar = Wert $con "SELECT STRING_AGG(name COLLATE DATABASE_DEFAULT + N' (' + state_desc COLLATE DATABASE_DEFAULT + N')', N', ') FROM sys.databases WHERE database_id <> @i AND (state <> 0 OR HAS_DBACCESS(name) IS NULL OR HAS_DBACCESS(name) <> 1)" @{ '@i' = $dbId }
     if ($nichtPruefbar -isnot [DBNull] -and $nichtPruefbar) { throw "Nicht pruefbare Datenbank(en): $nichtPruefbar. Die SID-Zuordnung der Test-Logins kann dort nicht ausgeschlossen werden. Abbruch ohne Aenderung." }
     $geprueft = @{}   # Login -> SID (nur diese werden entfernt)
     foreach ($l in $logins) {
