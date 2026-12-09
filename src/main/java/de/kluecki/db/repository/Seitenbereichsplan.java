@@ -22,9 +22,34 @@ public record Seitenbereichsplan(String hash, List<String> aenderungen) {
     record Seite(int id, int position, String datei) {}
     record Bereich(String tabelle, int id, Integer von, Integer bis, Integer mappingVon, Integer mappingBis) {}
 
+    /**
+     * ORD-DATA-01d.4c.1 F5: zentrale Pruefung jeder positionsgebenden Dateiliste (Vorschau, Plan im Schreibpfad,
+     * Grundmapping). Jeder Listenplatz ist eine Seitenposition: null, leere oder nur aus Leerraum bestehende Eintraege
+     * und doppelte Namen (Vergleichsregel {@link SeitenMappingRepository#schluessel}) werden abgewiesen, nie uebersprungen.
+     */
+    static java.util.Set<String> pruefeDateiliste(List<String> ordner) throws Schreibvorgang.FachlicheAblehnung {
+        if (ordner == null) {
+            throw new Schreibvorgang.FachlicheAblehnung("Die Dateiliste fehlt. Das Mapping wurde nicht geaendert.");
+        }
+        java.util.Set<String> namen = new java.util.HashSet<>();
+        for (int i = 0; i < ordner.size(); i++) {
+            String name = ordner.get(i);
+            if (name == null || name.isBlank()) {
+                throw new Schreibvorgang.FachlicheAblehnung("Die Dateiliste enthaelt an Position " + (i + 1)
+                        + " einen leeren Eintrag. Bitte den Dialog neu oeffnen. Das Mapping wurde nicht geaendert.");
+            }
+            if (!namen.add(SeitenMappingRepository.schluessel(name))) {
+                throw new Schreibvorgang.FachlicheAblehnung("Die Dateiliste enthaelt den Namen '" + name
+                        + "' mehrfach. Das Mapping wurde nicht geaendert.");
+            }
+        }
+        return namen;
+    }
+
     static Seitenbereichsplan erstelle(int band, List<Seite> bestand, List<Bereich> bereiche,
                                        List<String> ordner, List<String> loeschungen,
                                        boolean neuIndizieren, boolean einfuegen) throws Schreibvorgang.FachlicheAblehnung {
+        pruefeDateiliste(ordner);
         Map<String, Seite> vorherNachName = new HashMap<>();
         Map<Integer, Seite> nachId = new HashMap<>();
         Map<Integer, String> vorher = new TreeMap<>();
@@ -45,10 +70,11 @@ public record Seitenbereichsplan(String hash, List<String> aenderungen) {
             }
         }
         loeschungen.stream().sorted().forEach(name -> feld(bindung, "D" + name));
+        List<String> ungemappt = new ArrayList<>();
         for (int i = 0; i < ordner.size(); i++) {
             String name = ordner.get(i);
             feld(bindung, name);
-            if (!neuIndizieren || name == null || name.isBlank()) {
+            if (!neuIndizieren) {
                 continue;
             }
             Seite s = vorherNachName.get(SeitenMappingRepository.schluessel(name));
@@ -59,7 +85,29 @@ public record Seitenbereichsplan(String hash, List<String> aenderungen) {
                 nachher.put(i + 1, vorher.get(s.position()));
             } else if (einfuegen) {
                 nachher.put(i + 1, "N " + name);
+            } else {
+                ungemappt.add(name);
             }
+        }
+        // ORD-DATA-01d.4c F5: Neuaufbau ohne Einfuegen (BildIndex neu aufbauen, Mapping bereinigen mit Neuaufbau)
+        // nur bei vollstaendigem Mapping; sonst entstuenden Positionsluecken und Seitenbereiche spraengen.
+        if (!ungemappt.isEmpty()) {
+            java.util.Set<String> imOrdner = new java.util.HashSet<>();
+            ordner.forEach(n -> imOrdner.add(SeitenMappingRepository.schluessel(n)));
+            long verwaist = bestand.stream().filter(s -> !imOrdner.contains(SeitenMappingRepository.schluessel(s.datei()))).count();
+            if (verwaist > 0) {
+                throw new Schreibvorgang.FachlicheAblehnung("Im Bildordner liegen " + ungemappt.size()
+                        + " Bilddatei(en) ohne Seitenmapping, und " + verwaist + " Mapping-Eintrag/Eintraege haben keine "
+                        + "Bilddatei. Bitte in dieser Reihenfolge vorgehen: 1. zuerst die verwaisten Eintraege mit "
+                        + "\"Verwaiste loeschen\" geschuetzt entfernen, 2. danach den Seitenmapping-Dialog neu oeffnen und "
+                        + "die angebotene Ergaenzung bestaetigen. Das Mapping wurde nicht geaendert.");
+            }
+            throw new Schreibvorgang.FachlicheAblehnung("Im Bildordner " + (ungemappt.size() == 1
+                    ? "liegt 1 Bilddatei" : "liegen " + ungemappt.size() + " Bilddateien") + " ohne Seitenmapping ("
+                    + String.join(", ", ungemappt.subList(0, Math.min(3, ungemappt.size())))
+                    + (ungemappt.size() > 3 ? ", ..." : "") + "). Bitte zuerst das Seitenmapping ergaenzen: "
+                    + "Seitenmapping-Dialog neu oeffnen und die angebotene Ergaenzung bestaetigen. Bis dahin sind "
+                    + "BildIndex-Neuaufbau und Mapping-Bereinigung mit Neuaufbau gesperrt. Das Mapping wurde nicht geaendert.");
         }
         List<String> aenderungen = new ArrayList<>();
         for (Bereich b : bereiche.stream().sorted(Comparator.comparing(Bereich::tabelle).thenComparingInt(Bereich::id)).toList()) {

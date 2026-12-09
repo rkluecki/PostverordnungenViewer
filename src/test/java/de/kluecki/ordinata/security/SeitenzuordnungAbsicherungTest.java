@@ -393,6 +393,47 @@ class SeitenzuordnungAbsicherungTest {
     }
 
     @Test
+    void f5FehlendeListenWerdenInAllenPositionspfadenAbgewiesen() throws Exception {
+        pruefeUngueltigePositionsliste("GRUNDMAPPING", null,
+                SeitenMappingRepository::initialisiereGrundmappingFuerBand, "Dateiliste fehlt");
+        pruefeUngueltigePositionsliste("MAPPING_SYNCHRONISIEREN", null,
+                SeitenMappingRepository::synchronisiereMappingMitDateiliste, "Dateiliste fehlt");
+        pruefeUngueltigePositionsliste("BILDINDEX_NEUAUFBAU", null,
+                SeitenMappingRepository::synchronisiereBildIndexNachDateinamen, "Dateiliste fehlt");
+        pruefeUngueltigePositionsliste("MAPPING_EINTRAG_LOESCHEN,BILDINDEX_NEUAUFBAU", null,
+                (r, band, liste) -> r.bereinigeMapping(band, List.of(), liste, true), "Dateiliste fehlt");
+    }
+
+    @Test
+    void f5ErweiternVerwirftUngueltigeListenVorDemEinfuegen() throws Exception {
+        var erweitern = (Positionsaufruf) SeitenMappingRepository::erweitereMappingFuerBandFallsNoetig;
+        pruefeUngueltigePositionsliste("MAPPING_ERWEITERN", null, erweitern, "Dateiliste fehlt");
+        for (String leer : java.util.Arrays.asList(null, "", " \t")) {
+            pruefeUngueltigePositionsliste("MAPPING_ERWEITERN", java.util.Arrays.asList("a.jpg", leer, "b.jpg"),
+                    erweitern, "Position 2");
+        }
+        pruefeUngueltigePositionsliste("MAPPING_ERWEITERN", List.of("a.jpg", " A.JPG"), erweitern, "mehrfach");
+    }
+
+    @FunctionalInterface
+    private interface Positionsaufruf {
+        void ausfuehren(SeitenMappingRepository repository, int band, List<String> dateien);
+    }
+
+    private void pruefeUngueltigePositionsliste(String einstieg, List<String> dateien,
+                                               Positionsaufruf aufruf, String meldung) throws Exception {
+        SicherheitsKontext.zuruecksetzenNurFuerTests();
+        SchreibFake f = neuaufbauFake(List.of(), List.of(), List.of(), List.of());
+        starteKorrektur(f, einstieg);
+        SchreibFehler fehler = assertThrows(SchreibFehler.class,
+                () -> aufruf.ausfuehren(new SeitenMappingRepository(), BAND, dateien));
+        assertTrue(fehler.getMessage().contains(meldung), fehler::getMessage);
+        assertTrue(f.ausfuehrungen.isEmpty());
+        assertTrue(f.ereignisse.contains("rollback"));
+        assertFalse(f.ereignisse.contains("commit"));
+    }
+
+    @Test
     void ord105_einfuegungAmAnfangUndAmEndeSowieReineVerschiebungHaltenPositionsgleichheit() throws Exception {
         record Fall(String einstieg, List<String> dateien, boolean synchronisieren, int neu) {
         }

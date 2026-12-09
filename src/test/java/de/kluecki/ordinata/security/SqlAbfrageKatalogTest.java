@@ -238,7 +238,8 @@ class SqlAbfrageKatalogTest {
         hi.findSchritteZuThema(1);
         SeitenMappingRepository sm = new SeitenMappingRepository();
         sm.findByBandId(2);
-        sm.vorschau(2, List.of("a.jpg"), List.of(), true, false);
+        // 01d.4c F5: Neuaufbau ohne Einfuegen verlangt vollstaendiges Mapping; hier nur die Lesezugriffe der Vorschau
+        sm.vorschau(2, List.of("a.jpg"), List.of(), true, true);
         sm.findLogischeSeiteByBandIdAndBildIndex(2, 1);
         sm.countByBandId(2);
         sm.findLogischeSeiteByBandIdAndDateiname(2, "a.jpg");

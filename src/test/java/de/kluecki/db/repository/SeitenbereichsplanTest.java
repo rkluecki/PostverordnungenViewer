@@ -49,6 +49,55 @@ class SeitenbereichsplanTest {
         }
     }
 
+    /** ORD-DATA-01d.4c F5: Neuaufbau ohne Einfuegen nur bei vollstaendigem Mapping. */
+    @Test
+    void neuaufbauOhneEinfuegenMitUngemapptenDateienWirdAbgewiesen() throws Exception {
+        var ex = assertThrows(Schreibvorgang.FachlicheAblehnung.class,
+                () -> Seitenbereichsplan.erstelle(4, SEITEN, BEREICHE, List.of("neu.jpg", "a.jpg", "b.jpg", "c.jpg"),
+                        List.of(), true, false));
+        assertTrue(ex.getMessage().contains("1 Bilddatei ohne Seitenmapping (neu.jpg)"), ex.getMessage());
+        assertTrue(ex.getMessage().contains("zuerst das Seitenmapping ergaenzen"), ex.getMessage());
+        // mit Bereinigungsliste (Mapping bereinigen mit Neuaufbau) ebenso
+        assertThrows(Schreibvorgang.FachlicheAblehnung.class,
+                () -> Seitenbereichsplan.erstelle(4, SEITEN, BEREICHE, List.of("neu.jpg", "a.jpg", "b.jpg"),
+                        List.of("c.jpg"), true, false));
+        // zulaessig: vollstaendiges Mapping, Ergaenzung mit Einfuegen, Verwaiste loeschen ohne Neuaufbau
+        assertTrue(Seitenbereichsplan.erstelle(4, SEITEN, BEREICHE, List.of("a.jpg", "b.jpg", "c.jpg"),
+                List.of(), true, false).aenderungen().isEmpty());
+        assertEquals(1, Seitenbereichsplan.erstelle(4, SEITEN, BEREICHE, List.of("neu.jpg", "a.jpg", "b.jpg", "c.jpg"),
+                List.of(), true, true).aenderungen().size());
+        assertNotNull(Seitenbereichsplan.erstelle(4, SEITEN, List.of(), List.of("neu.jpg", "a.jpg", "b.jpg"),
+                List.of("c.jpg"), false, false));
+    }
+
+    /** ORD-DATA-01d.4c.1 F5: ungueltige Listenplaetze werden in jedem Modus abgewiesen, nie uebersprungen. */
+    @Test
+    void ungueltigeListeneintraegeWerdenInJedemModusAbgewiesen() {
+        List<List<String>> ungueltig = List.of(java.util.Arrays.asList("a.jpg", "", "b.jpg"),
+                java.util.Arrays.asList("a.jpg", null, "b.jpg", "c.jpg"), java.util.Arrays.asList("a.jpg", " \t", "b.jpg", "c.jpg"),
+                List.of("a.jpg", "b.jpg", "c.jpg", " A.JPG"));
+        for (List<String> ordner : ungueltig) {
+            for (boolean[] m : new boolean[][]{{true, false}, {true, true}, {false, false}}) {
+                var ex = assertThrows(Schreibvorgang.FachlicheAblehnung.class,
+                        () -> Seitenbereichsplan.erstelle(4, SEITEN, BEREICHE, ordner, List.of(), m[0], m[1]), ordner.toString());
+                assertTrue(ex.getMessage().contains("leeren Eintrag") || ex.getMessage().contains("mehrfach"), ex.getMessage());
+            }
+        }
+        var ex = assertThrows(Schreibvorgang.FachlicheAblehnung.class,
+                () -> Seitenbereichsplan.pruefeDateiliste(java.util.Arrays.asList("a.jpg", "", "b.jpg")));
+        assertTrue(ex.getMessage().contains("Position 2"), ex.getMessage());
+    }
+
+    /** ORD-DATA-01d.4c.1 F5: Mischfall verwaist + ungemappt nennt die richtige Arbeitsreihenfolge. */
+    @Test
+    void mischfallNenntArbeitsreihenfolge() {
+        var ex = assertThrows(Schreibvorgang.FachlicheAblehnung.class,
+                () -> Seitenbereichsplan.erstelle(4, SEITEN, List.of(), List.of("neu.jpg", "a.jpg", "b.jpg"),
+                        List.of("c.jpg"), true, false));
+        assertTrue(ex.getMessage().contains("1. zuerst die verwaisten Eintraege") && ex.getMessage().contains("2. danach"),
+                ex.getMessage());
+    }
+
     @Test
     void vertauschteOderGeloeschteGrenzenWerdenVerweigert() {
         assertThrows(Schreibvorgang.FachlicheAblehnung.class,

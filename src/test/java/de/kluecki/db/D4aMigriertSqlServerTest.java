@@ -35,6 +35,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -488,6 +489,257 @@ class D4aMigriertSqlServerTest {
         }
         System.out.printf("C4 Gleichzeitigkeit: %d Vorgaenge erfolgreich, %d fail-closed abgewiesen%n", erfolge, abgewiesen);
         assertTrue(erfolge >= 10, "je Runde mindestens ein Vorgang erfolgreich");
+    }
+
+    /**
+     * ORD-DATA-01d.4b C4: deterministischer Wechsel des Bandbezugs zwischen den beiden Sperrschritten von
+     * {@code FachlicheSeitenreferenz.bandDesElternobjekts}. Halter A sperrt Band A; der Heftvorgang ermittelt Band A
+     * und wartet auf dessen Sperre. Waehrenddessen setzt Halter A das Heft auf Band B und gibt frei. Halter B haelt
+     * die ganze Zeit eine U-Sperre auf Band B: Der Vorgang darf Band B nie anfordern, sonst bliebe er haengen.
+     */
+    @Test
+    void c4bBandbezugswechselZwischenDenSperrschrittenWirdErkanntUndZurueckgerollt() throws Exception {
+        int bandA = band("C4bA", dateien("C4bA", 1, 2));
+        int bandB = band("C4bB", dateien("C4bB", 1, 2));
+        int heftX = heft(bandA, "C4b-X", 0, 0);
+        Heft h = hefte.findByBand(bandA).stream().filter(x -> x.getHeftID() == heftX).findFirst().orElseThrow();
+        h.setOrt("C4b-Vorgang");
+        List<String> vorA = stand(bandA);
+        List<String> vorB = stand(bandB);
+        String heftVor = zeilen("SELECT CONCAT(HeftNummer, '|', COALESCE(Ort, '-'), '|', SeiteVon, '|', SeiteBis) FROM dbo.Heft WHERE HeftID = ?", heftX).get(0);
+        int j = journalZeilen();
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        CompletableFuture<Void> vorgang = null;
+        try (Connection halterA = D4aTestzugang.schreibend(kontext); Connection halterB = D4aTestzugang.schreibend(kontext)) {
+            halterA.setAutoCommit(false);
+            halterB.setAutoCommit(false);
+            for (Object[] s : new Object[][]{{halterA, bandA}, {halterB, bandB}}) {
+                try (PreparedStatement ps = ((Connection) s[0]).prepareStatement(
+                        "SELECT QuelleID FROM dbo.Quelle WITH (UPDLOCK, HOLDLOCK) WHERE QuelleID = ?")) {
+                    ps.setInt(1, (Integer) s[1]);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        assertTrue(rs.next());
+                    }
+                }
+            }
+            try {
+                vorgang = CompletableFuture.runAsync(() -> hefte.update(h), pool);
+                Thread.sleep(3000);
+                assertFalse(vorgang.isDone(), "Vorgang wartet im ersten Sperrschritt auf Band A");
+                String hs = System.getProperty("ordinata.d4a.handshake");
+                if (hs != null && !hs.isBlank()) {
+                    Path ordner = Path.of(hs);
+                    Files.writeString(ordner.resolve("c4b.blockiert"), "Band A=" + bandA + " B=" + bandB + " Heft=" + heftX);
+                    for (int i = 0; i < 120 && !Files.exists(ordner.resolve("c4b.fertig")); i++) {
+                        Thread.sleep(500);
+                    }
+                    assertTrue(Files.exists(ordner.resolve("c4b.fertig")), "Sperrmomentaufnahme erstellt");
+                }
+                try (PreparedStatement ps = halterA.prepareStatement("UPDATE dbo.Heft SET BandID = ? WHERE HeftID = ? AND BandID = ?")) {
+                    ps.setInt(1, bandB);
+                    ps.setInt(2, heftX);
+                    ps.setInt(3, bandA);
+                    assertEquals(1, ps.executeUpdate(), "fremder Bandwechsel des Hefts");
+                }
+                long t0 = System.nanoTime();
+                halterA.commit();
+                // Band B bleibt von Halter B gesperrt: Der Vorgang muss ohne Sperranforderung auf Band B enden.
+                CompletableFuture<Void> laufend = vorgang;
+                ExecutionException ex = assertThrows(ExecutionException.class, () -> laufend.get(20, TimeUnit.SECONDS));
+                System.out.printf("C4b Abweisung %.2f s nach Freigabe von Band A, Band B weiter fremd gesperrt: %s%n",
+                        (System.nanoTime() - t0) / 1e9, meldung(ex.getCause()));
+                assertTrue(meldung(ex).contains("Bandbezug hat sich waehrend der Bearbeitung geaendert"), meldung(ex));
+                assertFalse(kontext.schreibjournal().istGesperrt(), "kein offener Vorgang");
+            } finally {
+                halterA.rollback();
+                halterB.rollback();
+                if (vorgang != null) {
+                    try {
+                        vorgang.get(60, TimeUnit.SECONDS);
+                    } catch (Exception ignoriert) {
+                        // Ergebnis oben geprueft
+                    }
+                }
+                pool.shutdown();
+            }
+        }
+        List<String> typen = journal(j, "Heft " + heftX);
+        System.out.println("C4b Journal: " + typen);
+        assertTrue(typen.contains("BEGINN") && typen.contains("ROLLBACK") && !typen.contains("COMMIT"), typen.toString());
+        // einzige Aenderung: der fremde Bandwechsel; Ort und Seiten unveraendert, Seitenstand beider Baende unveraendert
+        assertEquals(List.of(bandB + "|" + heftVor), zeilen("SELECT CONCAT(BandID, '|', HeftNummer, '|', COALESCE(Ort, '-'), '|', SeiteVon, '|', SeiteBis) FROM dbo.Heft WHERE HeftID = ?", heftX));
+        assertEquals(vorA.stream().filter(z -> !z.startsWith("Heft|")).toList(), stand(bandA).stream().filter(z -> !z.startsWith("Heft|")).toList());
+        List<String> nachB = new ArrayList<>(stand(bandB));
+        assertTrue(nachB.containsAll(vorB) && nachB.size() == vorB.size() + 1, "Band B nur um das fremd verschobene Heft erweitert");
+    }
+
+    /**
+     * ORD-DATA-01d.4b D: bereitet ausschliesslich in der Testdatenbank den Band D4A-D/1900 fuer die manuelle
+     * Sichtpruefung vor (nur mit -Dordinata.d4a.d=VORBEREITEN). Drei gemappte Bilder, ein viertes ungemapptes Bild
+     * vor den anderen (loest beim Oeffnen des Seitenmappings die Bereichsvorschau aus), Heft und Eintrag auf Seite 2-3.
+     */
+    @Test
+    void dVorbereitungSichtpruefung() throws Exception {
+        Assumptions.assumeTrue("VORBEREITEN".equals(System.getProperty("ordinata.d4a.d")), "nur auf Anforderung");
+        java.util.Properties p = new java.util.Properties();
+        try (var r = Files.newBufferedReader(Path.of(System.getProperty("ordinata.testkonfiguration")))) {
+            p.load(r);
+        }
+        Path ordner = Path.of(p.getProperty("pfad.bilder"), "D4A-D", "1900");
+        assertTrue(ordner.toString().contains("tmp-d4a"), "nur Testbildordner");
+        Files.createDirectories(ordner);
+        for (String n : List.of("D4AD-05.jpg", "D4AD-10.jpg", "D4AD-20.jpg", "D4AD-30.jpg")) {
+            var bild = new java.awt.image.BufferedImage(400, 560, java.awt.image.BufferedImage.TYPE_INT_RGB);
+            var g = bild.createGraphics();
+            g.setColor(java.awt.Color.WHITE);
+            g.fillRect(0, 0, 400, 560);
+            g.setColor(java.awt.Color.BLACK);
+            g.setFont(new java.awt.Font("SansSerif", java.awt.Font.BOLD, 48));
+            g.drawString(n, 30, 280);
+            g.dispose();
+            javax.imageio.ImageIO.write(bild, "jpg", ordner.resolve(n).toFile());
+        }
+        int band = new QuelleRepository().insertBand("D4A-D", 1900);
+        mapping.initialisiereGrundmappingFuerBand(band, List.of("D4AD-10.jpg", "D4AD-20.jpg", "D4AD-30.jpg"));
+        int heftId = heft(band, "D-Heft", 2, 3);
+        eintrag(heftId, "D-Eintrag", 2, 3);
+        System.out.println("D Band=" + band + " Heft=" + heftId + " Ordner=" + ordner);
+        stand(band).forEach(z -> System.out.println("D-VOR|" + z));
+    }
+
+    /**
+     * ORD-DATA-01d.4c F5 am realen Server: Band 239 (D4A-D) hat das ungemappte Bild D4AD-05. BildIndex-Neuaufbau und
+     * Mapping-Bereinigung mit Neuaufbau werden im Schreibpfad (ohne vorherige Vorschau) abgewiesen, Bestand unveraendert.
+     */
+    @Test
+    void f5NeuaufbauMitUngemapptenBildernWirdImSchreibpfadAbgewiesen() throws Exception {
+        Assumptions.assumeTrue("F5".equals(System.getProperty("ordinata.d4a.f5")), "nur auf Anforderung");
+        int band = 239;
+        assertEquals(List.of("D4A-D|1900"), zeilen("SELECT CONCAT(Land, '|', Jahr) FROM dbo.Quelle WHERE QuelleID = ?", band));
+        List<String> ordner = List.of("D4AD-05.jpg", "D4AD-10.jpg", "D4AD-20.jpg", "D4AD-30.jpg");
+        List<String> vor = stand(band);
+        int j = journalZeilen();
+        SchreibFehler a = assertThrows(SchreibFehler.class, () -> mapping.synchronisiereBildIndexNachDateinamen(band, ordner, null));
+        SchreibFehler b = assertThrows(SchreibFehler.class, () -> mapping.bereinigeMapping(band, List.of(), ordner, true, null));
+        for (SchreibFehler f : List.of(a, b)) {
+            assertTrue(meldung(f).contains("ohne Seitenmapping (D4AD-05.jpg)") && meldung(f).contains("zuerst das Seitenmapping ergaenzen"), meldung(f));
+        }
+        RuntimeException vorschau = assertThrows(RuntimeException.class, () -> mapping.vorschau(band, ordner, List.of(), true, false));
+        assertTrue(meldung(vorschau).startsWith("Im Bildordner liegt 1 Bilddatei ohne Seitenmapping"), meldung(vorschau));
+        assertEquals(vor, stand(band), "Bestand unveraendert");
+        List<String> typen = journal(j, "Band " + band);
+        System.out.println("F5 Journal: " + typen + " / " + meldung(b));
+        assertEquals(List.of("BEGINN", "ROLLBACK", "BEGINN", "ROLLBACK"), typen);
+        assertFalse(kontext.schreibjournal().istGesperrt(), "kein offener Vorgang");
+    }
+
+    /** ORD-DATA-01d.4c.1 F5 am realen Server: Dateiliste mit leerem Platz wird in allen positionsgebenden Schreibpfaden abgewiesen. */
+    @Test
+    void f5LeererListenplatzWirdInAllenSchreibpfadenAbgewiesen() throws Exception {
+        Assumptions.assumeTrue("F5".equals(System.getProperty("ordinata.d4a.f5")), "nur auf Anforderung");
+        int band = 239;
+        assertEquals(List.of("D4A-D|1900"), zeilen("SELECT CONCAT(Land, '|', Jahr) FROM dbo.Quelle WHERE QuelleID = ?", band));
+        List<String> vor = stand(band);
+        int j = journalZeilen();
+        List<List<String>> listen = List.of(java.util.Arrays.asList("D4AD-05.jpg", "", "D4AD-10.jpg", "D4AD-20.jpg", "D4AD-30.jpg"),
+                java.util.Arrays.asList("D4AD-05.jpg", "D4AD-10.jpg", null, "D4AD-20.jpg", "D4AD-30.jpg"),
+                java.util.Arrays.asList("D4AD-05.jpg", "D4AD-10.jpg", "D4AD-20.jpg", "  ", "D4AD-30.jpg"));
+        List<org.junit.jupiter.api.function.Executable> pfade = List.of(
+                () -> mapping.synchronisiereMappingMitDateiliste(band, listen.get(0), null),
+                () -> mapping.synchronisiereBildIndexNachDateinamen(band, listen.get(1), null),
+                () -> mapping.bereinigeMapping(band, List.of(), listen.get(2), true, null),
+                () -> mapping.initialisiereGrundmappingFuerBand(band, listen.get(0)),
+                () -> mapping.erweitereMappingFuerBandFallsNoetig(band, listen.get(1)),
+                () -> mapping.erweitereMappingFuerBandFallsNoetig(band, java.util.Arrays.asList("D4AD-05.jpg", "d4ad-05.JPG ")));
+        for (var p : pfade) {
+            SchreibFehler f = assertThrows(SchreibFehler.class, p);
+            assertTrue(meldung(f).contains("leeren Eintrag") || meldung(f).contains("mehrfach"), meldung(f));
+        }
+        // 01d.4c.2: fehlende Liste fachlich abgewiesen (nicht stillschweigend ignoriert)
+        for (org.junit.jupiter.api.function.Executable p : List.<org.junit.jupiter.api.function.Executable>of(
+                () -> mapping.synchronisiereMappingMitDateiliste(band, null, null),
+                () -> mapping.erweitereMappingFuerBandFallsNoetig(band, null))) {
+            SchreibFehler f = assertThrows(SchreibFehler.class, p);
+            assertTrue(meldung(f).contains("Die Dateiliste fehlt"), meldung(f));
+        }
+        RuntimeException vorschau = assertThrows(RuntimeException.class, () -> mapping.vorschau(band, listen.get(0), List.of(), true, true));
+        assertTrue(meldung(vorschau).startsWith("Die Dateiliste enthaelt an Position 2 einen leeren Eintrag"), meldung(vorschau));
+        assertEquals(vor, stand(band), "Bestand unveraendert");
+        List<String> typen = journal(j, "Band " + band);
+        System.out.println("F5.1 Journal: " + typen);
+        assertEquals(8, java.util.Collections.frequency(typen, "ROLLBACK"), typen.toString());
+        assertFalse(typen.contains("COMMIT"), typen.toString());
+        assertFalse(kontext.schreibjournal().istGesperrt(), "kein offener Vorgang");
+    }
+
+    /**
+     * ORD-DATA-01d.4d D3b/Mischfall/D4 ueber die Produktpfade der Oberflaeche (ohne UI) an Band 239. Erwartet D4AD-20.jpg
+     * ausgelagert (verwaister, referenzierter Eintrag) und D4AD-05.jpg ungemappt; verschiebt D4AD-20.jpg danach zurueck.
+     */
+    @Test
+    void d4dBediennachweiseUeberProduktpfade() throws Exception {
+        Assumptions.assumeTrue("4D".equals(System.getProperty("ordinata.d4a.d")), "nur auf Anforderung");
+        int band = 239;
+        java.util.Properties p = new java.util.Properties();
+        try (var r = Files.newBufferedReader(Path.of(System.getProperty("ordinata.testkonfiguration")))) {
+            p.load(r);
+        }
+        Path ordner = Path.of(p.getProperty("pfad.bilder"), "D4A-D", "1900");
+        Path ausgelagert = Path.of(p.getProperty("pfad.bilder")).getParent().resolve("ausgelagert").resolve("D4AD-20.jpg");
+        assertTrue(ordner.toString().contains("tmp-d4a") && Files.exists(ausgelagert) && !Files.exists(ordner.resolve("D4AD-20.jpg")));
+        List<String> mitLuecke = List.of("D4AD-05.jpg", "D4AD-10.jpg", "D4AD-30.jpg");
+        List<String> verwaist = List.of("D4AD-20.jpg");
+        assertEquals(verwaist, mapping.findeVerwaisteDateinamenZuBand(band, mitLuecke));
+        List<String> vor = stand(band);
+        int j = journalZeilen();
+
+        // Mischfall: Bereinigen mit Neuaufbau und BildIndex-Neuaufbau nennen die Arbeitsreihenfolge
+        RuntimeException mv = assertThrows(RuntimeException.class, () -> mapping.vorschau(band, mitLuecke, verwaist, true, false));
+        SchreibFehler mb = assertThrows(SchreibFehler.class, () -> mapping.bereinigeMapping(band, verwaist, mitLuecke, true, null));
+        SchreibFehler mi = assertThrows(SchreibFehler.class, () -> mapping.synchronisiereBildIndexNachDateinamen(band, mitLuecke, null));
+        for (Throwable t : List.of(mv, mb, mi)) {
+            assertTrue(meldung(t).contains("1. zuerst die verwaisten Eintraege"), meldung(t));
+        }
+        // Ergaenzen bei verwaistem Eintrag (W5) abgewiesen
+        SchreibFehler me = assertThrows(SchreibFehler.class, () -> mapping.synchronisiereMappingMitDateiliste(band, mitLuecke, null));
+        System.out.println("4D Mischfall: " + meldung(mb) + "\n4D Ergaenzen bei verwaist: " + meldung(me));
+
+        // D3b: "Verwaiste loeschen" wie in der Oberflaeche (Vorschau ohne Neuaufbau, dann Bereinigung mit Planhash)
+        String hash = null;
+        try {
+            var plan = mapping.vorschau(band, mitLuecke, verwaist, false, false);
+            hash = plan.hash();
+            System.out.println("4D D3b Vorschau: " + plan.aenderungen());
+        } catch (RuntimeException ex) {
+            System.out.println("4D D3b Vorschau abgewiesen: " + meldung(ex));
+        }
+        String h = hash;
+        SchreibFehler d3b = assertThrows(SchreibFehler.class, () -> mapping.bereinigeMapping(band, verwaist, mitLuecke, false, h));
+        System.out.println("4D D3b: " + meldung(d3b));
+        assertEquals(vor, stand(band), "Mischfall und D3b aendern nichts");
+        assertFalse(kontext.schreibjournal().istGesperrt());
+
+        // Testdatei zurueck (umkehrbar, nur Testordner)
+        Files.move(ausgelagert, ordner.resolve("D4AD-20.jpg"));
+        List<String> voll = List.of("D4AD-05.jpg", "D4AD-10.jpg", "D4AD-20.jpg", "D4AD-30.jpg");
+
+        // D4: erst BildIndex-Neuaufbau (F5-Abweisung), dann Ergaenzen mit Vorschau und Bestaetigung
+        SchreibFehler f5 = assertThrows(SchreibFehler.class, () -> mapping.synchronisiereBildIndexNachDateinamen(band, voll, null));
+        assertTrue(meldung(f5).contains("1 Bilddatei ohne Seitenmapping (D4AD-05.jpg)"), meldung(f5));
+        var plan = mapping.vorschau(band, voll, List.of(), true, true);
+        System.out.println("4D D4 Vorschau: " + plan.aenderungen());
+        assertEquals(1, mapping.synchronisiereMappingMitDateiliste(band, voll, plan.hash()));
+        List<String> nach = zeilen("SELECT CONCAT(MappingID, '|', Dateiname, '|', BildIndex, '|', LogischeSeite) FROM dbo.SeitenMapping WHERE BandID = ? ORDER BY BildIndex", band);
+        System.out.println("4D D4 Mapping: " + nach);
+        assertEquals(4, nach.size());
+        assertTrue(nach.get(0).endsWith("|D4AD-05.jpg|1|1"), nach.get(0));
+        assertEquals(List.of("114088|D4AD-10.jpg|2|2", "114089|D4AD-20.jpg|3|3", "114090|D4AD-30.jpg|4|4"), nach.subList(1, 4));
+        assertEquals(List.of("3|4|114089|114090"), zeilen("SELECT CONCAT(SeiteVon, '|', SeiteBis, '|', MappingIDVon, '|', MappingIDBis) FROM dbo.Heft WHERE HeftID = 100"));
+        assertEquals(List.of("3|4|114089|114090"), zeilen("SELECT CONCAT(SeiteVon, '|', SeiteBis, '|', MappingIDVon, '|', MappingIDBis) FROM dbo.HeftEintrag WHERE HeftEintragID = 359"));
+        List<String> typen = journal(j, "Band " + band);
+        System.out.println("4D Journal: " + typen);
+        assertEquals(1, java.util.Collections.frequency(typen, "COMMIT"), typen.toString());
+        assertFalse(kontext.schreibjournal().istGesperrt(), "kein offener Vorgang");
     }
 
     // ------------------------------------------------------------------ C5

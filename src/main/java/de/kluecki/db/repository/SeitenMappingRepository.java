@@ -128,7 +128,8 @@ public class SeitenMappingRepository {
         });
     }
 
-    public void initialisiereGrundmappingFuerBand(int bandId, List<String> dateinamen) {
+    public void initialisiereGrundmappingFuerBand(int bandId, List<String> uebergebeneDateinamen) {
+        List<String> dateinamen = dateilistenAbbild(uebergebeneDateinamen);
         de.kluecki.ordinata.security.Schreibschutz.pruefe(
                 de.kluecki.ordinata.security.Schreibeinstieg.GRUNDMAPPING);
 
@@ -136,7 +137,7 @@ public class SeitenMappingRepository {
             return;
         }
 
-        if (dateinamen == null || dateinamen.isEmpty()) {
+        if (dateinamen != null && dateinamen.isEmpty()) {
             return;
         }
 
@@ -153,16 +154,15 @@ public class SeitenMappingRepository {
 
         // ORD-SEC-02b: ganzes Grundmapping in einer Transaktion (kein Teilergebnis bei Abbruch)
         Schreibvorgang.ausfuehren(Schreibeinstieg.GRUNDMAPPING,
-                "Grundmapping Band " + bandId + " (" + dateinamen.size() + " Dateien)", v -> {
+                "Grundmapping Band " + bandId + " (" + (dateinamen == null ? 0 : dateinamen.size()) + " Dateien)", v -> {
             v.sichereBand(bandId);
+            Seitenbereichsplan.pruefeDateiliste(dateinamen); // 01d.4c.1 F5: keine uebersprungenen Listenplaetze
             // ORD-DATA-01b.2: gemeinsame Integritaetspruefung in derselben Transaktion; Positionen, an denen
             // bereits dieselbe Datei steht, werden uebersprungen, jede andere Belegung fuehrt zur Ablehnung
             Map<Integer, String> geplant = new java.util.LinkedHashMap<>();
             for (int i = 0; i < dateinamen.size(); i++) {
                 String dateiname = dateinamen.get(i);
-                if (dateiname != null && !dateiname.isBlank()) {
-                    geplant.put(i + 1, dateiname);
-                }
+                geplant.put(i + 1, dateiname);
             }
             boolean grundmapping = v.sperreUndZaehle("dbo.SeitenMapping", "BandID = ?", bandId) == 0;
             Map<Integer, String> neu = pruefeEinfuegung(v, bandId, geplant, true);
@@ -263,11 +263,12 @@ public class SeitenMappingRepository {
         return null;
     }
 
-    public int erweitereMappingFuerBandFallsNoetig(int bandId, List<String> dateinamen) {
+    public int erweitereMappingFuerBandFallsNoetig(int bandId, List<String> uebergebeneDateinamen) {
+        List<String> dateinamen = dateilistenAbbild(uebergebeneDateinamen);
         de.kluecki.ordinata.security.Schreibschutz.pruefe(
                 de.kluecki.ordinata.security.Schreibeinstieg.MAPPING_ERWEITERN);
 
-        if (dateinamen == null || dateinamen.isEmpty()) {
+        if (dateinamen != null && dateinamen.isEmpty()) {
             return 0;
         }
 
@@ -282,9 +283,10 @@ public class SeitenMappingRepository {
 
         // ORD-SEC-02b: Lesen und Ergaenzen in einer Transaktion; Band gegen Loeschen gesperrt.
         return Schreibvorgang.ausfuehren(Schreibeinstieg.MAPPING_ERWEITERN,
-                "Mapping erweitern Band " + bandId + " (" + dateinamen.size() + " Dateien)", v -> {
+                "Mapping erweitern Band " + bandId + " (" + (dateinamen == null ? 0 : dateinamen.size()) + " Dateien)", v -> {
             Connection conn = v.verbindung();
             v.sichereBand(bandId);
+            Seitenbereichsplan.pruefeDateiliste(dateinamen);
             try (PreparedStatement psVorhanden = conn.prepareStatement(sqlVorhanden)) {
             psVorhanden.setInt(1, bandId);
 
@@ -302,7 +304,7 @@ public class SeitenMappingRepository {
             Map<Integer, String> geplant = new java.util.LinkedHashMap<>();
             int bildIndex = 1;
             for (String dateiname : dateinamen) {
-                if (dateiname != null && !dateiname.isBlank() && !vorhandeneDateinamen.contains(schluessel(dateiname))) {
+                if (!vorhandeneDateinamen.contains(schluessel(dateiname))) {
                     geplant.put(bildIndex, dateiname);
                 }
                 bildIndex++;
@@ -478,16 +480,9 @@ public class SeitenMappingRepository {
         return treffer;
     }
 
-    /** Normalisierte, eindeutige Dateiliste; doppelte Namen fuehren zur Ablehnung. */
-    private static Set<String> dateiSchluessel(List<String> dateinamen) throws Schreibvorgang.FachlicheAblehnung {
-        Set<String> s = new HashSet<>();
-        for (String d : dateinamen) {
-            if (d != null && !d.isBlank() && !s.add(schluessel(d))) {
-                throw new Schreibvorgang.FachlicheAblehnung("Die Dateiliste enthaelt den Namen '" + d
-                        + "' mehrfach. Das Mapping wurde nicht geaendert.");
-            }
-        }
-        return s;
+    /** Dasselbe Listenabbild verwenden, bis die Transaktion abgeschlossen ist. */
+    private static List<String> dateilistenAbbild(List<String> dateinamen) {
+        return dateinamen == null ? null : new ArrayList<>(dateinamen);
     }
 
     private static Bestand leseBestand(Schreibvorgang v, int bandId, Set<String> dateien) throws java.sql.SQLException {
@@ -534,13 +529,14 @@ public class SeitenMappingRepository {
         return bereinigeMapping(bandId, bestaetigteVerwaiste, dateinamen, neuIndizieren, null);
     }
 
-    public Bereinigung bereinigeMapping(int bandId, List<String> bestaetigteVerwaiste, List<String> dateinamen,
+    public Bereinigung bereinigeMapping(int bandId, List<String> bestaetigteVerwaiste, List<String> uebergebeneDateinamen,
                                         boolean neuIndizieren, String bestaetigterPlan) {
+        List<String> dateinamen = dateilistenAbbild(uebergebeneDateinamen);
         de.kluecki.ordinata.security.Schreibschutz.pruefe(Schreibeinstieg.MAPPING_EINTRAG_LOESCHEN);
         if (neuIndizieren) {
             de.kluecki.ordinata.security.Schreibschutz.pruefe(Schreibeinstieg.BILDINDEX_NEUAUFBAU);
         }
-        if (bandId <= 0 || dateinamen == null || bestaetigteVerwaiste == null) {
+        if (bandId <= 0 || bestaetigteVerwaiste == null) {
             throw new IllegalArgumentException("Band und Dateiliste sind erforderlich.");
         }
         List<String> verwaiste = List.copyOf(bestaetigteVerwaiste);
@@ -549,7 +545,7 @@ public class SeitenMappingRepository {
                 "Mapping bereinigen Band " + bandId + " (" + verwaiste.size() + " verwaist bestaetigt, "
                         + (neuIndizieren ? "mit" : "ohne") + " Neuindizierung)", v -> {
             v.sichereBand(bandId);
-            Set<String> dateien = dateiSchluessel(dateinamen);
+            Set<String> dateien = Seitenbereichsplan.pruefeDateiliste(dateinamen);
             Bestand b = leseBestand(v, bandId, dateien);
             // ORD-SEC-02b.2c: bestaetigt sind die exakten Datenbankwerte (wie angezeigt), jeder genau einmal
             Set<String> bestaetigt = new HashSet<>();
@@ -603,19 +599,20 @@ public class SeitenMappingRepository {
         return synchronisiereBildIndexNachDateinamen(bandId, dateinamen, null);
     }
 
-    public int synchronisiereBildIndexNachDateinamen(int bandId, List<String> dateinamen, String bestaetigterPlan) {
+    public int synchronisiereBildIndexNachDateinamen(int bandId, List<String> uebergebeneDateinamen, String bestaetigterPlan) {
+        List<String> dateinamen = dateilistenAbbild(uebergebeneDateinamen);
         de.kluecki.ordinata.security.Schreibschutz.pruefe(
                 de.kluecki.ordinata.security.Schreibeinstieg.BILDINDEX_NEUAUFBAU);
 
-        if (bandId <= 0 || dateinamen == null || dateinamen.isEmpty()) {
+        if (bandId <= 0 || (dateinamen != null && dateinamen.isEmpty())) {
             return 0;
         }
         return Schreibvorgang.ausfuehren(Schreibeinstieg.BILDINDEX_NEUAUFBAU,
-                "BildIndex Band " + bandId + " (" + dateinamen.size() + " Dateien)", v -> {
+                "BildIndex Band " + bandId + " (" + (dateinamen == null ? 0 : dateinamen.size()) + " Dateien)", v -> {
             v.sichereBand(bandId);
             pruefeStabileBezuege(v, bandId);
             bestaetigePlan(v, bandId, dateinamen, List.of(), true, false, bestaetigterPlan);
-            int n = positioniere(v, bandId, dateinamen, dateiSchluessel(dateinamen), false);
+            int n = positioniere(v, bandId, dateinamen, Seitenbereichsplan.pruefeDateiliste(dateinamen), false);
             v.detail("BildIndex: " + n + " Zeilen neu indiziert");
             return n;
         });
@@ -632,21 +629,21 @@ public class SeitenMappingRepository {
         return synchronisiereMappingMitDateiliste(bandId, dateinamen, null);
     }
 
-    public int synchronisiereMappingMitDateiliste(int bandId, List<String> dateinamen, String bestaetigterPlan) {
+    public int synchronisiereMappingMitDateiliste(int bandId, List<String> uebergebeneDateinamen, String bestaetigterPlan) {
+        List<String> dateinamen = dateilistenAbbild(uebergebeneDateinamen);
         de.kluecki.ordinata.security.Schreibschutz.pruefe(
                 de.kluecki.ordinata.security.Schreibeinstieg.MAPPING_SYNCHRONISIEREN);
 
         if (bandId <= 0
-                || dateinamen == null
-                || dateinamen.isEmpty()) {
+                || (dateinamen != null && dateinamen.isEmpty())) {
             return 0;
         }
         return Schreibvorgang.ausfuehren(Schreibeinstieg.MAPPING_SYNCHRONISIEREN,
-                "Mapping synchronisieren Band " + bandId + " (" + dateinamen.size() + " Dateien)", v -> {
+                "Mapping synchronisieren Band " + bandId + " (" + (dateinamen == null ? 0 : dateinamen.size()) + " Dateien)", v -> {
             v.sichereBand(bandId);
             pruefeStabileBezuege(v, bandId);
             bestaetigePlan(v, bandId, dateinamen, List.of(), true, true, bestaetigterPlan);
-            int ergaenzt = positioniere(v, bandId, dateinamen, dateiSchluessel(dateinamen), true);
+            int ergaenzt = positioniere(v, bandId, dateinamen, Seitenbereichsplan.pruefeDateiliste(dateinamen), true);
             v.detail("Synchronisiert: " + ergaenzt + " Eintraege ergaenzt");
             return ergaenzt;
         });
@@ -708,7 +705,7 @@ public class SeitenMappingRepository {
                     """)) {
                 for (int i = 0; i < groesse; i++) {
                     String d = dateinamen.get(i);
-                    if (d == null || d.isBlank() || b.gemappt().containsKey(schluessel(d))) {
+                    if (b.gemappt().containsKey(schluessel(d))) {
                         continue;
                     }
                     ps.setInt(1, bandId);
@@ -731,7 +728,7 @@ public class SeitenMappingRepository {
                 """)) {
             for (int i = 0; i < groesse; i++) {
                 String d = dateinamen.get(i);
-                Zeile z = d == null || d.isBlank() ? null : b.gemappt().get(schluessel(d));
+                Zeile z = b.gemappt().get(schluessel(d));
                 if (z == null) {
                     continue;
                 }
@@ -1065,6 +1062,7 @@ public class SeitenMappingRepository {
 
     public Seitenbereichsplan vorschau(int bandId, List<String> ordner, List<String> loeschungen,
                                         boolean neuIndizieren, boolean einfuegen) {
+        List<String> dateinamen = dateilistenAbbild(ordner);
         List<Seitenbereichsplan.Seite> seiten = new ArrayList<>();
         List<Seitenbereichsplan.Bereich> bereiche = new ArrayList<>();
         try (Connection c = DatabaseConnection.getConnection();
@@ -1087,7 +1085,10 @@ public class SeitenMappingRepository {
                             ganzzahlOderNull(rs, "MappingIDVon"), ganzzahlOderNull(rs, "MappingIDBis")));
                 }
             }
-            return Seitenbereichsplan.erstelle(bandId, seiten, bereiche, ordner, loeschungen, neuIndizieren, einfuegen);
+            return Seitenbereichsplan.erstelle(bandId, seiten, bereiche, dateinamen, loeschungen, neuIndizieren, einfuegen);
+        } catch (Schreibvorgang.FachlicheAblehnung e) {
+            // ORD-DATA-01d.4c F5: fachliche Ablehnung der Vorschau mit ihrer eigenen Meldung anzeigen
+            throw new IllegalStateException(e.getMessage(), e);
         } catch (java.sql.SQLException e) {
             throw new IllegalStateException("Die betroffenen Seitenbereiche konnten nicht ermittelt werden.", e);
         }
