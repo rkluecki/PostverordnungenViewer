@@ -439,7 +439,8 @@ class SqlAbfrageKatalogTest {
         // ORD-DATA-01b: 39 (OCR-Update getrennt nach TXT/Download; Neuaufbau fuehrt SeitenOCR und
         //               OcrPruefentscheidung mit)
         // ORD-DATA-01b.1: 38 (einheitliche OCR-Schreibregel: ein gemeinsames Update ohne Seitenangaben)
-        assertEquals(38, texte.size(), "Anzahl schreibender SQL-Texte in den Repositories hat sich geaendert");
+        // ORD-DATA-01d.2: 37 (UPDATE LogischeSeite entfernt, E-D1)
+        assertEquals(37, texte.size(), "Anzahl schreibender SQL-Texte in den Repositories hat sich geaendert");
         FakeJdbc treiber = new FakeJdbc();
         Connection c = SchreibgeschuetzteVerbindung.umhuelle(treiber.verbindung(), s -> { });
         for (String sql : texte) {

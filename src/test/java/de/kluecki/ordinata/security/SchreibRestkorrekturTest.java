@@ -820,8 +820,9 @@ class SchreibRestkorrekturTest {
         assertEquals(new SeitenMappingRepository.Bereinigung(1, 3), erg);
         assertEquals(List.of("DELETE FROM dbo.SeitenMapping [14, 7]"), aenderungen(f, "DELETE", 2),
                 "genau der bestaetigte Datensatz (MappingID 14), nicht 'Café.jpg'");
-        assertEquals(List.of("UPDATE dbo.SeitenMapping [1, 11, 7]", "UPDATE dbo.SeitenMapping [2, 12, 7]",
-                "UPDATE dbo.SeitenMapping [3, 13, 7]"), aenderungen(f, "UPDATE", 3), "Positionierung je MappingID");
+        // ORD-DATA-01d.2: Positionierung setzt BildIndex und LogischeSeite gemeinsam (je MappingID)
+        assertEquals(List.of("UPDATE dbo.SeitenMapping [1, 1, 11, 7]", "UPDATE dbo.SeitenMapping [2, 2, 12, 7]",
+                "UPDATE dbo.SeitenMapping [3, 3, 13, 7]"), aenderungen(f, "UPDATE", 4), "Positionierung je MappingID");
         assertTrue(f.sqlTexte.stream().noneMatch(s -> s.contains("LOWER(") || s.contains("LTRIM(")),
                 "keine Dateinamen-Normalisierung in SQL: " + f.sqlTexte);
         assertEquals(1, f.ereignisse.stream().filter("commit"::equals).count());

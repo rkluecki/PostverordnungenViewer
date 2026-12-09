@@ -90,9 +90,7 @@ import de.kluecki.ordinata.security.SicherheitsKonfiguration;
 import de.kluecki.ordinata.security.SicherheitsKontext;
 import de.kluecki.ordinata.security.SicherheitsStart;
 import javafx.stage.DirectoryChooser;
-import javafx.scene.control.cell.TextFieldTableCell;
 import javafx.util.Duration;
-import javafx.util.converter.DefaultStringConverter;
 import javafx.stage.FileChooser;
 
 
@@ -186,9 +184,6 @@ public class PostverordnungenApp extends Application {
     private List<String> gebieteCache = null;
     private List<HeftEintrag> aktuelleHeftEintragListe = new ArrayList<>();
     private ComboBox<String> cmbTypFilter;
-    private boolean mappingEnterGedrueckt = false;
-    private int mappingZielZeile = -1;
-    private boolean mappingAutoWeiter = false;
     /** ORD-DATA-01b.4: anwendungsweit hoechstens ein Grundmapping-Auftrag. */
     private final GrundmappingSteuerung grundmappingSteuerung = new GrundmappingSteuerung();
 
@@ -5358,7 +5353,7 @@ public class PostverordnungenApp extends Application {
         });
 
         table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY);
-        table.setEditable(true);
+        table.setEditable(false);
 
         TableColumn<SeitenMapping, String> colIndex = new TableColumn<>("BildIndex");
 
@@ -5408,128 +5403,9 @@ public class PostverordnungenApp extends Application {
                 )
         );
 
-        colLogisch.setCellFactory(tc -> {
-            TextFieldTableCell<SeitenMapping, String> cell =
-                    new TextFieldTableCell<>(new DefaultStringConverter()) {
-
-                        @Override
-                        public void updateItem(String item, boolean empty) {
-                            super.updateItem(item, empty);
-
-                            setTextFill(javafx.scene.paint.Color.BLACK);
-
-                            if (empty) {
-                                setText(null);
-                                setGraphic(null);
-                                return;
-                            }
-
-                            if (isEditing()) {
-                                if (getGraphic() instanceof TextField textField) {
-                                    textField.setStyle("-fx-text-fill: black;");
-                                }
-                            } else {
-                                setStyle("-fx-text-fill: black;");
-                            }
-                        }
-
-                        @Override
-                        public void startEdit() {
-                            super.startEdit();
-
-                            if (getGraphic() instanceof TextField textField) {
-                                textField.setStyle("-fx-text-fill: black;");
-                            }
-                        }
-                    };
-
-            cell.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
-                if (event.getCode() == KeyCode.ENTER) {
-                    mappingEnterGedrueckt = true;
-                    mappingZielZeile = cell.getIndex() + 1;
-
-                    System.out.println("ENTER gedrückt in Zeile: " + cell.getIndex());
-                }
-            });
-
-            return cell;
-        });
-
-        colLogisch.setOnEditCommit(event -> {
-
-            System.out.println("EDIT COMMIT: Zeile "
-                    + event.getTablePosition().getRow()
-                    + " | alt=" + event.getOldValue()
-                    + " | neu=" + event.getNewValue());
-
-            SeitenMapping eintrag = event.getRowValue();
-            String neuerWert = event.getNewValue() != null
-                    ? event.getNewValue().trim()
-                    : "";
-
-            if (neuerWert.isBlank()) {
-                zeigeFehler.accept("Logische Seite darf nicht leer sein");
-                setzeHinweisZurueck.run();
-                table.refresh();
-                return;
-            }
-
-            if (hatDoppelteLogischeSeite(table, eintrag, neuerWert)) {
-                zeigeFehler.accept("Diese logische Seite existiert bereits");
-                setzeHinweisZurueck.run();
-                table.refresh();
-                return;
-            }
-
-            // ORD-SEC-02b (ORD-021/050): Tabelle erst nach nachgewiesener Speicherung aendern
-            try {
-                seitenMappingRepository.updateLogischeSeite(
-                        bandId,
-                        eintrag.getBildIndex(),
-                        neuerWert
-                );
-            } catch (RuntimeException schreibfehler) {
-                if (!SchreibfehlerAnzeige.istGespeichert(schreibfehler)) {
-                    zeigeFehler.accept("Nicht gespeichert: " + SchreibfehlerAnzeige.text(schreibfehler)
-                            .replace('\n', ' '));
-                    table.refresh();
-                    return;
-                }
-                SchreibfehlerAnzeige.zeige(table.getScene() != null ? table.getScene().getWindow() : null,
-                        "Seitenmapping", schreibfehler);
-            }
-
-            eintrag.setLogischeSeite(neuerWert);
-
-            zeigeInfo.accept("Seite gespeichert: " + neuerWert);
-            setzeHinweisZurueck.run();
-
-            table.refresh();
-
-            System.out.println("EDIT COMMIT: Zeile "
-                    + event.getTablePosition().getRow()
-                    + " | alt=" + event.getOldValue()
-                    + " | neu=" + event.getNewValue());
-
-            System.out.println("AUSGEWAEHLTE ZEILE: " + table.getSelectionModel().getSelectedIndex());
-
-            if (mappingEnterGedrueckt) {
-                int zielZeile = mappingZielZeile;
-
-                mappingEnterGedrueckt = false;
-                mappingZielZeile = -1;
-
-                Platform.runLater(() -> {
-                    if (zielZeile >= 0 && zielZeile < table.getItems().size()) {
-                        mappingAutoWeiter = true;
-
-                        table.getSelectionModel().clearSelection();
-                        table.getFocusModel().focus(zielZeile, colLogisch);
-                        table.edit(zielZeile, colLogisch);
-                    }
-                });
-            }
-        });
+        // ORD-DATA-01d.2 (E-D1): LogischeSeite ist reine Positionskopie (= BildIndex) und nicht frei bearbeitbar.
+        setzeSchwarzeTabellenZellen(colLogisch);
+        colLogisch.setEditable(false);
 
         table.getColumns().addAll(colIndex, colDateiname, colLogisch);
 
@@ -5611,11 +5487,7 @@ public class PostverordnungenApp extends Application {
                 ladeAktuellesBild();
                 table.refresh();
 
-                if (mappingAutoWeiter) {
-                    mappingAutoWeiter = false;
-                } else {
-                    Platform.runLater(() -> table.getSelectionModel().clearSelection());
-                }
+                Platform.runLater(() -> table.getSelectionModel().clearSelection());
             }
         });
 
@@ -5821,33 +5693,6 @@ public class PostverordnungenApp extends Application {
 
     public static void main(String[] args) {
         launch(args);
-    }
-
-    private boolean hatDoppelteLogischeSeite(TableView<SeitenMapping> table,
-                                             SeitenMapping aktuellerEintrag,
-                                             String logischeSeite) {
-
-        if (logischeSeite == null || logischeSeite.isBlank()) {
-            return false;
-        }
-
-        for (SeitenMapping eintrag : table.getItems()) {
-            if (eintrag == null) {
-                continue;
-            }
-
-            if (eintrag == aktuellerEintrag) {
-                continue;
-            }
-
-            String vorhanden = eintrag.getLogischeSeite();
-
-            if (vorhanden != null && vorhanden.trim().equalsIgnoreCase(logischeSeite.trim())) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private <T> void setzeSchwarzeTabellenZellen(TableColumn<SeitenMapping, T> column) {

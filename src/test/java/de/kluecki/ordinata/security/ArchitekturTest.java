@@ -137,7 +137,8 @@ class ArchitekturTest {
             }
         }
         // ORD-SEC-02b.1: 32 (Mapping-Bereinigung atomar; Neuaufbau in privatem Helfer mit Schreibvorgang-Parameter)
-        assertEquals(32, gepruefteMethoden, "Anzahl schreibender Repository-Methoden hat sich geaendert - "
+        // ORD-DATA-01d.2: 31 (updateLogischeSeite entfernt, E-D1)
+        assertEquals(31, gepruefteMethoden, "Anzahl schreibender Repository-Methoden hat sich geaendert - "
                 + "neue Methoden in Schreibeinstieg eintragen und absichern");
         assertTrue(verstoesse.isEmpty(), "Ohne vorgelagerten Schreibschutz: " + verstoesse);
     }

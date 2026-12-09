@@ -383,8 +383,9 @@ class SchreibbetriebSqlServerTest {
     /**
      * W6: Die Freigaben (MAPPING_ERWEITERN, MAPPING_SYNCHRONISIEREN) sind in der Testkonfiguration enthalten,
      * der Fehler entsteht daher am SQL Server. Die ersten Anweisungen sind gueltig und werden ausgefuehrt;
-     * eine spaetere scheitert gezielt am eindeutigen Index (BandID, LogischeSeite). Erwartet wird der
+     * eine spaetere scheitert gezielt an der Spaltenlaenge Dateiname nvarchar(255). Erwartet wird der
      * Transaktionsrollback mit unveraenderten Zeilenwerten, nicht eine Freigabe-Ausnahme.
+     * ORD-DATA-01d.2: frueher ueber eine frei gesetzte logische Seite provoziert; dieser Pfad ist entfallen.
      */
     @Test
     void transaktionsrollbackNachErfolgreicherTeilanweisung() {
@@ -394,18 +395,18 @@ class SchreibbetriebSqlServerTest {
         int band = q.insertBand(GEBIET, 1860);
         SeitenMappingRepository m = new SeitenMappingRepository();
         m.initialisiereGrundmappingFuerBand(band, List.of("a.jpg", "b.jpg"));
-        m.updateLogischeSeite(band, 2, "4");        // b.jpg traegt die logische Seite "4"
+        String zuLang = "d" + "x".repeat(300) + ".jpg";   // > nvarchar(255): INSERT scheitert am SQL Server
         Map<String, SeitenMapping> vorher = mapping(m, band);
 
-        // Erweitern: c.jpg (Index 3, Seite "3") gelingt, d.jpg (Index 4, Seite "4") verletzt den Index
+        // Erweitern: c.jpg (Index 3) gelingt, die ueberlange Datei (Index 4) scheitert
         SchreibFehler e1 = assertThrows(SchreibFehler.class,
-                () -> m.erweitereMappingFuerBandFallsNoetig(band, List.of("a.jpg", "b.jpg", "c.jpg", "d.jpg")));
+                () -> m.erweitereMappingFuerBandFallsNoetig(band, List.of("a.jpg", "b.jpg", "c.jpg", zuLang)));
         assertEquals(SchreibFehler.Art.NICHT_GESPEICHERT, e1.art(), "SQL-Fehler, keine Freigabe-Ausnahme: " + e1);
         assertNull(SicherheitsAusnahme.findeIn(e1));
 
-        // Synchronisieren: Verschiebung (2 Zeilen) und Einfuegen von c.jpg gelingen, d.jpg scheitert
+        // Synchronisieren: Verschiebung (2 Zeilen) und Einfuegen von c.jpg gelingen, die ueberlange Datei scheitert
         SchreibFehler e2 = assertThrows(SchreibFehler.class,
-                () -> m.synchronisiereMappingMitDateiliste(band, List.of("a.jpg", "b.jpg", "c.jpg", "d.jpg")));
+                () -> m.synchronisiereMappingMitDateiliste(band, List.of("a.jpg", "b.jpg", "c.jpg", zuLang)));
         assertEquals(SchreibFehler.Art.NICHT_GESPEICHERT, e2.art(), "SQL-Fehler, keine Freigabe-Ausnahme: " + e2);
 
         Map<String, SeitenMapping> nachher = mapping(m, band);

@@ -14,14 +14,17 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 /**
  * ORD-DATA-01b: Absicherung der Seitenzuordnung (Download-Schreibpfad, BildIndex-Neuaufbau, Mapping-Bereinigung,
@@ -260,12 +263,154 @@ class SeitenzuordnungAbsicherungTest {
         SicherheitsKontext k = starteKorrektur(f, "BILDINDEX_NEUAUFBAU");
         assertEquals(3, new SeitenMappingRepository().synchronisiereBildIndexNachDateinamen(BAND,
                 List.of("a.jpg", "c.jpg", "b.jpg")));
-        assertEquals(List.of("UPDATE dbo.SeitenOCR [3, 102, 7, 2]", "UPDATE dbo.SeitenOCR [2, 103, 7, 3]"),
+        // ORD-DATA-01d.2: BildIndex und LogischeSeite der OCR-Zeile gemeinsam
+        assertEquals(List.of("UPDATE dbo.SeitenOCR [3, 3, 102, 7, 2]", "UPDATE dbo.SeitenOCR [2, 2, 103, 7, 3]"),
                 aenderungen(f, "UPDATE dbo.SeitenOCR"), "nur verschobene OCR-Zeilen, adressiert mit altem Index");
         assertEquals(List.of("UPDATE dbo.OcrPruefentscheidung [6, 201, 7, 3]", "UPDATE dbo.OcrPruefentscheidung [2, 201, 7, 6]"),
                 aenderungen(f, "UPDATE dbo.OcrPruefentscheidung"), "zweistufig wegen UQ (BandID, BildIndex)");
         assertEquals(1, f.ereignisse.stream().filter("commit"::equals).count(), "eine Transaktion");
         assertTrue(journal(k).contains("Mitgefuehrt: 2 OCR-Zeilen, 1 Pruefentscheidungen [201:3->2]"), journal(k));
+    }
+
+    // ======================================================================== ORD-DATA-01d.2 / ORD-105
+
+    /**
+     * Spielt die ausgefuehrten Mapping-Anweisungen auf einer Tabelle im Speicher nach (Ausgangsbestand mit
+     * LogischeSeite = BildIndex) und prueft nach <em>jeder</em> Anweisung die beiden eindeutigen Indizes
+     * UX (BandID, BildIndex) und UX (BandID, LogischeSeite). Liefert den Endzustand MappingID -> {Index, Seite}.
+     * Ersetzt keinen Test am echten SQL Server (Reihenfolge innerhalb einer Anweisung wird nicht nachgebildet).
+     */
+    private static Map<Integer, String[]> spieleMappingNach(List<Map<String, Object>> bestand, List<String> ausfuehrungen) {
+        Map<Integer, String[]> t = new java.util.TreeMap<>();
+        for (Map<String, Object> z : bestand) {
+            String i = String.valueOf(z.get("BildIndex"));
+            t.put((Integer) z.get("MappingID"), new String[]{i, i});
+        }
+        int neueId = 1000;
+        for (String a : ausfuehrungen) {
+            if (!a.startsWith("UPDATE dbo.SeitenMapping") && !a.startsWith("INSERT INTO dbo.SeitenMapping")) {
+                continue;
+            }
+            String[] p = a.substring(a.indexOf('[') + 1, a.lastIndexOf(']')).split(", ");
+            if (a.startsWith("INSERT")) {                       // [Band, Index, Datei, Seite]
+                t.put(neueId++, new String[]{p[1], p[3]});
+            } else if (p.length == 3) {                         // Stufe 1: [Verschiebung, Verschiebung, Band]
+                int v = Integer.parseInt(p[0]);
+                for (String[] w : t.values()) {
+                    int alt = Integer.parseInt(w[0]);
+                    w[0] = String.valueOf(alt + v);
+                    w[1] = String.valueOf(alt + Integer.parseInt(p[1]));
+                }
+            } else if (p.length == 4) {                         // Positionieren: [Index, Seite, MappingID, Band]
+                t.put(Integer.parseInt(p[2]), new String[]{p[0], p[1]});
+            } else {
+                fail("unerwartete Mapping-Anweisung (alte Form ohne LogischeSeite?): " + a);
+            }
+            for (int spalte = 0; spalte < 2; spalte++) {
+                Set<String> werte = new HashSet<>();
+                for (String[] w : t.values()) {
+                    assertTrue(werte.add(w[spalte]), (spalte == 0 ? "UX BildIndex" : "UX LogischeSeite")
+                            + " verletzt nach: " + a);
+                }
+            }
+        }
+        return t;
+    }
+
+    @Test
+    void ord105_einfuegungMittenImBandVerletztKeinenEindeutigenIndexUndHaeltPositionsgleichheit() throws Exception {
+        SchreibFake f = neuaufbauFake(abc(), List.of(), List.of(), List.of());
+        starteKorrektur(f, "MAPPING_SYNCHRONISIEREN");
+        assertEquals(1, new SeitenMappingRepository().synchronisiereMappingMitDateiliste(BAND,
+                List.of("a.jpg", "x.jpg", "b.jpg", "c.jpg")));
+        assertTrue(f.sqlTexte.stream().anyMatch(s -> s.contains("SET BildIndex = BildIndex + ?,")
+                && s.contains("LogischeSeite = CONVERT(nvarchar(20), BildIndex + ?)")), "Stufe 1 verschiebt beide Spalten");
+        Map<Integer, String[]> ende = spieleMappingNach(abc(), f.ausfuehrungen);
+        assertEquals(4, ende.size());
+        for (Map.Entry<Integer, String[]> e : ende.entrySet()) {
+            assertEquals(e.getValue()[0], e.getValue()[1], "LogischeSeite = BildIndex fuer MappingID " + e.getKey());
+        }
+        assertEquals("2", ende.get(1000)[0], "x.jpg auf Position 2");
+        assertEquals(List.of("1", "3", "4"), List.of(ende.get(11)[0], ende.get(12)[0], ende.get(13)[0]));
+        assertTrue(f.sqlTexte.stream().anyMatch(s -> s.contains("LogischeSeite <> CONVERT(nvarchar(20), BildIndex)")),
+                "Abschlusspruefung auf Positionsgleichheit");
+        assertEquals(1, f.ereignisse.stream().filter("commit"::equals).count());
+    }
+
+    @Test
+    void ord105_einfuegungAmAnfangUndAmEndeSowieReineVerschiebungHaltenPositionsgleichheit() throws Exception {
+        record Fall(String einstieg, List<String> dateien, boolean synchronisieren, int neu) {
+        }
+        for (Fall fall : List.of(
+                new Fall("MAPPING_SYNCHRONISIEREN", List.of("0.jpg", "a.jpg", "b.jpg", "c.jpg"), true, 1),
+                new Fall("MAPPING_SYNCHRONISIEREN", List.of("a.jpg", "b.jpg", "c.jpg", "z.jpg"), true, 1),
+                new Fall("BILDINDEX_NEUAUFBAU", List.of("c.jpg", "a.jpg", "b.jpg"), false, 0))) {
+            SicherheitsKontext.zuruecksetzenNurFuerTests();
+            SchreibFake f = neuaufbauFake(abc(), List.of(), List.of(), List.of());
+            starteKorrektur(f, fall.einstieg());
+            SeitenMappingRepository r = new SeitenMappingRepository();
+            if (fall.synchronisieren()) {
+                r.synchronisiereMappingMitDateiliste(BAND, fall.dateien());
+            } else {
+                r.synchronisiereBildIndexNachDateinamen(BAND, fall.dateien());
+            }
+            Map<Integer, String[]> ende = spieleMappingNach(abc(), f.ausfuehrungen);
+            assertEquals(3 + fall.neu(), ende.size(), fall.dateien().toString());
+            for (String[] w : ende.values()) {
+                assertEquals(w[0], w[1], fall.dateien() + ": LogischeSeite = BildIndex");
+            }
+        }
+    }
+
+    @Test
+    void ord105_reineVerschiebungFuehrtAuchDieLogischeSeiteDerOcrMit() throws Exception {
+        SchreibFake f = neuaufbauFake(abc(), List.of(ocr(101, "a.jpg", 1), ocr(103, "c.jpg", 3)), List.of(), List.of());
+        starteKorrektur(f, "BILDINDEX_NEUAUFBAU");
+        new SeitenMappingRepository().synchronisiereBildIndexNachDateinamen(BAND, List.of("c.jpg", "a.jpg", "b.jpg"));
+        assertEquals(List.of("UPDATE dbo.SeitenOCR [2, 2, 101, 7, 1]", "UPDATE dbo.SeitenOCR [1, 1, 103, 7, 3]"),
+                aenderungen(f, "UPDATE dbo.SeitenOCR"));
+        assertTrue(f.sqlTexte.stream().filter(s -> s.startsWith("UPDATE dbo.SeitenOCR"))
+                .allMatch(s -> s.contains("SET BildIndex = ?,") && s.contains("LogischeSeite = ?")));
+    }
+
+    @Test
+    void einzeleintragUebernimmtKeineFremdeLogischeSeite() throws Exception {
+        SchreibFake f = neuaufbauFake(abc(), List.of(), List.of(), List.of());
+        starteKorrektur(f, "MAPPING_EINTRAG_ANLEGEN");
+        de.kluecki.db.model.SeitenMapping neu = new de.kluecki.db.model.SeitenMapping();
+        neu.setBandID(BAND);
+        neu.setBildIndex(4);
+        neu.setDateiname("d.jpg");
+        neu.setLogischeSeite("XIV");
+        new SeitenMappingRepository().insert(neu);
+        List<String> inserts = f.ausfuehrungen.stream()
+                .filter(a -> a.startsWith("INSERT") && a.contains("SeitenMapping")).toList();
+        assertEquals(1, inserts.size(), inserts.toString());
+        assertTrue(inserts.get(0).endsWith("[7, 4, d.jpg, 4]"), "logische Seite = BildIndex, Vorgabe ignoriert: " + inserts);
+    }
+
+    @Test
+    void freieBearbeitungDerLogischenSeiteIstDeaktiviert() throws Exception {
+        assertTrue(Schreibeinstieg.LOGISCHE_SEITE_AENDERN.istInEntwicklungsphaseDeaktiviert());
+        assertTrue(java.util.Arrays.stream(SeitenMappingRepository.class.getDeclaredMethods())
+                .noneMatch(m -> m.getName().equals("updateLogischeSeite")), "kein Schreibpfad fuer freie logische Seite");
+        String app = Files.readString(Path.of("src/main/java/de/kluecki/db/PostverordnungenApp.java"), StandardCharsets.UTF_8);
+        assertFalse(app.contains("colLogisch.setOnEditCommit"), "Spalte nicht bearbeitbar");
+        assertTrue(app.contains("colLogisch.setEditable(false)"));
+        // jede Mapping-Schreibanweisung, die BildIndex setzt, setzt auch LogischeSeite
+        String repo = Files.readString(Path.of("src/main/java/de/kluecki/db/repository/SeitenMappingRepository.java"),
+                StandardCharsets.UTF_8);
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                "(UPDATE dbo\\.SeitenMapping|UPDATE dbo\\.SeitenOCR|INSERT INTO (dbo\\.)?SeitenMapping)(.*?)\"\"\"",
+                java.util.regex.Pattern.DOTALL).matcher(repo);
+        int anzahl = 0;
+        while (m.find()) {
+            if (m.group(3).contains("BildIndex")) {
+                anzahl++;
+                assertTrue(m.group(3).contains("LogischeSeite"), "ohne LogischeSeite: " + m.group());
+            }
+        }
+        assertEquals(7, anzahl, "Schreibanweisungen mit BildIndex im Mapping-Repository");
     }
 
     @Test

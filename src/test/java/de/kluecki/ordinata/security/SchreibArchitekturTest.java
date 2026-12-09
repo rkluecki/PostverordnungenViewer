@@ -69,7 +69,7 @@ class SchreibArchitekturTest {
                 }
             }
         }
-        assertEquals(34, geprueft, "Anzahl Schreibmethoden");
+        assertEquals(33, geprueft, "Anzahl Schreibmethoden");   // ORD-DATA-01d.2: updateLogischeSeite entfernt
         assertTrue(verstoesse.isEmpty(), verstoesse.toString());
     }
 

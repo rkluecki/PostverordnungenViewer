@@ -117,11 +117,12 @@ public class SeitenMappingRepository {
                 stmt.setInt(1, mapping.getBandID());
                 stmt.setInt(2, mapping.getBildIndex());
                 stmt.setString(3, mapping.getDateiname());
-                stmt.setString(4, mapping.getLogischeSeite());
+                // ORD-DATA-01d.2: positionsgleich; ein uebergebener Wert wird ignoriert
+                stmt.setString(4, logischeSeite(mapping.getBildIndex()));
 
                 Schreibvorgang.erwarte(stmt.executeUpdate(), 1, "Mapping-Eintrag anlegen");
             }
-            v.detail("neu: " + mapping.getDateiname() + " -> " + mapping.getLogischeSeite());
+            v.detail("neu: " + mapping.getDateiname() + " -> " + logischeSeite(mapping.getBildIndex()));
             return null;
         });
     }
@@ -170,7 +171,7 @@ public class SeitenMappingRepository {
                     stmt.setInt(1, bandId);
                     stmt.setInt(2, bildIndex);
                     stmt.setString(3, e.getValue());
-                    stmt.setString(4, String.valueOf(bildIndex));
+                    stmt.setString(4, logischeSeite(bildIndex));
                     stmt.setInt(5, bandId);
                     stmt.setInt(6, bildIndex);
                     angelegt += Schreibvorgang.erwarte(stmt.executeUpdate(), 1, "Grundmapping Position " + bildIndex);
@@ -181,30 +182,12 @@ public class SeitenMappingRepository {
         });
     }
 
-    public void updateLogischeSeite(int bandId, int bildIndex, String logischeSeite) {
-        de.kluecki.ordinata.security.Schreibschutz.pruefe(
-                de.kluecki.ordinata.security.Schreibeinstieg.LOGISCHE_SEITE_AENDERN);
+    // ORD-DATA-01d.2 (E-D1): updateLogischeSeite entfernt. LogischeSeite wird ausschliesslich als Positionskopie
+    // gemeinsam mit BildIndex geschrieben (positionsgleich, siehe logischeSeite(int)).
 
-        String sql = """
-        UPDATE SeitenMapping
-        SET LogischeSeite = ?
-        WHERE BandID = ? AND BildIndex = ?
-    """;
-
-        // ORD-SEC-02b (ORD-021/050): Fehler (z. B. doppelte logische Seite, Laenge > 20) und 0 Zeilen werden gemeldet.
-        Schreibvorgang.ausfuehren(Schreibeinstieg.LOGISCHE_SEITE_AENDERN,
-                "Logische Seite Band " + bandId + " Bild " + bildIndex + " -> " + logischeSeite, v -> {
-            v.vorher("dbo.SeitenMapping", "BandID = ? AND BildIndex = ?", bandId, bildIndex);
-            try (PreparedStatement stmt = v.verbindung().prepareStatement(sql)) {
-
-                stmt.setString(1, logischeSeite);
-                stmt.setInt(2, bandId);
-                stmt.setInt(3, bildIndex);
-
-                Schreibvorgang.erwarte(stmt.executeUpdate(), 1, "Logische Seite aendern (kein Mapping-Eintrag?)");
-            }
-            return null;
-        });
+    /** ORD-DATA-01d.2: einzige Bildungsregel der Positionskopie {@code LogischeSeite = BildIndex}. */
+    static String logischeSeite(int bildIndex) {
+        return String.valueOf(bildIndex);
     }
 
     /**
@@ -326,7 +309,7 @@ public class SeitenMappingRepository {
                     psInsert.setInt(1, bandId);
                     psInsert.setInt(2, e.getKey());
                     psInsert.setString(3, e.getValue());
-                    psInsert.setString(4, String.valueOf(e.getKey()));
+                    psInsert.setString(4, logischeSeite(e.getKey()));
                     anzahlErgaenzt += Schreibvorgang.erwarte(psInsert.executeUpdate(), 1,
                             "Mapping erweitern Position " + e.getKey());
                 }
@@ -696,13 +679,18 @@ public class SeitenMappingRepository {
                 () -> seitenbezuege(v, bandId));
 
         int verschiebung = Math.max(Math.max(b.maxIndex(), groesse), plan.maxEntscheidungsIndex()) + 1;
+        // ORD-DATA-01d.2 (ORD-105): BildIndex und LogischeSeite in beiden Stufen gemeinsam. Nach Stufe 1 traegt keine
+        // Zeile des Bandes mehr eine logische Seite aus 1..Dateianzahl; Einfuegen und Positionieren verletzen
+        // UX (BandID, LogischeSeite) daher nicht mehr. Rechte Seite = Werte vor dem UPDATE (SQL-Server-Semantik).
         try (PreparedStatement ps = v.verbindung().prepareStatement("""
                 UPDATE dbo.SeitenMapping
-                SET BildIndex = BildIndex + ?
+                SET BildIndex = BildIndex + ?,
+                    LogischeSeite = CONVERT(nvarchar(20), BildIndex + ?)
                 WHERE BandID = ?
                 """)) {
             ps.setInt(1, verschiebung);
-            ps.setInt(2, bandId);
+            ps.setInt(2, verschiebung);
+            ps.setInt(3, bandId);
             Schreibvorgang.erwarte(ps.executeUpdate(), b.anzahl(), "BildIndex-Werte verschieben");
         }
 
@@ -721,7 +709,7 @@ public class SeitenMappingRepository {
                     ps.setInt(1, bandId);
                     ps.setInt(2, i + 1);
                     ps.setString(3, d);
-                    ps.setString(4, String.valueOf(i + 1));
+                    ps.setString(4, logischeSeite(i + 1));
                     Schreibvorgang.erwarte(ps.executeUpdate(), 1, "Mapping-Eintrag " + d + " ergaenzen");
                     ergaenzt++;
                 }
@@ -731,7 +719,8 @@ public class SeitenMappingRepository {
         int positioniert = 0;
         try (PreparedStatement ps = v.verbindung().prepareStatement("""
                 UPDATE dbo.SeitenMapping
-                SET BildIndex = ?
+                SET BildIndex = ?,
+                    LogischeSeite = ?
                 WHERE MappingID = ?
                   AND BandID = ?
                 """)) {
@@ -742,8 +731,9 @@ public class SeitenMappingRepository {
                     continue;
                 }
                 ps.setInt(1, i + 1);
-                ps.setInt(2, z.mappingId());
-                ps.setInt(3, bandId);
+                ps.setString(2, logischeSeite(i + 1));
+                ps.setInt(3, z.mappingId());
+                ps.setInt(4, bandId);
                 Schreibvorgang.erwarte(ps.executeUpdate(), 1,
                         "BildIndex fuer " + d + " (MappingID " + z.mappingId() + ") setzen");
                 positioniert++;
@@ -754,8 +744,10 @@ public class SeitenMappingRepository {
 
         Schreibvorgang.erwarte(v.sperreUndZaehle("dbo.SeitenMapping", "BandID = ?", bandId),
                 b.anzahl() + ergaenzt, "Mapping-Eintraege nach dem Neuaufbau");
-        Schreibvorgang.erwarte(v.sperreUndZaehle("dbo.SeitenMapping", "BandID = ? AND (BildIndex < 1 OR BildIndex > ?)",
-                bandId, groesse), 0, "BildIndex ausserhalb 1.." + groesse);
+        // ORD-DATA-01d.2: zusaetzlich Positionsgleichheit LogischeSeite = BildIndex fuer alle Zeilen des Bandes
+        Schreibvorgang.erwarte(v.sperreUndZaehle("dbo.SeitenMapping", "BandID = ? AND (BildIndex < 1 OR BildIndex > ? "
+                + "OR LogischeSeite IS NULL OR LogischeSeite <> CONVERT(nvarchar(20), BildIndex))",
+                bandId, groesse), 0, "BildIndex ausserhalb 1.." + groesse + " oder LogischeSeite ungleich BildIndex");
         return einfuegen ? ergaenzt : positioniert;
     }
 
@@ -1074,16 +1066,19 @@ public class SeitenMappingRepository {
         }
         try (PreparedStatement ps = v.verbindung().prepareStatement("""
                 UPDATE dbo.SeitenOCR
-                SET BildIndex = ?
+                SET BildIndex = ?,
+                    LogischeSeite = ?
                 WHERE SeitenOCRID = ?
                   AND BandID = ?
                   AND BildIndex = ?
                 """)) {
+            // ORD-DATA-01d.2: beide Positionskopien der OCR-Zeile (BildIndex, LogischeSeite) gemeinsam mitfuehren
             for (Map.Entry<Integer, int[]> e : plan.ocr().entrySet()) {
                 ps.setInt(1, e.getValue()[1]);
-                ps.setInt(2, e.getKey());
-                ps.setInt(3, bandId);
-                ps.setInt(4, e.getValue()[0]);
+                ps.setString(2, logischeSeite(e.getValue()[1]));
+                ps.setInt(3, e.getKey());
+                ps.setInt(4, bandId);
+                ps.setInt(5, e.getValue()[0]);
                 Schreibvorgang.erwarte(ps.executeUpdate(), 1, "OCR-Zeile " + e.getKey() + " mitfuehren");
             }
         }

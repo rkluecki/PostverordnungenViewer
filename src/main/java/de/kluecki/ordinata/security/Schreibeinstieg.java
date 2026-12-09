@@ -39,7 +39,9 @@ public enum Schreibeinstieg {
     MAPPING_ERWEITERN("Mapping erweitern", Risikoklasse.R2_MASSENOPERATION),
     MAPPING_SYNCHRONISIEREN("Mapping mit Dateiliste synchronisieren", Risikoklasse.R2_MASSENOPERATION),
     BILDINDEX_NEUAUFBAU("BildIndex neu aufbauen", Risikoklasse.R2_MASSENOPERATION),
-    LOGISCHE_SEITE_AENDERN("Logische Seite aendern", Risikoklasse.R1_ERFASSUNG),
+    // ORD-DATA-01d.2 (E-D1): LogischeSeite ist reine Positionskopie (= BildIndex); freie Bearbeitung dauerhaft
+    // deaktiviert. Der Eintrag bleibt fuer bestehende Konfigurationen (freigabe.einstiege) lesbar.
+    LOGISCHE_SEITE_AENDERN("Logische Seite aendern", Risikoklasse.R1_ERFASSUNG, true),
     MAPPING_EINTRAG_LOESCHEN("Mapping-Eintrag loeschen / Mapping bereinigen", Risikoklasse.R3_DESTRUKTIV),
     SEITENMAPPING_BEARBEITEN("Fenster Seitenmapping bearbeiten", Risikoklasse.R2_MASSENOPERATION),
 
