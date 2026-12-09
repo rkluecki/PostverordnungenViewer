@@ -1081,15 +1081,21 @@ public class SeitenMappingRepository {
             }
             try (ResultSet rs = bezuege.executeQuery()) {
                 while (rs.next()) {
-                    bereiche.add(new Seitenbereichsplan.Bereich(rs.getString(1), rs.getInt(2),
-                            rs.getObject(3, Integer.class), rs.getObject(4, Integer.class),
-                            rs.getObject(5, Integer.class), rs.getObject(6, Integer.class)));
+                    // ORD-DATA-01d.4a F3: nur im Leseschutz freigegebene Methoden (getInt/wasNull); NULL bleibt NULL
+                    bereiche.add(new Seitenbereichsplan.Bereich(rs.getString("Typ"), rs.getInt("ID"),
+                            ganzzahlOderNull(rs, "SeiteVon"), ganzzahlOderNull(rs, "SeiteBis"),
+                            ganzzahlOderNull(rs, "MappingIDVon"), ganzzahlOderNull(rs, "MappingIDBis")));
                 }
             }
             return Seitenbereichsplan.erstelle(bandId, seiten, bereiche, ordner, loeschungen, neuIndizieren, einfuegen);
         } catch (java.sql.SQLException e) {
             throw new IllegalStateException("Die betroffenen Seitenbereiche konnten nicht ermittelt werden.", e);
         }
+    }
+
+    private static Integer ganzzahlOderNull(ResultSet rs, String spalte) throws java.sql.SQLException {
+        int wert = rs.getInt(spalte);
+        return rs.wasNull() ? null : wert;
     }
 
     private record Bereichstabelle(String name, String id) {
