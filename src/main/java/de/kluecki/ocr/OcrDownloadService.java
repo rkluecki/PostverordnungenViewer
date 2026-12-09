@@ -392,7 +392,7 @@ public class OcrDownloadService {
                     ocr.setOcrQuelle("BLB Karlsruhe Digitale Sammlungen / " + bereinigteManifestId);
                     ocr.setOcrFormat("ALTO");
 
-                    SeitenOCRRepository.ImportErgebnis importStatus = seitenOCRRepository.insertOrUpdate(ocr);
+                    SeitenOCRRepository.ImportErgebnis importStatus = seitenOCRRepository.insertOrUpdate(ocr, mappingInfo.mappingId());
                     if (importStatus == SeitenOCRRepository.ImportErgebnis.ORIGINAL_BEHALTEN) {
                         unveraendert++;
                     } else {
@@ -755,7 +755,7 @@ public class OcrDownloadService {
                 ocr.setOcrQuelle("BSB/MDZ Digitale Sammlungen / " + objectId);
                 ocr.setOcrFormat("hOCR");
 
-                SeitenOCRRepository.ImportErgebnis importStatus = seitenOCRRepository.insertOrUpdate(ocr);
+                SeitenOCRRepository.ImportErgebnis importStatus = seitenOCRRepository.insertOrUpdate(ocr, mappingInfo.mappingId());
                 if (importStatus == SeitenOCRRepository.ImportErgebnis.ORIGINAL_BEHALTEN) {
                     unveraendert++;
                 } else {
@@ -1359,7 +1359,7 @@ public class OcrDownloadService {
                 );
                 ocr.setOcrFormat("ALTO 2.0");
 
-                SeitenOCRRepository.ImportErgebnis importStatus = seitenOCRRepository.insertOrUpdate(ocr);
+                SeitenOCRRepository.ImportErgebnis importStatus = seitenOCRRepository.insertOrUpdate(ocr, mappingInfo.mappingId());
                 if (importStatus == SeitenOCRRepository.ImportErgebnis.ORIGINAL_BEHALTEN) {
                     unveraendert++;
                 } else {
@@ -1721,6 +1721,7 @@ public class OcrDownloadService {
                     String logischeSeite = rs.getString("LogischeSeite");
 
                     result.add(new SeitenMappingInfo(
+                            rs.getInt("MappingID"),
                             bildIndex,
                             dateiname,
                             logischeSeite
@@ -1949,10 +1950,14 @@ public class OcrDownloadService {
     }
 
     record SeitenMappingInfo(
+            int mappingId,
             int bildIndex,
             String dateiname,
             String logischeSeite
     ) {
+        SeitenMappingInfo(int bildIndex, String dateiname, String logischeSeite) {
+            this(0, bildIndex, dateiname, logischeSeite);
+        }
     }
 
     /** ORD-SEC-02b.1 (W9): Fortschrittstext entsprechend dem tatsaechlichen Importstatus. */

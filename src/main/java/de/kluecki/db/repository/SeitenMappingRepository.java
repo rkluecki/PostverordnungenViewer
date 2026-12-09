@@ -122,6 +122,7 @@ public class SeitenMappingRepository {
 
                 Schreibvorgang.erwarte(stmt.executeUpdate(), 1, "Mapping-Eintrag anlegen");
             }
+            pruefeStabileBezuege(v, mapping.getBandID());
             v.detail("neu: " + mapping.getDateiname() + " -> " + logischeSeite(mapping.getBildIndex()));
             return null;
         });
@@ -163,6 +164,7 @@ public class SeitenMappingRepository {
                     geplant.put(i + 1, dateiname);
                 }
             }
+            boolean grundmapping = v.sperreUndZaehle("dbo.SeitenMapping", "BandID = ?", bandId) == 0;
             Map<Integer, String> neu = pruefeEinfuegung(v, bandId, geplant, true);
             int angelegt = 0;
             try (PreparedStatement stmt = v.verbindung().prepareStatement(sql)) {
@@ -177,6 +179,10 @@ public class SeitenMappingRepository {
                     angelegt += Schreibvorgang.erwarte(stmt.executeUpdate(), 1, "Grundmapping Position " + bildIndex);
                 }
             }
+            if (grundmapping && angelegt > 0) {
+                bindeErsteBereiche(v, bandId);
+            }
+            pruefeStabileBezuege(v, bandId);
             v.detail("Grundmapping: " + angelegt + " Eintraege angelegt");
             return null;
         });
@@ -313,6 +319,7 @@ public class SeitenMappingRepository {
                     anzahlErgaenzt += Schreibvorgang.erwarte(psInsert.executeUpdate(), 1,
                             "Mapping erweitern Position " + e.getKey());
                 }
+                pruefeStabileBezuege(v, bandId);
                 v.detail("Mapping erweitert: " + anzahlErgaenzt + " Eintraege");
                 return anzahlErgaenzt;
             }
@@ -524,6 +531,11 @@ public class SeitenMappingRepository {
      */
     public Bereinigung bereinigeMapping(int bandId, List<String> bestaetigteVerwaiste, List<String> dateinamen,
                                         boolean neuIndizieren) {
+        return bereinigeMapping(bandId, bestaetigteVerwaiste, dateinamen, neuIndizieren, null);
+    }
+
+    public Bereinigung bereinigeMapping(int bandId, List<String> bestaetigteVerwaiste, List<String> dateinamen,
+                                        boolean neuIndizieren, String bestaetigterPlan) {
         de.kluecki.ordinata.security.Schreibschutz.pruefe(Schreibeinstieg.MAPPING_EINTRAG_LOESCHEN);
         if (neuIndizieren) {
             de.kluecki.ordinata.security.Schreibschutz.pruefe(Schreibeinstieg.BILDINDEX_NEUAUFBAU);
@@ -556,6 +568,8 @@ public class SeitenMappingRepository {
                         + "(verwaist laut Datenbank: " + b.verwaistZeilen() + ", bestaetigt: " + bestaetigt.size()
                         + ", ohne Dateiname: " + b.ohneName() + "). Bitte den Dialog neu oeffnen.");
             }
+            pruefeStabileBezuege(v, bandId);
+            bestaetigePlan(v, bandId, dateinamen, verwaiste, neuIndizieren, false, bestaetigterPlan);
             pruefeVerwaisteOhneBezuege(v, bandId, b.verwaist());
             pruefeAbweichendeOcrAnGeloeschtenIndizes(b.verwaist(), () -> v.leseAlleGesperrt("dbo.SeitenOCR",
                     List.of("SeitenOCRID", "Dateiname", "BildIndex"), "BandID = ?", bandId));
@@ -574,7 +588,8 @@ public class SeitenMappingRepository {
                 }
             }
             Schreibvorgang.erwarte(geloescht, b.verwaistZeilen(), "verwaiste Mapping-Eintraege loeschen");
-            int neu = neuIndizieren ? positioniere(v, Schreibeinstieg.BILDINDEX_NEUAUFBAU, bandId, dateinamen, dateien, false) : 0;
+            int neu = neuIndizieren ? positioniere(v, bandId, dateinamen, dateien, false) : 0;
+            pruefeStabileBezuege(v, bandId);
             v.detail("Bereinigt: " + geloescht + " Zeilen geloescht, " + neu + " neu indiziert");
             return new Bereinigung(geloescht, neu);
         });
@@ -585,6 +600,10 @@ public class SeitenMappingRepository {
      * nur ohne verwaiste Eintraege, mit Pruefung aller Zeilenzahlen und der resultierenden Indizes.
      */
     public int synchronisiereBildIndexNachDateinamen(int bandId, List<String> dateinamen) {
+        return synchronisiereBildIndexNachDateinamen(bandId, dateinamen, null);
+    }
+
+    public int synchronisiereBildIndexNachDateinamen(int bandId, List<String> dateinamen, String bestaetigterPlan) {
         de.kluecki.ordinata.security.Schreibschutz.pruefe(
                 de.kluecki.ordinata.security.Schreibeinstieg.BILDINDEX_NEUAUFBAU);
 
@@ -594,7 +613,9 @@ public class SeitenMappingRepository {
         return Schreibvorgang.ausfuehren(Schreibeinstieg.BILDINDEX_NEUAUFBAU,
                 "BildIndex Band " + bandId + " (" + dateinamen.size() + " Dateien)", v -> {
             v.sichereBand(bandId);
-            int n = positioniere(v, Schreibeinstieg.BILDINDEX_NEUAUFBAU, bandId, dateinamen, dateiSchluessel(dateinamen), false);
+            pruefeStabileBezuege(v, bandId);
+            bestaetigePlan(v, bandId, dateinamen, List.of(), true, false, bestaetigterPlan);
+            int n = positioniere(v, bandId, dateinamen, dateiSchluessel(dateinamen), false);
             v.detail("BildIndex: " + n + " Zeilen neu indiziert");
             return n;
         });
@@ -608,6 +629,10 @@ public class SeitenMappingRepository {
     public int synchronisiereMappingMitDateiliste(
             int bandId,
             List<String> dateinamen) {
+        return synchronisiereMappingMitDateiliste(bandId, dateinamen, null);
+    }
+
+    public int synchronisiereMappingMitDateiliste(int bandId, List<String> dateinamen, String bestaetigterPlan) {
         de.kluecki.ordinata.security.Schreibschutz.pruefe(
                 de.kluecki.ordinata.security.Schreibeinstieg.MAPPING_SYNCHRONISIEREN);
 
@@ -619,7 +644,9 @@ public class SeitenMappingRepository {
         return Schreibvorgang.ausfuehren(Schreibeinstieg.MAPPING_SYNCHRONISIEREN,
                 "Mapping synchronisieren Band " + bandId + " (" + dateinamen.size() + " Dateien)", v -> {
             v.sichereBand(bandId);
-            int ergaenzt = positioniere(v, Schreibeinstieg.MAPPING_SYNCHRONISIEREN, bandId, dateinamen, dateiSchluessel(dateinamen), true);
+            pruefeStabileBezuege(v, bandId);
+            bestaetigePlan(v, bandId, dateinamen, List.of(), true, true, bestaetigterPlan);
+            int ergaenzt = positioniere(v, bandId, dateinamen, dateiSchluessel(dateinamen), true);
             v.detail("Synchronisiert: " + ergaenzt + " Eintraege ergaenzt");
             return ergaenzt;
         });
@@ -634,7 +661,7 @@ public class SeitenMappingRepository {
      *
      * @return Anzahl ergaenzter Eintraege (einfuegen) bzw. neu indizierter Zeilen
      */
-    private static int positioniere(Schreibvorgang v, Schreibeinstieg einstieg, int bandId, List<String> dateinamen,
+    private static int positioniere(Schreibvorgang v, int bandId, List<String> dateinamen,
                                     Set<String> dateien, boolean einfuegen) throws java.sql.SQLException {
         // nur innerhalb eines laufenden, vorab freigegebenen Schreibvorgangs aufrufbar (Parameter v)
         Bestand b = leseBestand(v, bandId, dateien);
@@ -652,33 +679,11 @@ public class SeitenMappingRepository {
             throw new Schreibvorgang.FachlicheAblehnung("BildIndex-Werte ausserhalb des zulaessigen Bereichs; "
                     + "bitte manuell klaeren.");
         }
-        // ORD-DATA-01b: abhaengige Seitenbezuege lesen (gesperrt) und Mitfuehrung planen, bevor etwas geaendert wird
-        Map<Integer, Integer> altNachId = new HashMap<>();
-        Map<Integer, Integer> neuNachId = new HashMap<>();
-        Map<String, Integer> idNachSchluessel = new HashMap<>();
-        for (Map.Entry<String, Zeile> e : b.gemappt().entrySet()) {
-            altNachId.put(e.getValue().mappingId(), e.getValue().bildIndex());
-            idNachSchluessel.put(e.getKey(), e.getValue().mappingId());
+        long abstand = (long) Math.max(b.maxIndex(), groesse) + 1;
+        if (b.maxIndex() + abstand > Integer.MAX_VALUE) {
+            throw new Schreibvorgang.FachlicheAblehnung("Kein freier Bereich fuer die temporaeren Seitenpositionen.");
         }
-        // ORD-DATA-01b.1: vollstaendiger Endzustand einschliesslich der einzufuegenden Dateien
-        Map<String, Integer> eingefuegt = new HashMap<>();
-        for (int i = 0; i < groesse; i++) {
-            String d = dateinamen.get(i);
-            Zeile z = d == null || d.isBlank() ? null : b.gemappt().get(schluessel(d));
-            if (z != null) {
-                neuNachId.put(z.mappingId(), i + 1);
-            } else if (einfuegen && d != null && !d.isBlank()) {
-                eingefuegt.put(schluessel(d), i + 1);
-            }
-        }
-        Mitfuehrung plan = planeMitfuehrung(altNachId, neuNachId, idNachSchluessel, eingefuegt,
-                () -> v.leseAlleGesperrt("dbo.SeitenOCR", List.of("SeitenOCRID", "Dateiname", "BildIndex"),
-                        "BandID = ?", bandId),
-                () -> v.leseAlleGesperrt("dbo.OcrPruefentscheidung", List.of("OcrPruefentscheidungID", "BildIndex"),
-                        "BandID = ?", bandId),
-                () -> seitenbezuege(v, bandId));
-
-        int verschiebung = Math.max(Math.max(b.maxIndex(), groesse), plan.maxEntscheidungsIndex()) + 1;
+        int verschiebung = (int) abstand;
         // ORD-DATA-01d.2 (ORD-105): BildIndex und LogischeSeite in beiden Stufen gemeinsam. Nach Stufe 1 traegt keine
         // Zeile des Bandes mehr eine logische Seite aus 1..Dateianzahl; Einfuegen und Positionieren verletzen
         // UX (BandID, LogischeSeite) daher nicht mehr. Rechte Seite = Werte vor dem UPDATE (SQL-Server-Semantik).
@@ -740,7 +745,10 @@ public class SeitenMappingRepository {
             }
         }
         Schreibvorgang.erwarte(positioniert, b.anzahl(), "positionierte Mapping-Eintraege");
-        fuehreMit(v, bandId, plan, verschiebung);
+        if (b.anzahl() == 0) {
+            bindeErsteBereiche(v, bandId);
+        }
+        fuehreStabileKopienMit(v, bandId);
 
         Schreibvorgang.erwarte(v.sperreUndZaehle("dbo.SeitenMapping", "BandID = ?", bandId),
                 b.anzahl() + ergaenzt, "Mapping-Eintraege nach dem Neuaufbau");
@@ -748,6 +756,7 @@ public class SeitenMappingRepository {
         Schreibvorgang.erwarte(v.sperreUndZaehle("dbo.SeitenMapping", "BandID = ? AND (BildIndex < 1 OR BildIndex > ? "
                 + "OR LogischeSeite IS NULL OR LogischeSeite <> CONVERT(nvarchar(20), BildIndex))",
                 bandId, groesse), 0, "BildIndex ausserhalb 1.." + groesse + " oder LogischeSeite ungleich BildIndex");
+        pruefeStabileBezuege(v, bandId);
         return einfuegen ? ergaenzt : positioniert;
     }
 
@@ -989,7 +998,7 @@ public class SeitenMappingRepository {
                         "BandID = ?", bandId),
                 () -> v.leseAlleGesperrt("dbo.OcrPruefentscheidung", List.of("OcrPruefentscheidungID", "BildIndex"),
                         "BandID = ?", bandId),
-                () -> seitenbezuege(v, bandId));
+                () -> positionNachId.isEmpty() && gleicheUeberspringen ? List.of() : seitenbezuege(v, bandId));
         if (!plan.ocr().isEmpty() || !plan.entscheidungen().isEmpty()) {
             throw new IllegalStateException("Einfuegung ohne Verschiebung darf nichts mitfuehren.");
         }
@@ -1054,60 +1063,173 @@ public class SeitenMappingRepository {
         return alle;
     }
 
-    /**
-     * Fuehrt OCR-Zeilen und Pruefentscheidungen in derselben Transaktion mit. OCR: je Zeile genau 1 Treffer
-     * (adressiert ueber SeitenOCRID und alten Index). Entscheidungen: zweistufig ueber einen freien Bereich
-     * wegen UQ (BandID, BildIndex), vorher protokolliert.
-     */
-    private static void fuehreMit(Schreibvorgang v, int bandId, Mitfuehrung plan, int verschiebung)
-            throws java.sql.SQLException {
-        if (plan.ocr().isEmpty() && plan.entscheidungen().isEmpty()) {
-            return;
+    public Seitenbereichsplan vorschau(int bandId, List<String> ordner, List<String> loeschungen,
+                                        boolean neuIndizieren, boolean einfuegen) {
+        List<Seitenbereichsplan.Seite> seiten = new ArrayList<>();
+        List<Seitenbereichsplan.Bereich> bereiche = new ArrayList<>();
+        try (Connection c = DatabaseConnection.getConnection();
+             PreparedStatement mapping = c.prepareStatement(LeseAbfrage.SEITENMAPPING_NACH_BAND.sql());
+             PreparedStatement bezuege = c.prepareStatement(LeseAbfrage.FACHLICHE_SEITENBEREICHE.sql())) {
+            mapping.setInt(1, bandId);
+            try (ResultSet rs = mapping.executeQuery()) {
+                while (rs.next()) {
+                    seiten.add(new Seitenbereichsplan.Seite(rs.getInt("MappingID"), rs.getInt("BildIndex"), rs.getString("Dateiname")));
+                }
+            }
+            for (int i = 1; i <= 3; i++) {
+                bezuege.setInt(i, bandId);
+            }
+            try (ResultSet rs = bezuege.executeQuery()) {
+                while (rs.next()) {
+                    bereiche.add(new Seitenbereichsplan.Bereich(rs.getString(1), rs.getInt(2),
+                            rs.getObject(3, Integer.class), rs.getObject(4, Integer.class),
+                            rs.getObject(5, Integer.class), rs.getObject(6, Integer.class)));
+                }
+            }
+            return Seitenbereichsplan.erstelle(bandId, seiten, bereiche, ordner, loeschungen, neuIndizieren, einfuegen);
+        } catch (java.sql.SQLException e) {
+            throw new IllegalStateException("Die betroffenen Seitenbereiche konnten nicht ermittelt werden.", e);
         }
-        try (PreparedStatement ps = v.verbindung().prepareStatement("""
-                UPDATE dbo.SeitenOCR
-                SET BildIndex = ?,
-                    LogischeSeite = ?
-                WHERE SeitenOCRID = ?
-                  AND BandID = ?
-                  AND BildIndex = ?
-                """)) {
-            // ORD-DATA-01d.2: beide Positionskopien der OCR-Zeile (BildIndex, LogischeSeite) gemeinsam mitfuehren
-            for (Map.Entry<Integer, int[]> e : plan.ocr().entrySet()) {
-                ps.setInt(1, e.getValue()[1]);
-                ps.setString(2, logischeSeite(e.getValue()[1]));
-                ps.setInt(3, e.getKey());
-                ps.setInt(4, bandId);
-                ps.setInt(5, e.getValue()[0]);
-                Schreibvorgang.erwarte(ps.executeUpdate(), 1, "OCR-Zeile " + e.getKey() + " mitfuehren");
+    }
+
+    private record Bereichstabelle(String name, String id) {
+        String sqlName() { return "dbo." + name; }
+    }
+
+    private static final List<Bereichstabelle> BEREICHSTABELLEN = List.of(
+            new Bereichstabelle("Heft", "HeftID"), new Bereichstabelle("HeftEintrag", "HeftEintragID"),
+            new Bereichstabelle("Inhaltseinheit", "InhaltseinheitID"));
+
+    private static Integer zahl(String wert) {
+        return wert == null ? null : Integer.valueOf(wert.trim());
+    }
+
+    private static void bestaetigePlan(Schreibvorgang v, int band, List<String> ordner, List<String> loeschungen,
+                                       boolean neuIndizieren, boolean einfuegen, String bestaetigt)
+            throws java.sql.SQLException {
+        var seiten = v.leseAlleGesperrt("dbo.SeitenMapping", List.of("MappingID", "Dateiname", "BildIndex"), "BandID = ?", band)
+                .stream().map(z -> new Seitenbereichsplan.Seite(zahl(z[0]), zahl(z[2]), z[1])).toList();
+        List<Seitenbereichsplan.Bereich> bereiche = new ArrayList<>();
+        for (Bereichstabelle t : BEREICHSTABELLEN) {
+            for (String[] z : v.leseAlleGesperrt(t.sqlName(),
+                    List.of(t.id(), "SeiteVon", "SeiteBis", "MappingIDVon", "MappingIDBis"), "BandID = ?", band)) {
+                bereiche.add(new Seitenbereichsplan.Bereich(t.name(), zahl(z[0]), zahl(z[1]), zahl(z[2]), zahl(z[3]), zahl(z[4])));
             }
         }
-        String sqlEntscheidung = """
-                UPDATE dbo.OcrPruefentscheidung
-                SET BildIndex = ?
-                WHERE OcrPruefentscheidungID = ?
-                  AND BandID = ?
-                  AND BildIndex = ?
-                """;
-        for (Integer id : plan.entscheidungen().keySet()) {
-            v.vorher("dbo.OcrPruefentscheidung", "OcrPruefentscheidungID = ? AND BandID = ?", id, bandId);
+        var plan = Seitenbereichsplan.erstelle(band, seiten, bereiche, ordner, loeschungen, neuIndizieren, einfuegen);
+        if ((bestaetigt != null || !plan.aenderungen().isEmpty()) && !plan.hash().equals(bestaetigt)) {
+            throw new Schreibvorgang.FachlicheAblehnung("Die Seitenbereiche wurden nicht fuer diesen Plan bestaetigt. Bitte die Vorschau neu laden.");
         }
-        for (int stufe = 1; stufe <= 2; stufe++) {
-            try (PreparedStatement ps = v.verbindung().prepareStatement(sqlEntscheidung)) {
-                for (Map.Entry<Integer, int[]> e : plan.entscheidungen().entrySet()) {
-                    int alt = e.getValue()[0];
-                    int neu = e.getValue()[1];
-                    ps.setInt(1, stufe == 1 ? neu + verschiebung : neu);
-                    ps.setInt(2, e.getKey());
-                    ps.setInt(3, bandId);
-                    ps.setInt(4, stufe == 1 ? alt : neu + verschiebung);
-                    Schreibvorgang.erwarte(ps.executeUpdate(), 1, "Pruefentscheidung " + e.getKey() + " mitfuehren");
+        if (!plan.aenderungen().isEmpty()) {
+            v.detail("Bestaetigter Seitenbereichsplan " + plan.hash() + ", betroffene Bereiche: " + plan.aenderungen().size());
+        }
+    }
+
+    private static void bindeErsteBereiche(Schreibvorgang v, int band) throws java.sql.SQLException {
+        for (Bereichstabelle t : BEREICHSTABELLEN) {
+            String bedingung = "BandID = ? AND (SeiteVon IS NOT NULL OR SeiteBis IS NOT NULL)";
+            int erwartet = v.sperreUndZaehle(t.sqlName(), bedingung, band);
+            String sql = """
+                    UPDATE b SET MappingIDVon = mv.MappingID, MappingIDBis = mb.MappingID
+                    FROM %s b
+                    LEFT JOIN dbo.SeitenMapping mv ON mv.BandID = b.BandID AND mv.BildIndex = b.SeiteVon
+                    LEFT JOIN dbo.SeitenMapping mb ON mb.BandID = b.BandID AND mb.BildIndex = b.SeiteBis
+                    WHERE b.BandID = ? AND (b.SeiteVon IS NOT NULL OR b.SeiteBis IS NOT NULL)
+                    """.formatted(t.sqlName());
+            aktualisiereKopien(v, band, sql, erwartet, t.name() + " erstmals zuordnen");
+        }
+    }
+
+    private static void fuehreStabileKopienMit(Schreibvorgang v, int band) throws java.sql.SQLException {
+        String ocr = """
+                UPDATE o SET BildIndex = m.BildIndex, LogischeSeite = m.LogischeSeite
+                FROM dbo.SeitenOCR o JOIN dbo.SeitenMapping m ON m.MappingID = o.MappingID AND m.BandID = o.BandID
+                WHERE o.BandID = ?
+                """;
+        aktualisiereKopien(v, band, ocr, v.sperreUndZaehle("dbo.SeitenOCR", "BandID = ?", band), "OCR-Positionskopien");
+        String entscheidung = """
+                UPDATE p SET BildIndex = m.BildIndex
+                FROM dbo.OcrPruefentscheidung p JOIN dbo.SeitenMapping m ON m.MappingID = p.MappingID AND m.BandID = p.BandID
+                WHERE p.BandID = ?
+                """;
+        aktualisiereKopien(v, band, entscheidung, v.sperreUndZaehle("dbo.OcrPruefentscheidung", "BandID = ?", band),
+                "Positionskopien der Pruefentscheidungen");
+        for (Bereichstabelle t : BEREICHSTABELLEN) {
+            String sql = """
+                    UPDATE b SET SeiteVon = mv.BildIndex, SeiteBis = mb.BildIndex
+                    FROM %s b
+                    LEFT JOIN dbo.SeitenMapping mv ON mv.BandID = b.BandID AND mv.MappingID = b.MappingIDVon
+                    LEFT JOIN dbo.SeitenMapping mb ON mb.BandID = b.BandID AND mb.MappingID = b.MappingIDBis
+                    WHERE b.BandID = ? AND (b.MappingIDVon IS NOT NULL OR b.MappingIDBis IS NOT NULL)
+                    """.formatted(t.sqlName());
+            int erwartet = v.sperreUndZaehle(t.sqlName(), "BandID = ? AND (MappingIDVon IS NOT NULL OR MappingIDBis IS NOT NULL)", band);
+            aktualisiereKopien(v, band, sql, erwartet, t.name() + " Positionskopien");
+        }
+    }
+
+    private static void aktualisiereKopien(Schreibvorgang v, int band, String sql, int erwartet, String bezeichnung)
+            throws java.sql.SQLException {
+        if (erwartet == 0) {
+            return;
+        }
+        try (PreparedStatement ps = v.verbindung().prepareStatement(sql)) {
+            ps.setInt(1, band);
+            Schreibvorgang.erwarte(ps.executeUpdate(), erwartet, bezeichnung);
+        }
+        v.detail(bezeichnung + ": " + erwartet);
+    }
+
+    private static void pruefeStabileBezuege(Schreibvorgang v, int band) throws java.sql.SQLException {
+        List<String[]> mapping = v.leseAlleGesperrt("dbo.SeitenMapping",
+                List.of("MappingID", "Dateiname", "BildIndex", "LogischeSeite"), "BandID = ?", band);
+        Map<Integer, String[]> nachId = new HashMap<>();
+        Set<String> dateien = new HashSet<>();
+        for (String[] m : mapping) {
+            if (m[1] == null || m[1].isBlank() || !dateien.add(schluessel(m[1])) || zahl(m[2]) <= 0
+                    || !m[2].equals(m[3])) {
+                throw new Schreibvorgang.FachlicheAblehnung("Die Mapping-Positionsregel ist verletzt.");
+            }
+            nachId.put(zahl(m[0]), m);
+        }
+        Set<Integer> ocrReferenzen = new HashSet<>();
+        for (String[] o : v.leseAlleGesperrt("dbo.SeitenOCR",
+                List.of("MappingID", "Dateiname", "BildIndex", "LogischeSeite"), "BandID = ?", band)) {
+            String[] m = nachId.get(zahl(o[0]));
+            if (m == null || !ocrReferenzen.add(zahl(o[0])) || o[1] == null || !schluessel(m[1]).equals(schluessel(o[1]))
+                    || !m[2].equals(o[2]) || !m[3].equals(o[3])) {
+                throw new Schreibvorgang.FachlicheAblehnung("Eine OCR-Zeile widerspricht ihrer stabilen Seitenreferenz.");
+            }
+        }
+        Set<Integer> entscheidungsReferenzen = new HashSet<>();
+        for (String[] e : v.leseAlleGesperrt("dbo.OcrPruefentscheidung",
+                List.of("MappingID", "BildIndex"), "BandID = ?", band)) {
+            String[] m = nachId.get(zahl(e[0]));
+            if (m == null || !entscheidungsReferenzen.add(zahl(e[0])) || !m[2].equals(e[1])) {
+                throw new Schreibvorgang.FachlicheAblehnung("Eine Pruefentscheidung widerspricht ihrer stabilen Seitenreferenz.");
+            }
+        }
+        for (Bereichstabelle t : BEREICHSTABELLEN) {
+            for (String[] b : v.leseAlleGesperrt(t.sqlName(), List.of("SeiteVon", "SeiteBis", "MappingIDVon", "MappingIDBis"),
+                    "BandID = ?", band)) {
+                Integer von = zahl(b[0]);
+                Integer bis = zahl(b[1]);
+                if (von == null && bis != null || von != null && von < 1 || bis != null && (bis < 1 || bis < von)
+                        || !gueltigeGrenze(b[0], zahl(b[2]), nachId) || !gueltigeGrenze(b[1], zahl(b[3]), nachId)) {
+                    throw new Schreibvorgang.FachlicheAblehnung(t.name() + ": inkonsistente oder ungueltige Bereichsgrenzen.");
                 }
             }
         }
-        v.detail("Mitgefuehrt: " + plan.ocr().size() + " OCR-Zeilen, " + plan.entscheidungen().size()
-                + " Pruefentscheidungen " + plan.entscheidungen().entrySet().stream()
-                .map(e -> e.getKey() + ":" + e.getValue()[0] + "->" + e.getValue()[1]).toList());
+    }
+
+    private static boolean gueltigeGrenze(String position, Integer id, Map<Integer, String[]> mapping) {
+        if (position == null) {
+            return id == null;
+        }
+        if (mapping.isEmpty()) {
+            return id == null;
+        }
+        String[] m = mapping.get(id);
+        return m != null && position.equals(m[2]);
     }
 
     /**
@@ -1135,6 +1257,17 @@ public class SeitenMappingRepository {
                 "BandID = ?", bandId)) {
             if (z[1] != null && indizes.contains(Integer.valueOf(z[1].trim()))) {
                 bezuege.add("Pruefentscheidung " + z[0] + " (Index " + z[1].trim() + ")");
+            }
+        }
+        Set<Integer> mappingIds = new HashSet<>();
+        for (Zeile z : verwaist) {
+            mappingIds.add(z.mappingId());
+        }
+        for (Bereichstabelle t : BEREICHSTABELLEN) {
+            for (String[] z : v.leseAlleGesperrt(t.sqlName(), List.of(t.id(), "MappingIDVon", "MappingIDBis"), "BandID = ?", bandId)) {
+                if (mappingIds.contains(zahl(z[1])) || mappingIds.contains(zahl(z[2]))) {
+                    bezuege.add(t.name() + " " + z[0] + " (Bereichsgrenze)");
+                }
             }
         }
         if (!bezuege.isEmpty()) {

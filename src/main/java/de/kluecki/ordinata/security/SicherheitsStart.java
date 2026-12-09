@@ -75,11 +75,13 @@ public final class SicherheitsStart {
             VerbindungsFabrik fabrik = new VerbindungsFabrik(k, zugang, schreibZugang, verbinder, protokoll);
 
             DatenbankIdentitaet identitaet;
+            boolean stabilesSeitenschema;
             // Identitaet und Rechte prueft die Fabrik bei jeder Verbindung (ORD-SEC-01a, B02).
             try {
                 VerbindungsFabrik.GepruefteVerbindung geprueft = fabrik.oeffneGeprueft();
                 try (Connection c = geprueft.verbindung()) {
                     identitaet = geprueft.identitaet();
+                    stabilesSeitenschema = pruefeSeitenschema(c);
                 }
             } catch (SQLException e) {
                 SicherheitsAusnahme sa = SicherheitsAusnahme.findeIn(e);
@@ -100,6 +102,9 @@ public final class SicherheitsStart {
             protokoll.schreibe("ZIEL_BESTAETIGT", identitaet.servername() + " / " + identitaet.datenbank()
                     + " / " + identitaet.anmeldung() + " / GUID " + identitaet.datenbankGuid());
             protokoll.schreibe("RECHTE_BESTAETIGT", "Leseanmeldung: Leserecht vorhanden, keine effektiven Schreibrechte");
+            if (!stabilesSeitenschema) {
+                startSperrgrund = "Das Schema fuer stabile Seitenidentitaet ist nicht verfuegbar. Ordinata arbeitet lesend.";
+            }
             if (k.modus().istSchreibend() && startSperrgrund == null) {
                 // Rechtepruefung der Schreibanmeldung beim Programmstart (Identitaet + Schreibprofil)
                 try (Connection c = fabrik.oeffneSchreibend()) {
@@ -120,9 +125,10 @@ public final class SicherheitsStart {
             }
 
             SicherheitsKontext kontext = new SicherheitsKontext(k, identitaet, protokoll,
-                    new SchreibSperre(k.modus(), protokoll, k.freigabeEinstiege(), k.freigabeBis(), uhr, journal,
+                    new SchreibSperre(stabilesSeitenschema ? k.modus() : Betriebsmodus.NUR_LESEN,
+                            protokoll, k.freigabeEinstiege(), k.freigabeBis(), uhr, journal,
                             startSperrgrund), pfadWaechter,
-                    new NetzWaechter(k.netzErlaubt(), protokoll), fabrik, warnungen, journal);
+                    new NetzWaechter(k.netzErlaubt(), protokoll), fabrik, warnungen, journal, stabilesSeitenschema);
             SicherheitsKontext.setze(kontext);
             protokoll.schreibe("BEREIT", "Betriebsmodus " + k.modus().anzeige());
             return kontext;
@@ -138,6 +144,15 @@ public final class SicherheitsStart {
             }
             protokoll.schreibe("START_ABGEBROCHEN", e.art() + ": " + e.getMessage());
             throw e;
+        }
+    }
+
+    private static boolean pruefeSeitenschema(Connection c) {
+        try (var ps = c.prepareStatement(LeseAbfrage.STABILE_SEITENIDENTITAET_SCHEMA.sql());
+             var rs = ps.executeQuery()) {
+            return rs.next() && rs.getInt("SchemaVorhanden") == 1;
+        } catch (SQLException e) {
+            return false;
         }
     }
 

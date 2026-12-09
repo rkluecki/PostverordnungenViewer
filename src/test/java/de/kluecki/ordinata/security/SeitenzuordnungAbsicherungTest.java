@@ -116,6 +116,9 @@ class SeitenzuordnungAbsicherungTest {
                 }
                 return ocr.stream().map(o -> zeile("SeitenOCRID", o[0], "Dateiname", o[1])).toList();
             }
+            if (sql.startsWith("SELECT SeitenOCRID FROM dbo.SeitenOCR")) {
+                return ocr.stream().map(o -> zeile("SeitenOCRID", o[0])).toList();
+            }
             if (sql.startsWith("SELECT OCRText FROM dbo.SeitenOCR")) {
                 return List.of(zeile("OCRText", text));
             }
@@ -165,11 +168,11 @@ class SeitenzuordnungAbsicherungTest {
 
     @Test
     void neueDownloadzeileErhaeltIndexUndSeiteAusDemMapping() throws Exception {
-        SchreibFake f = ocrFake(List.<Object[]>of(new Object[]{11, "a.jpg", 5, "V"}), List.of(), null, null);
+        SchreibFake f = ocrFake(List.<Object[]>of(new Object[]{11, "a.jpg", 5, "5"}), List.of(), null, null);
         starteKorrektur(f, "OCR_IMPORT");
         assertEquals(SeitenOCRRepository.ImportErgebnis.NEU, new SeitenOCRRepository().insertOrUpdate(download("A.JPG", 99)));
-        assertEquals(List.of("INSERT INTO dbo.SeitenOCR [7, 5, A.JPG, V, neuer Text, BLB, ALTO]"),
-                aenderungen(f, "INSERT INTO dbo.SeitenOCR"), "Index 5 und Seite V aus dem Mapping, nicht 99/falsch");
+        assertEquals(List.of("INSERT INTO dbo.SeitenOCR [7, 5, A.JPG, 5, neuer Text, BLB, ALTO, 11]"),
+                aenderungen(f, "INSERT INTO dbo.SeitenOCR"), "Index und logische Seite 5 aus dem Mapping, nicht 99/falsch");
     }
 
     @Test
@@ -211,6 +214,40 @@ class SeitenzuordnungAbsicherungTest {
         SchreibFake f = SchreibFake.gueltig(SchreibbetriebTest.SCHREIBER, 1, 0);
         f.zeilen.put("SELECT COUNT(*) FROM dbo.Quelle", List.of(Map.of("n", 1)));
         f.antwortFunktion = sql -> {
+            boolean nachgefuehrt = f.ausfuehrungen.stream().anyMatch(a -> a.startsWith("UPDATE o SET") || a.startsWith("UPDATE p SET"));
+            if (sql.startsWith("SELECT MappingID, Dateiname, BildIndex, LogischeSeite FROM dbo.SeitenMapping")) {
+                var nach = spieleMappingNach(mapping, f.ausfuehrungen);
+                return mapping.stream().map(m -> {
+                    String index = nach.get((Integer) m.get("MappingID"))[0];
+                    return zeile("MappingID", m.get("MappingID"), "Dateiname", m.get("Dateiname"),
+                            "BildIndex", index, "LogischeSeite", index);
+                }).toList();
+            }
+            if (sql.startsWith("SELECT MappingID, Dateiname, BildIndex, LogischeSeite FROM dbo.SeitenOCR")) {
+                var nach = spieleMappingNach(mapping, f.ausfuehrungen);
+                return ocr.stream().map(o -> {
+                    var seite = mapping.stream().filter(m -> SeitenMappingRepository.schluessel((String) m.get("Dateiname"))
+                            .equals(SeitenMappingRepository.schluessel((String) o.get("Dateiname")))).findFirst();
+                    Integer id = seite.map(m -> (Integer) m.get("MappingID")).orElse(null);
+                    Object index = nachgefuehrt && id != null ? nach.get(id)[0] : o.get("BildIndex");
+                    return zeile("MappingID", id, "Dateiname", o.get("Dateiname"), "BildIndex", index, "LogischeSeite", index);
+                }).toList();
+            }
+            if (sql.startsWith("SELECT MappingID, BildIndex FROM dbo.OcrPruefentscheidung")) {
+                var nach = spieleMappingNach(mapping, f.ausfuehrungen);
+                return entscheidungen.stream().map(e -> {
+                    Integer id = mapping.stream().filter(m -> m.get("BildIndex").equals(e.get("BildIndex")))
+                            .map(m -> (Integer) m.get("MappingID")).findFirst().orElse(null);
+                    Object index = nachgefuehrt && id != null ? nach.get(id)[0] : e.get("BildIndex");
+                    return zeile("MappingID", id, "BildIndex", index);
+                }).toList();
+            }
+            if (sql.startsWith("SELECT COUNT(*) FROM dbo.SeitenOCR")) {
+                return List.of(Map.of("n", ocr.size()));
+            }
+            if (sql.startsWith("SELECT COUNT(*) FROM dbo.OcrPruefentscheidung")) {
+                return List.of(Map.of("n", entscheidungen.size()));
+            }
             if (sql.startsWith("SELECT MappingID, Dateiname, BildIndex FROM dbo.SeitenMapping")) {
                 return mapping;
             }
@@ -231,12 +268,30 @@ class SeitenzuordnungAbsicherungTest {
             if (sql.startsWith("SELECT OcrPruefentscheidungID, BildIndex FROM dbo.OcrPruefentscheidung")) {
                 return entscheidungen;
             }
+            if (sql.startsWith("SELECT HeftID, SeiteVon, SeiteBis, MappingIDVon, MappingIDBis FROM dbo.Heft")
+                    || sql.startsWith("SELECT SeiteVon, SeiteBis, MappingIDVon, MappingIDBis FROM dbo.Heft")) {
+                return hefte.stream().map(h -> {
+                    Object von = h.get("SeiteVon");
+                    Object bis = h.get("SeiteBis");
+                    Object idVon = mapping.stream().filter(m -> m.get("BildIndex").equals(von))
+                            .map(m -> m.get("MappingID")).findFirst().orElse(null);
+                    Object idBis = mapping.stream().filter(m -> m.get("BildIndex").equals(bis))
+                            .map(m -> m.get("MappingID")).findFirst().orElse(null);
+                    if (sql.startsWith("SELECT SeiteVon")) {
+                        return zeile("SeiteVon", von, "SeiteBis", bis, "MappingIDVon", idVon, "MappingIDBis", idBis);
+                    }
+                    return zeile("HeftID", h.get("HeftID"), "SeiteVon", von, "SeiteBis", bis,
+                            "MappingIDVon", idVon, "MappingIDBis", idBis);
+                }).toList();
+            }
             if (sql.startsWith("SELECT HeftID, SeiteVon, SeiteBis FROM dbo.Heft")) {
                 return hefte;
             }
             return null;
         };
-        f.aenderungen = sql -> sql.contains("BildIndex = BildIndex + ?") ? mapping.size() : 1;
+        f.aenderungen = sql -> sql.startsWith("UPDATE o SET") ? ocr.size()
+                : sql.startsWith("UPDATE p SET") ? entscheidungen.size()
+                : sql.contains("BildIndex = BildIndex + ?") ? mapping.size() : 1;
         return f;
     }
 
@@ -264,12 +319,12 @@ class SeitenzuordnungAbsicherungTest {
         assertEquals(3, new SeitenMappingRepository().synchronisiereBildIndexNachDateinamen(BAND,
                 List.of("a.jpg", "c.jpg", "b.jpg")));
         // ORD-DATA-01d.2: BildIndex und LogischeSeite der OCR-Zeile gemeinsam
-        assertEquals(List.of("UPDATE dbo.SeitenOCR [3, 3, 102, 7, 2]", "UPDATE dbo.SeitenOCR [2, 2, 103, 7, 3]"),
-                aenderungen(f, "UPDATE dbo.SeitenOCR"), "nur verschobene OCR-Zeilen, adressiert mit altem Index");
-        assertEquals(List.of("UPDATE dbo.OcrPruefentscheidung [6, 201, 7, 3]", "UPDATE dbo.OcrPruefentscheidung [2, 201, 7, 6]"),
-                aenderungen(f, "UPDATE dbo.OcrPruefentscheidung"), "zweistufig wegen UQ (BandID, BildIndex)");
+        assertEquals(1, aenderungen(f, "UPDATE o SET").size());
+        assertEquals(1, aenderungen(f, "UPDATE p SET").size());
+        assertTrue(f.sqlTexte.stream().anyMatch(sql -> sql.contains("m.MappingID = o.MappingID")));
+        assertTrue(f.sqlTexte.stream().anyMatch(sql -> sql.contains("m.MappingID = p.MappingID")));
         assertEquals(1, f.ereignisse.stream().filter("commit"::equals).count(), "eine Transaktion");
-        assertTrue(journal(k).contains("Mitgefuehrt: 2 OCR-Zeilen, 1 Pruefentscheidungen [201:3->2]"), journal(k));
+        assertTrue(journal(k).contains("OCR-Positionskopien: 3"), journal(k));
     }
 
     // ======================================================================== ORD-DATA-01d.2 / ORD-105
@@ -367,10 +422,9 @@ class SeitenzuordnungAbsicherungTest {
         SchreibFake f = neuaufbauFake(abc(), List.of(ocr(101, "a.jpg", 1), ocr(103, "c.jpg", 3)), List.of(), List.of());
         starteKorrektur(f, "BILDINDEX_NEUAUFBAU");
         new SeitenMappingRepository().synchronisiereBildIndexNachDateinamen(BAND, List.of("c.jpg", "a.jpg", "b.jpg"));
-        assertEquals(List.of("UPDATE dbo.SeitenOCR [2, 2, 101, 7, 1]", "UPDATE dbo.SeitenOCR [1, 1, 103, 7, 3]"),
-                aenderungen(f, "UPDATE dbo.SeitenOCR"));
-        assertTrue(f.sqlTexte.stream().filter(s -> s.startsWith("UPDATE dbo.SeitenOCR"))
-                .allMatch(s -> s.contains("SET BildIndex = ?,") && s.contains("LogischeSeite = ?")));
+        assertEquals(1, aenderungen(f, "UPDATE o SET").size());
+        assertTrue(f.sqlTexte.stream().anyMatch(sql -> sql.contains("SET BildIndex = m.BildIndex, LogischeSeite = m.LogischeSeite")
+                && sql.contains("m.MappingID = o.MappingID")));
     }
 
     @Test
@@ -410,18 +464,16 @@ class SeitenzuordnungAbsicherungTest {
                 assertTrue(m.group(3).contains("LogischeSeite"), "ohne LogischeSeite: " + m.group());
             }
         }
-        assertEquals(7, anzahl, "Schreibanweisungen mit BildIndex im Mapping-Repository");
+        assertEquals(6, anzahl, "Schreibanweisungen mit BildIndex im Mapping-Repository");
     }
 
     @Test
-    void ohneIndexaenderungWirdNichtsMitgefuehrtUndNichtsAbgewiesen() throws Exception {
-        SchreibFake f = neuaufbauFake(abc(), List.of(ocr(103, "c.jpg", 5), ocr(104, "x.jpg", 9)), List.of(pe(201, 9)),
-                List.of(zeile("HeftID", 1, "SeiteVon", 1, "SeiteBis", 3)));
+    void inkonsistenteOcrWirdAuchOhneIndexaenderungAbgewiesen() throws Exception {
+        SchreibFake f = neuaufbauFake(abc(), List.of(ocr(103, "c.jpg", 5), ocr(104, "x.jpg", 9)),
+                List.of(), List.of());
         starteKorrektur(f, "BILDINDEX_NEUAUFBAU");
-        assertEquals(3, new SeitenMappingRepository().synchronisiereBildIndexNachDateinamen(BAND,
-                List.of("a.jpg", "b.jpg", "c.jpg")));
-        assertTrue(aenderungen(f, "UPDATE dbo.SeitenOCR").isEmpty() && aenderungen(f, "UPDATE dbo.OcrPruefentscheidung").isEmpty());
-        assertTrue(f.sqlTexte.stream().noneMatch(s -> s.contains("FROM dbo.SeitenOCR")), "Altdaten nicht angefasst");
+        erwarteAbweisung(f, "unveraenderte Reihenfolge", "OCR-Zeile widerspricht", () ->
+                new SeitenMappingRepository().synchronisiereBildIndexNachDateinamen(BAND, List.of("a.jpg", "b.jpg", "c.jpg")));
     }
 
     @Test
@@ -431,13 +483,13 @@ class SeitenzuordnungAbsicherungTest {
         }
         List<Fall> faelle = List.of(
                 new Fall("OCR mit bereits abweichendem Index (Band 36)", List.of(ocr(103, "c.jpg", 5)), List.of(), List.of(),
-                        "bereits abweichendem BildIndex"),
+                        "OCR-Zeile widerspricht"),
                 new Fall("mehrdeutige OCR-Zuordnung", List.of(ocr(106, "b.jpg", 2), ocr(107, " B.JPG", 2)), List.of(),
-                        List.of(), "mehrdeutige OCR-Zeile"),
+                        List.of(), "OCR-Zeile widerspricht"),
                 new Fall("OCR ohne Index", List.of(ocr(105, "b.jpg", null)), List.of(), List.of(),
-                        "bereits abweichendem BildIndex"),
+                        "OCR-Zeile widerspricht"),
                 new Fall("Heftbezug im verschobenen Bereich", List.of(), List.of(),
-                        List.of(zeile("HeftID", 5, "SeiteVon", 1, "SeiteBis", 2)), "fachliche Seitenbezuege"));
+                        List.of(zeile("HeftID", 5, "SeiteVon", 1, "SeiteBis", 2)), "fuer diesen Plan bestaetigt"));
         for (Fall fall : faelle) {
             SicherheitsKontext.zuruecksetzenNurFuerTests();
             SchreibFake f = neuaufbauFake(abc(), fall.ocr(), fall.pe(), fall.hefte());
@@ -458,7 +510,7 @@ class SeitenzuordnungAbsicherungTest {
         starteKorrektur(f, "BILDINDEX_NEUAUFBAU");
         SchreibFehler sf = assertThrows(SchreibFehler.class, () -> new SeitenMappingRepository()
                 .synchronisiereBildIndexNachDateinamen(BAND, List.of("6926069.jpg")));
-        assertTrue(sf.getMessage().contains("Mehrdeutige Zuordnung"), sf.getMessage());
+        assertTrue(sf.getMessage().contains("Mapping-Positionsregel"), sf.getMessage());
         assertTrue(f.ausfuehrungen.isEmpty());
     }
 
@@ -560,7 +612,8 @@ class SeitenzuordnungAbsicherungTest {
     }
 
     private static Map<String, Object> mz(int index, String datei) {
-        return zeile("BildIndex", index, "Dateiname", datei, "LogischeSeite", String.valueOf(index));
+        return zeile("MappingID", datei.equals("strasse.jpg") ? 43 : 41,
+                "BildIndex", index, "Dateiname", datei, "LogischeSeite", String.valueOf(index));
     }
 
     @Test
@@ -578,10 +631,24 @@ class SeitenzuordnungAbsicherungTest {
                 "kein Abruf fuer konkurrierende Staemme 100 (.jpg/.jpeg) und 103 (doppelt)");
         assertEquals(4, erg.fehler(), String.join("\n", meldungen));
         assertEquals(1, erg.erfolgreich(), String.join("\n", meldungen));
-        assertEquals(List.of("INSERT INTO dbo.SeitenOCR [7, 3, 102.jpg, 3, Wort, BSB/MDZ Digitale Sammlungen / bsb00000001, hOCR]"),
+        assertEquals(List.of("INSERT INTO dbo.SeitenOCR [7, 3, 102.jpg, 3, Wort, BSB/MDZ Digitale Sammlungen / bsb00000001, hOCR, 41]"),
                 aenderungen(f, "INSERT INTO dbo.SeitenOCR"));
         assertTrue(meldungen.stream().filter(m -> m.contains("keine eindeutige BSB-Quellidentitaet")).count() == 4,
                 String.join("\n", meldungen));
+    }
+
+    @Test
+    void bsbAbrufVerwirftSeitDownloadErsetzteMappingId() throws Exception {
+        FakeJdbc lesen = leseFake();
+        lesen.mehrzeilig.put(LeseAbfrage.OCRDOWNLOAD_SEITENMAPPING_ZU_BAND.sql(), List.of(mz(3, "102.jpg")));
+        SchreibFake f = ocrFake(List.<Object[]>of(new Object[]{42, "102.jpg", 3, "3"}), List.of(), null, null);
+        starteKorrektur(f, lesen, "OCR_IMPORT");
+        List<String> meldungen = new ArrayList<>();
+        var ergebnis = new BsbOhneNetz().downloadUndImportiereBsbOcrFuerBand(
+                BAND, "bsb00000001", false, meldungen::add);
+        assertEquals(1, ergebnis.fehler());
+        assertTrue(meldungen.stream().anyMatch(m -> m.contains("seit Beginn des OCR-Abrufs")));
+        assertTrue(f.ausfuehrungen.isEmpty());
     }
 
     @Test
@@ -643,11 +710,11 @@ class SeitenzuordnungAbsicherungTest {
         }
         List<Fall> faelle = List.of(
                 new Fall("verwaiste Entscheidung 2 erhielte b.jpg", List.of(), List.of(pe(74, 2)), List.of(),
-                        "verwaisten Pruefentscheidungen"),
+                        "Pruefentscheidung widerspricht"),
                 new Fall("OCR b.jpg ohne Mapping mit anderem Index", List.of(ocr(301, "b.jpg", 7)), List.of(), List.of(),
-                        "ohne Mapping-Eintrag mit abweichendem Zielindex"),
+                        "OCR-Zeile widerspricht"),
                 new Fall("Heftbezug auf Position 2 (vorhandene Indizes unveraendert)", List.of(), List.of(),
-                        List.of(zeile("HeftID", 5, "SeiteVon", 2, "SeiteBis", 2)), "ab Position 2"));
+                        List.of(zeile("HeftID", 5, "SeiteVon", 2, "SeiteBis", 2)), "Bereichsgrenzen"));
         for (Fall fall : faelle) {
             SicherheitsKontext.zuruecksetzenNurFuerTests();
             SchreibFake f = neuaufbauFake(aLueckeC(), fall.ocr(), fall.pe(), fall.hefte());
@@ -663,30 +730,26 @@ class SeitenzuordnungAbsicherungTest {
 
     @Test
     void einfuegungOhneBetroffeneBezuegeWirdAusgefuehrt() throws Exception {
-        // verwaiste Entscheidung auf 9 bleibt verwaist, Heftbezug vor der Einfuegeposition, OCR b.jpg passt schon
-        SchreibFake f = neuaufbauFake(aLueckeC(), List.of(ocr(301, "b.jpg", 2), ocr(302, "c.jpg", 3)),
-                List.of(pe(74, 9)), List.of(zeile("HeftID", 1, "SeiteVon", 1, "SeiteBis", 1)));
+        SchreibFake f = neuaufbauFake(aLueckeC(), List.of(ocr(302, "c.jpg", 3)),
+                List.of(), List.of(zeile("HeftID", 1, "SeiteVon", 1, "SeiteBis", 1)));
         starteKorrektur(f, "MAPPING_SYNCHRONISIEREN");
         new SeitenMappingRepository().synchronisiereMappingMitDateiliste(BAND, List.of("a.jpg", "b.jpg", "c.jpg"));
-        assertEquals(1, aenderungen(f, "INSERT INTO dbo.SeitenMapping").size(), f.ausfuehrungen.toString());
-        assertTrue(aenderungen(f, "UPDATE dbo.SeitenOCR").isEmpty() && aenderungen(f, "UPDATE dbo.OcrPruefentscheidung").isEmpty());
+        assertEquals(1, aenderungen(f, "INSERT INTO dbo.SeitenMapping").size());
         assertTrue(f.ereignisse.contains("commit"));
     }
 
     @Test
-    void neuaufbauMitVerwaisterEntscheidungAufFreiemIndexBleibtUnveraendert() throws Exception {
-        // reine Verschiebung: Entscheidung auf 9 (keine Mapping-Zeile, Endzustand belegt 9 nicht) bleibt verwaist
+    void neuaufbauMitVerwaisterEntscheidungWirdAbgewiesen() throws Exception {
         SchreibFake f = neuaufbauFake(abc(), List.of(), List.of(pe(9, 9)), List.of());
         starteKorrektur(f, "BILDINDEX_NEUAUFBAU");
-        new SeitenMappingRepository().synchronisiereBildIndexNachDateinamen(BAND, List.of("a.jpg", "c.jpg", "b.jpg"));
-        assertTrue(aenderungen(f, "UPDATE dbo.OcrPruefentscheidung").isEmpty());
-        assertTrue(f.ereignisse.contains("commit"));
+        erwarteAbweisung(f, "verwaiste Entscheidung", "Pruefentscheidung widerspricht", () ->
+                new SeitenMappingRepository().synchronisiereBildIndexNachDateinamen(BAND, List.of("a.jpg", "c.jpg", "b.jpg")));
     }
 
     @Test
     void fehlerWaehrendDerMitfuehrungRolltDenGesamtenNeuaufbauZurueck() throws Exception {
         SchreibFake f = neuaufbauFake(abc(), List.of(ocr(102, "b.jpg", 2), ocr(103, "c.jpg", 3)), List.of(), List.of());
-        f.aenderungen = sql -> sql.startsWith("UPDATE dbo.SeitenOCR") ? 0
+        f.aenderungen = sql -> sql.startsWith("UPDATE o SET") ? 0
                 : sql.contains("BildIndex = BildIndex + ?") ? 3 : 1;
         SicherheitsKontext k = starteKorrektur(f, "BILDINDEX_NEUAUFBAU");
         assertThrows(SchreibFehler.class, () -> new SeitenMappingRepository()
@@ -777,7 +840,7 @@ class SeitenzuordnungAbsicherungTest {
             SicherheitsKontext.zuruecksetzenNurFuerTests();
             SchreibFake f = neuaufbauFake(aLueckeC(), fall.ocr(), List.of(), List.of());
             starteKorrektur(f, "MAPPING_SYNCHRONISIEREN");
-            erwarteAbweisung(f, fall.name(), "Seite am Index 2 wechselt", () -> new SeitenMappingRepository()
+            erwarteAbweisung(f, fall.name(), "OCR-Zeile widerspricht", () -> new SeitenMappingRepository()
                     .synchronisiereMappingMitDateiliste(BAND, List.of("a.jpg", "b.jpg", "c.jpg")));
         }
     }
@@ -793,7 +856,7 @@ class SeitenzuordnungAbsicherungTest {
             SicherheitsKontext.zuruecksetzenNurFuerTests();
             SchreibFake f = neuaufbauFake(abc(), fall.ocr(), List.of(), List.of());
             starteKorrektur(f, "BILDINDEX_NEUAUFBAU");
-            erwarteAbweisung(f, fall.name(), "OCR-Zuordnungen verlieren oder verfaelschen", () -> new SeitenMappingRepository()
+            erwarteAbweisung(f, fall.name(), "OCR-Zeile widerspricht", () -> new SeitenMappingRepository()
                     .synchronisiereBildIndexNachDateinamen(BAND, List.of("a.jpg", "c.jpg", "b.jpg")));
         }
         // bisher unbelegte Position wird belegt: Mapping a@1, b@3 -> a@1, b@2; OCR a@2 (Index 2 war leer)
@@ -801,14 +864,14 @@ class SeitenzuordnungAbsicherungTest {
         SchreibFake f = neuaufbauFake(mappingZeilen(11, "a.jpg", 1, 12, "b.jpg", 3), List.of(ocr(514, "a.jpg", 2)),
                 List.of(), List.of());
         starteKorrektur(f, "BILDINDEX_NEUAUFBAU");
-        erwarteAbweisung(f, "unbelegt -> belegt", "Seite am Index 2 wechselt", () -> new SeitenMappingRepository()
+        erwarteAbweisung(f, "unbelegt -> belegt", "OCR-Zeile widerspricht", () -> new SeitenMappingRepository()
                 .synchronisiereBildIndexNachDateinamen(BAND, List.of("a.jpg", "b.jpg")));
         // belegte Position wird frei: Mapping a@1, b@2, c@4 (Luecke 3) -> b wandert nicht, c auf 3; OCR a@4
         SicherheitsKontext.zuruecksetzenNurFuerTests();
         f = neuaufbauFake(mappingZeilen(11, "a.jpg", 1, 12, "b.jpg", 2, 13, "c.jpg", 4), List.of(ocr(515, "a.jpg", 4)),
                 List.of(), List.of());
         starteKorrektur(f, "BILDINDEX_NEUAUFBAU");
-        erwarteAbweisung(f, "belegt -> unbelegt", "Seite am Index 4 wechselt", () -> new SeitenMappingRepository()
+        erwarteAbweisung(f, "belegt -> unbelegt", "OCR-Zeile widerspricht", () -> new SeitenMappingRepository()
                 .synchronisiereBildIndexNachDateinamen(BAND, List.of("a.jpg", "b.jpg", "c.jpg")));
     }
 
@@ -820,34 +883,17 @@ class SeitenzuordnungAbsicherungTest {
             SchreibFake f = neuaufbauFake(mappingZeilen(11, "a.jpg", 1, 12, "x.jpg", 2), List.of(ocr(521, "a.jpg", 2)),
                     List.of(), List.of());
             starteKorrektur(f, "MAPPING_EINTRAG_LOESCHEN,BILDINDEX_NEUAUFBAU");
-            erwarteAbweisung(f, "neuIndizieren=" + neuIndizieren, "Seite am gespeicherten Index", () ->
+            erwarteAbweisung(f, "neuIndizieren=" + neuIndizieren, "OCR-Zeile widerspricht", () ->
                     new SeitenMappingRepository().bereinigeMapping(BAND, List.of("x.jpg"), List.of("a.jpg"), neuIndizieren));
         }
     }
 
     @Test
-    void aenderungenAusserhalbBetroffenerPositionenBleibenZulaessig() throws Exception {
-        // abweichende OCR a@5 (Index 5 bleibt unbelegt), OCR ohne Mapping x@1 (Seite a bleibt), b/c tauschen
-        SchreibFake f = neuaufbauFake(abc(), List.of(ocr(531, "a.jpg", 5), ocr(532, "x.jpg", 1)), List.of(), List.of());
+    void abweichendeOcrAusserhalbDerBetroffenenPositionenWirdAbgewiesen() throws Exception {
+        SchreibFake f = neuaufbauFake(abc(), List.of(ocr(531, "a.jpg", 5)), List.of(), List.of());
         starteKorrektur(f, "BILDINDEX_NEUAUFBAU");
-        new SeitenMappingRepository().synchronisiereBildIndexNachDateinamen(BAND, List.of("a.jpg", "c.jpg", "b.jpg"));
-        assertTrue(aenderungen(f, "UPDATE dbo.SeitenOCR").isEmpty(), "abweichende Zeilen bleiben unberuehrt");
-        assertTrue(f.ereignisse.contains("commit"));
-        // Einfuegung b@2 bei abweichender OCR a@7 ausserhalb der betroffenen Position
-        SicherheitsKontext.zuruecksetzenNurFuerTests();
-        f = neuaufbauFake(aLueckeC(), List.of(ocr(533, "a.jpg", 7)), List.of(), List.of());
-        starteKorrektur(f, "MAPPING_SYNCHRONISIEREN");
-        new SeitenMappingRepository().synchronisiereMappingMitDateiliste(BAND, List.of("a.jpg", "b.jpg", "c.jpg"));
-        assertEquals(1, aenderungen(f, "INSERT INTO dbo.SeitenMapping").size());
-        assertTrue(f.ereignisse.contains("commit"));
-        // Loeschung von x@2 bei abweichender OCR a@5
-        SicherheitsKontext.zuruecksetzenNurFuerTests();
-        f = neuaufbauFake(mappingZeilen(11, "a.jpg", 1, 12, "x.jpg", 2), List.of(ocr(534, "a.jpg", 5)), List.of(), List.of());
-        f.aenderungen = sql -> 1;
-        starteKorrektur(f, "MAPPING_EINTRAG_LOESCHEN");
-        assertEquals(1, new SeitenMappingRepository().bereinigeMapping(BAND, List.of("x.jpg"), List.of("a.jpg"), false)
-                .geloescht());
-        assertTrue(f.ereignisse.contains("commit"));
+        erwarteAbweisung(f, "abweichende OCR ausserhalb", "OCR-Zeile widerspricht", () ->
+                new SeitenMappingRepository().synchronisiereBildIndexNachDateinamen(BAND, List.of("a.jpg", "c.jpg", "b.jpg")));
     }
 
     // ---------------------------------------------------- ORD-DATA-01b.2: gemeinsame Regel fuer alle Mapping-Schreibpfade
@@ -889,13 +935,14 @@ class SeitenzuordnungAbsicherungTest {
         starteKorrektur(f, "GRUNDMAPPING");
         erwarteAbweisung(f, "Entscheidung auf 2 erhielte b", "verwaisten Pruefentscheidungen",
                 () -> new SeitenMappingRepository().initialisiereGrundmappingFuerBand(BAND, List.of("a.jpg", "b.jpg")));
-        // Entscheidung ausserhalb der neu belegten Positionen bleibt verwaist und unberuehrt
+        // Im stabilen Schema darf auch eine ausserhalb liegende Entscheidung keinen fehlenden Bezug haben.
         SicherheitsKontext.zuruecksetzenNurFuerTests();
-        f = neuaufbauFake(List.of(), List.of(), List.of(pe(75, 9)), List.of());
-        starteKorrektur(f, "GRUNDMAPPING");
-        new SeitenMappingRepository().initialisiereGrundmappingFuerBand(BAND, List.of("a.jpg", "b.jpg"));
-        assertEquals(2, aenderungen(f, "INSERT INTO dbo.SeitenMapping").size());
-        assertTrue(aenderungen(f, "UPDATE dbo.OcrPruefentscheidung").isEmpty());
+        SchreibFake verwaist = neuaufbauFake(List.of(), List.of(), List.of(pe(75, 9)), List.of());
+        starteKorrektur(verwaist, "GRUNDMAPPING");
+        assertThrows(SchreibFehler.class, () -> new SeitenMappingRepository()
+                .initialisiereGrundmappingFuerBand(BAND, List.of("a.jpg", "b.jpg")));
+        assertTrue(verwaist.ereignisse.contains("rollback"));
+        assertFalse(verwaist.ereignisse.contains("commit"));
     }
 
     @Test
@@ -923,7 +970,7 @@ class SeitenzuordnungAbsicherungTest {
             "initialisiereGrundmappingFuerBand", List.of("pruefeEinfuegung("),
             "erweitereMappingFuerBandFallsNoetig", List.of("pruefeEinfuegung("),
             "bereinigeMapping", List.of("pruefeVerwaisteOhneBezuege(", "pruefeAbweichendeOcrAnGeloeschtenIndizes("),
-            "positioniere", List.of("planeMitfuehrung("));
+            "positioniere", List.of("leseBestand("));
 
     @Test
     void saemtlicheMappingSchreibpfadeUnterliegenDerGemeinsamenRegel() throws Exception {
@@ -1012,5 +1059,134 @@ class SeitenzuordnungAbsicherungTest {
             assertTrue(f.ausfuehrungen.isEmpty(), e.getKey() + ": nichts geaendert " + f.ausfuehrungen);
             assertFalse(f.ereignisse.contains("commit"), e.getKey());
         }
+    }
+
+    // ======================================================================== ORD-DATA-01d.4c (P1)
+
+    @Test
+    void p1_platzhalterzaehlungUndStrengeBindung() throws Exception {
+        assertEquals(2, SchreibFake.platzhalter("SELECT '?', N'a''?', [b?] FROM t WHERE x = ? -- ?" + (char) 10
+                + "/* ? */ AND y = ?"));
+        java.util.Set<Integer> elf = new HashSet<>();
+        for (int i = 1; i <= 11; i++) {
+            elf.add(i);
+        }
+        String merge = "MERGE t USING (SELECT ? a, ? b, ? c) q ON 1 = 1 WHEN MATCHED THEN UPDATE SET d = ?, e = ?, f = ?, g = ? "
+                + "WHEN NOT MATCHED THEN INSERT (d, e, f, g) VALUES (?, ?, ?, ?);";
+        SchreibFake.pruefeBindung(merge, elf);
+        // Befund 01d.4b P1: INSERT-Gruppe auf 9..12 statt 8..11 gebunden
+        java.util.Set<Integer> alt = new HashSet<>(List.of(1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12));
+        assertThrows(java.sql.SQLException.class, () -> SchreibFake.pruefeBindung(merge, alt));
+        elf.remove(8);
+        assertThrows(java.sql.SQLException.class, () -> SchreibFake.pruefeBindung(merge, elf), "fehlender Parameter");
+    }
+
+    @Test
+    void p1_pruefentscheidungSpeichernBindetAlleElfParameterUeberMappingId() throws Exception {
+        SchreibFake f = SchreibFake.gueltig(SchreibbetriebTest.SCHREIBER, 1, 0);
+        f.zeilen.put("SELECT COUNT(*) FROM dbo.Quelle", List.of(Map.of("n", 1)));
+        f.zeilen.put("SELECT BildIndex FROM dbo.SeitenMapping", List.of(Map.of("BildIndex", 3)));
+        starteKorrektur(f, "OCR_PRUEFENTSCHEIDUNG");
+        new de.kluecki.db.repository.OcrPruefentscheidungRepository()
+                .speichernOderAktualisieren(BAND, 55, "GEPRUEFT", "Bem", "Quelle X", true);
+        String sql = f.sqlTexte.stream().filter(t -> t.strip().startsWith("MERGE dbo.OcrPruefentscheidung")).findFirst()
+                .orElseThrow();
+        assertEquals(11, SchreibFake.platzhalter(sql));
+        List<String> merge = aenderungen(f, "MERGE dbo.OcrPruefentscheidung");
+        assertEquals(List.of("MERGE dbo.OcrPruefentscheidung AS ziel [" + BAND + ", 55, 3, GEPRUEFT, Bem, Quelle X, "
+                + "GEPRUEFT, Bem, Quelle X]"), merge);
+        assertTrue(f.ereignisse.contains("commit"), f.ereignisse.toString());
+        assertFalse(f.ereignisse.contains("rollback"), f.ereignisse.toString());
+    }
+
+    @Test
+    void p1_pruefentscheidungFuerFremdeOderGeloeschteSeiteWirdAbgewiesen() throws Exception {
+        SchreibFake f = SchreibFake.gueltig(SchreibbetriebTest.SCHREIBER, 1, 0);
+        f.zeilen.put("SELECT COUNT(*) FROM dbo.Quelle", List.of(Map.of("n", 1)));
+        starteKorrektur(f, "OCR_PRUEFENTSCHEIDUNG");
+        var repo = new de.kluecki.db.repository.OcrPruefentscheidungRepository();
+        assertThrows(RuntimeException.class, () -> repo.speichernOderAktualisieren(BAND, 56, "GEPRUEFT", null, null, true));
+        assertTrue(aenderungen(f, "MERGE").isEmpty());
+        assertFalse(f.ereignisse.contains("commit"), f.ereignisse.toString());
+    }
+
+    // ======================================================================== ORD-DATA-01d.4c (P3)
+
+    private SchreibFake inhaltFake(java.util.function.Function<String, List<Map<String, Object>>> sonder) {
+        SchreibFake f = SchreibFake.gueltig(SchreibbetriebTest.SCHREIBER, 1, 0);
+        f.antwortFunktion = sql -> {
+            List<Map<String, Object>> a = sonder.apply(sql);
+            if (a != null) {
+                return a;
+            }
+            if (sql.startsWith("SELECT QuelleID FROM dbo.Quelle")) {
+                return List.of(Map.of("QuelleID", BAND));
+            }
+            if (sql.startsWith("SELECT COUNT(*) FROM dbo.Quelle")) {
+                return List.of(Map.of("n", 1));
+            }
+            if (sql.startsWith("SELECT COUNT(*) FROM dbo.SeitenMapping")) {
+                return List.of(Map.of("n", 0));     // ungemappter Band: keine MappingID
+            }
+            if (sql.startsWith("SELECT BandID FROM dbo.HeftEintrag")) {
+                return List.of(Map.of("BandID", BAND));
+            }
+            return null;
+        };
+        return f;
+    }
+
+    @Test
+    void p3_bandWirdVorDemElternobjektGesperrtUndGegengeprueft() throws Exception {
+        SchreibFake f = inhaltFake(sql -> null);
+        starteKorrektur(f, "INHALT_ANLEGEN");
+        new de.kluecki.db.repository.InhaltseinheitRepository().insert(4, 1, "Ue", 2, 5, null, null);
+        List<String> t = f.sqlTexte.stream().map(String::strip).toList();
+        int bandSperre = indexVon(t, "SELECT QuelleID FROM dbo.Quelle WITH (UPDLOCK, HOLDLOCK) WHERE QuelleID = (SELECT e.BandID "
+                + "FROM dbo.HeftEintrag e WHERE e.HeftEintragID = ?)");
+        int elternSperre = indexVon(t, "SELECT BandID FROM dbo.HeftEintrag WITH (UPDLOCK, HOLDLOCK)");
+        assertTrue(bandSperre >= 0 && bandSperre < elternSperre, t.toString());
+        for (int i = 0; i < bandSperre; i++) {
+            assertFalse(t.get(i).contains("FROM dbo.HeftEintrag WITH (UPDLOCK"), "Elternzeile vor dem Band gesperrt: " + t.get(i));
+        }
+        assertEquals(1, aenderungen(f, "INSERT INTO Inhaltseinheit").size());
+        assertTrue(f.ereignisse.contains("commit"));
+    }
+
+    @Test
+    void p3_bandwechselWirdOhneSperreDesZweitenBandesZurueckgerollt() throws Exception {
+        SchreibFake f = inhaltFake(sql -> sql.startsWith("SELECT BandID FROM dbo.HeftEintrag")
+                ? List.of(Map.of("BandID", BAND + 1)) : null);
+        starteKorrektur(f, "INHALT_ANLEGEN");
+        var fehler = assertThrows(RuntimeException.class,
+                () -> new de.kluecki.db.repository.InhaltseinheitRepository().insert(4, 1, "Ue", 2, 5, null, null));
+        assertTrue(fehler.getMessage().contains("Bandbezug hat sich"), fehler::getMessage);
+        List<String> bandsperren = f.sqlTexte.stream().map(String::strip)
+                .filter(sql -> sql.contains("FROM dbo.Quelle WITH (UPDLOCK, HOLDLOCK)")).toList();
+        assertEquals(List.of("SELECT QuelleID FROM dbo.Quelle WITH (UPDLOCK, HOLDLOCK) "
+                + "WHERE QuelleID = (SELECT e.BandID FROM dbo.HeftEintrag e WHERE e.HeftEintragID = ?)"), bandsperren);
+        assertTrue(aenderungen(f, "INSERT").isEmpty());
+        assertTrue(f.ereignisse.contains("rollback"));
+        assertFalse(f.ereignisse.contains("commit"));
+    }
+
+    @Test
+    void p3_elternobjektOhneBandWirdAbgewiesenBevorEtwasGesperrtWird() throws Exception {
+        SchreibFake f = inhaltFake(sql -> sql.startsWith("SELECT QuelleID FROM dbo.Quelle")
+                ? List.of() : null);
+        starteKorrektur(f, "INHALT_ANLEGEN");
+        assertThrows(RuntimeException.class,
+                () -> new de.kluecki.db.repository.InhaltseinheitRepository().insert(4, 1, "Ue", 2, 5, null, null));
+        assertTrue(f.sqlTexte.stream().noneMatch(x -> x.contains("FROM dbo.HeftEintrag WITH (UPDLOCK")));
+        assertTrue(aenderungen(f, "INSERT").isEmpty());
+    }
+
+    private static int indexVon(List<String> texte, String praefix) {
+        for (int i = 0; i < texte.size(); i++) {
+            if (texte.get(i).startsWith(praefix)) {
+                return i;
+            }
+        }
+        return -1;
     }
 }

@@ -3,6 +3,15 @@ package de.kluecki.db.model;
 public class OcrPruefungEintrag {
 
     private int bandID;
+    private int mappingID;
+
+    public int getMappingID() {
+        return mappingID;
+    }
+
+    public void setMappingID(int mappingID) {
+        this.mappingID = mappingID;
+    }
     private int bildIndex;
     private String dateiname;
     private String logischeSeite;

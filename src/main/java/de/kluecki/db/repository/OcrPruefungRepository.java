@@ -46,12 +46,17 @@ public class OcrPruefungRepository {
         List<OcrZeile> ocr = new ArrayList<>();
 
         try (Connection connection = DatabaseConnection.getConnection()) {
-            try (PreparedStatement statement = connection.prepareStatement(LeseAbfrage.OCRPRUEFUNG_BAND.sql())) {
+            boolean stabilesSchema = de.kluecki.ordinata.security.SicherheitsKontext.aktuell().hatStabilesSeitenschema();
+            String sql = stabilesSchema ? LeseAbfrage.OCRPRUEFUNG_BAND.sql() : LeseAbfrage.OCRPRUEFUNG_BAND_ALT.sql();
+            try (PreparedStatement statement = connection.prepareStatement(sql)) {
                 statement.setInt(1, bandID);
                 try (ResultSet rs = statement.executeQuery()) {
                     while (rs.next()) {
                         OcrPruefungEintrag e = new OcrPruefungEintrag();
                         e.setBandID(rs.getInt("BandID"));
+                        if (stabilesSchema) {
+                            e.setMappingID(rs.getInt("MappingID"));
+                        }
                         e.setBildIndex(rs.getInt("BildIndex"));
                         e.setDateiname(rs.getString("Dateiname"));
                         e.setLogischeSeite(rs.getString("LogischeSeite"));

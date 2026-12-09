@@ -179,6 +179,8 @@ class SchreibbetriebTest {
 
     private static int aendere(Schreibvorgang v) throws SQLException {
         try (var ps = v.verbindung().prepareStatement("UPDATE dbo.Heft SET Ort = ? WHERE HeftID = ?")) {
+            ps.setString(1, "Test");
+            ps.setInt(2, 1);
             return Schreibvorgang.erwarte(ps.executeUpdate(), 1, "Test");
         }
     }
@@ -366,6 +368,8 @@ class SchreibbetriebTest {
         assertTrue(journal.contains("| VORHER |") && journal.contains("alte Korrektur"), "Vorher-Wert gesichert");
 
         // E7: Original ersetzen erhaelt die Korrektur und kennzeichnet sie
+        f.zeilen.put("SELECT COUNT(*) FROM dbo.Quelle", List.of(Map.of("Anzahl", 1)));
+        f.zeilen.put("SELECT SeitenOCRID FROM dbo.SeitenOCR", List.of(ocrZeile(5, "a.jpg")));
         f.zeilen.put("UPDATE dbo.SeitenOCR", List.of(Map.of("Gekennzeichnet", 1)));
         f.zeilen.put(OCR_KOLLATION, List.of(ocrZeile(5, "a.jpg")));
         bestand(f, List.of(mapping(2, "a.jpg", 2)), List.of(mapping(2, "a.jpg", 2)),
@@ -417,7 +421,7 @@ class SchreibbetriebTest {
 
     private static Map<String, Object> mapping(int id, String dateiname, Integer bildIndex) {
         return zeile("MappingID", id, "Dateiname", dateiname, "BildIndex", bildIndex, "LogischeSeite",
-                bildIndex == null ? null : "L" + bildIndex);
+                bildIndex == null ? null : bildIndex.toString());
     }
 
     private static Map<String, Object> ocrZeile(int id, String dateiname) {
@@ -432,6 +436,7 @@ class SchreibbetriebTest {
                 .map(m -> zeile("MappingID", m.get("MappingID"), "Dateiname", m.get("Dateiname"))).toList());
         f.zeilen.put(OCR_BAND, ocrBand);
         f.zeilen.put(OCR_KOLLATION, ocrKollation);
+        f.zeilen.put("SELECT SeitenOCRID FROM dbo.SeitenOCR", ocrBand);
     }
 
     /** Schreibattrappe, deren Band (QuelleID 1) fuer {@code sichereBand} vorhanden ist. */
@@ -459,8 +464,8 @@ class SchreibbetriebTest {
         // erste Bildseite: Oberflaeche liefert 0 (Listenindex), gespeichert wird Mapping-Index 1
         bestand(f, band, List.of(band.get(0)), List.of(), List.of());
         assertEquals(SeitenOCRRepository.ImportErgebnis.NEU, repo.importiereTxt(txtSeite("s1.jpg", 0)));
-        // ORD-SEC-02c.6i: logische Seite aus derselben Mapping-Zeile ('L1'), nicht aus der Oberflaeche ('1')
-        assertEquals("INSERT INTO dbo.SeitenOCR [1, 1, s1.jpg, L1, Text, Extern, TXT]",
+        // ORD-SEC-02c.6i: logische Seite aus derselben Mapping-Zeile ('1'), nicht aus der Oberflaeche ('1')
+        assertEquals("INSERT INTO dbo.SeitenOCR [1, 1, s1.jpg, 1, Text, Extern, TXT, 1]",
                 letzteAusfuehrung(f, "INSERT INTO dbo.SeitenOCR"));
 
         // weitere Bildseite: Oberflaeche 2, Mapping 3

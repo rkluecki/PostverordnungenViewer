@@ -28,16 +28,15 @@ public class InhaltseinheitRepository {
                 de.kluecki.ordinata.security.Schreibeinstieg.INHALT_ANLEGEN);
         String sql = """
             INSERT INTO Inhaltseinheit
-            (HeftEintragID, LfdNr, Ueberschrift, InhaltstypID, SeiteVon, SeiteBis, Bemerkung, IstUnsicher, ErstelltAm)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 0, SYSDATETIME())
+            (HeftEintragID, LfdNr, Ueberschrift, InhaltstypID, SeiteVon, SeiteBis, Bemerkung, IstUnsicher, ErstelltAm, BandID, MappingIDVon, MappingIDBis)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 0, SYSDATETIME(), ?, ?, ?)
         """;
 
         // ORD-SEC-02b: Fehler werden weitergegeben; HeftEintrag wird gesperrt (Inhaltseinheit.HeftEintragID ohne FK).
         Schreibvorgang.ausfuehren(Schreibeinstieg.INHALT_ANLEGEN,
                 "Inhaltseinheit " + heftEintragId + "/" + lfdNr, v -> {
-            if (v.sperreUndZaehle("dbo.HeftEintrag", "HeftEintragID = ?", heftEintragId) != 1) {
-                throw new Schreibvorgang.FachlicheAblehnung("Der HeftEintrag ist nicht (mehr) vorhanden.");
-            }
+            int band = FachlicheSeitenreferenz.bandDesElternobjekts(v, "dbo.HeftEintrag", "HeftEintragID", heftEintragId);
+            var referenz = FachlicheSeitenreferenz.aufloesen(v, band, seiteVon, seiteBis);
             try (PreparedStatement ps = v.verbindung().prepareStatement(sql)) {
 
                 ps.setInt(1, heftEintragId);
@@ -53,6 +52,8 @@ public class InhaltseinheitRepository {
                 }
 
                 ps.setString(7, bemerkung);
+                ps.setInt(8, band);
+                referenz.binde(ps, 9);
 
                 Schreibvorgang.erwarte(ps.executeUpdate(), 1, "Inhaltseinheit anlegen");
             }
@@ -181,13 +182,14 @@ public class InhaltseinheitRepository {
             InhaltstypID = ?,
             SeiteVon = ?,
             SeiteBis = ?,
-            Bemerkung = ?
-        WHERE HeftEintragID = ?
-        AND LfdNr = ?
+            Bemerkung = ?, BandID = ?, MappingIDVon = ?, MappingIDBis = ?
+        WHERE HeftEintragID = ? AND LfdNr = ? AND BandID = ?
     """;
 
         Schreibvorgang.ausfuehren(Schreibeinstieg.INHALT_AENDERN,
-                "Inhaltseinheit " + heftEintragId + "/" + lfdNr, v -> {
+                 "Inhaltseinheit " + heftEintragId + "/" + lfdNr, v -> {
+            int band = FachlicheSeitenreferenz.bandDesElternobjekts(v, "dbo.HeftEintrag", "HeftEintragID", heftEintragId);
+            var referenz = FachlicheSeitenreferenz.aufloesen(v, band, seiteVon, seiteBis);
             v.vorher("dbo.Inhaltseinheit", "HeftEintragID = ? AND LfdNr = ?", heftEintragId, lfdNr);
             try (PreparedStatement ps = v.verbindung().prepareStatement(sql)) {
 
@@ -203,8 +205,11 @@ public class InhaltseinheitRepository {
 
                 ps.setString(5, bemerkung);
 
-                ps.setInt(6, heftEintragId);
-                ps.setInt(7, lfdNr);
+                ps.setInt(6, band);
+                referenz.binde(ps, 7);
+                ps.setInt(9, heftEintragId);
+                ps.setInt(10, lfdNr);
+                ps.setInt(11, band);
 
                 Schreibvorgang.erwarte(ps.executeUpdate(), 1, "Inhaltseinheit aendern");
             }

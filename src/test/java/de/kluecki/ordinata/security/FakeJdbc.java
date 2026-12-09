@@ -70,6 +70,7 @@ final class FakeJdbc {
         id.put("DatenbankGuid", guid);
         id.put("ErstelltAm", Timestamp.valueOf(erstellt));
         f.antwort(DatenbankIdentitaet.ABFRAGE, id);
+        f.antwort(LeseAbfrage.STABILE_SEITENIDENTITAET_SCHEMA.sql(), Map.of("SchemaVorhanden", 1));
         f.antwort(EffektiveRechte.ABFRAGE, rechte(0, 1, 30, 80, 0, 0, null));
         return f;
     }

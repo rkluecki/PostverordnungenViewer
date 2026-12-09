@@ -5250,9 +5250,12 @@ public class PostverordnungenApp extends Application {
                     frage.setHeaderText(nichtGemappt.size() + " Bilddatei(en) ohne Seitenmapping");
                     frage.setContentText("Fehlende Einträge jetzt ergänzen und alle BildIndex-Werte nach der "
                             + "Dateireihenfolge setzen?");
-                    Optional<ButtonType> antwort = frage.showAndWait();
-                    if (antwort.isPresent() && antwort.get() == ButtonType.OK) {
-                        int ergaenzt = seitenMappingRepository.synchronisiereMappingMitDateiliste(bandId, dateinamen);
+                    var plan = seitenMappingRepository.vorschau(bandId, dateinamen, List.of(), true, true);
+                    if (zeigeBereichsplan(frage, plan)) {
+                        if (!dateinamen.equals(aktuelleDateinamen.get())) {
+                            throw new IllegalStateException("Die Bildordnerliste hat sich geändert. Bitte neu öffnen.");
+                        }
+                        int ergaenzt = seitenMappingRepository.synchronisiereMappingMitDateiliste(bandId, dateinamen, plan.hash());
                         zeigeStatusKurz(ergaenzt + " Seitenmapping-Einträge ergänzt.");
                     }
                 }
@@ -5503,8 +5506,16 @@ public class PostverordnungenApp extends Application {
             // ORD-SEC-02b.1 (K3): alle verwaisten Eintraege in einer Transaktion, tatsaechliche Zeilenzahl
             List<String> dateinamenAktuell = aktuelleDateinamen.get();
             try {
+                var plan = seitenMappingRepository.vorschau(bandId, dateinamenAktuell, verwaisteDateinamen, false, false);
+                if (!plan.aenderungen().isEmpty()
+                        && !zeigeBereichsplan(new Alert(Alert.AlertType.CONFIRMATION, "Verwaiste Einträge löschen?"), plan)) {
+                    return;
+                }
+                if (!dateinamenAktuell.equals(aktuelleDateinamen.get())) {
+                    throw new IllegalStateException("Die Bildordnerliste hat sich geändert. Bitte neu öffnen.");
+                }
                 SeitenMappingRepository.Bereinigung erg = seitenMappingRepository.bereinigeMapping(
-                        bandId, verwaisteDateinamen, dateinamenAktuell, false);
+                        bandId, verwaisteDateinamen, dateinamenAktuell, false, plan.hash());
                 zeigeInfo.accept(erg.geloescht() + " Einträge gelöscht");
             } catch (RuntimeException ex) {
                 SchreibfehlerAnzeige.zeige(null, "Verwaiste löschen", ex);
@@ -5534,10 +5545,15 @@ public class PostverordnungenApp extends Application {
 
             int anzahl;
             try {
-                anzahl = seitenMappingRepository.synchronisiereBildIndexNachDateinamen(
-                        bandId,
-                        dateinamenAktuell
-                );
+                var plan = seitenMappingRepository.vorschau(bandId, dateinamenAktuell, List.of(), true, false);
+                if (!plan.aenderungen().isEmpty()
+                        && !zeigeBereichsplan(new Alert(Alert.AlertType.CONFIRMATION, "Bildindex neu aufbauen?"), plan)) {
+                    return;
+                }
+                if (!dateinamenAktuell.equals(aktuelleDateinamen.get())) {
+                    throw new IllegalStateException("Die Bildordnerliste hat sich geändert. Bitte neu öffnen.");
+                }
+                anzahl = seitenMappingRepository.synchronisiereBildIndexNachDateinamen(bandId, dateinamenAktuell, plan.hash());
             } catch (RuntimeException ex) {
                 SchreibfehlerAnzeige.zeige(null, "BildIndex neu aufbauen", ex);
                 return;
@@ -5605,8 +5621,16 @@ public class PostverordnungenApp extends Application {
             int geloescht;
             int neuIndex;
             try {
+                var plan = seitenMappingRepository.vorschau(bandId, dateinamenAktuell, verwaisteDateinamen, true, false);
+                if (!plan.aenderungen().isEmpty()
+                        && !zeigeBereichsplan(new Alert(Alert.AlertType.CONFIRMATION, "Bereinigung mit Neuaufbau durchführen?"), plan)) {
+                    return;
+                }
+                if (!dateinamenAktuell.equals(aktuelleDateinamen.get())) {
+                    throw new IllegalStateException("Die Bildordnerliste hat sich geändert. Bitte neu öffnen.");
+                }
                 SeitenMappingRepository.Bereinigung erg = seitenMappingRepository.bereinigeMapping(
-                        bandId, verwaisteDateinamen, dateinamenAktuell, true);
+                        bandId, verwaisteDateinamen, dateinamenAktuell, true, plan.hash());
                 geloescht = erg.geloescht();
                 neuIndex = erg.neuIndiziert();
             } catch (RuntimeException ex) {
@@ -7376,5 +7400,18 @@ public class PostverordnungenApp extends Application {
         });
 
         dialog.showAndWait();
+    }
+    private static boolean zeigeBereichsplan(Alert dialog, de.kluecki.db.repository.Seitenbereichsplan plan) {
+        if (!plan.aenderungen().isEmpty()) {
+            dialog.setHeaderText(plan.aenderungen().size() + " fachliche Seitenbereiche ändern sich");
+            TextArea details = new TextArea("Seitenkennung: M<Nr> = vorhandene Seite (MappingID), N = neu eingefügte Datei."
+                    + "\n\n" + String.join("\n\n", plan.aenderungen()));
+            details.setEditable(false);
+            details.setWrapText(true);
+            details.setPrefColumnCount(72);
+            details.setPrefRowCount(16);
+            dialog.getDialogPane().setContent(details);
+        }
+        return dialog.showAndWait().filter(ButtonType.OK::equals).isPresent();
     }
 }

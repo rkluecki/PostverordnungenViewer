@@ -1,17 +1,15 @@
 package de.kluecki.db.repository;
 
-import de.kluecki.db.DatabaseConnection;
 import de.kluecki.ordinata.security.Schreibeinstieg;
 import de.kluecki.ordinata.security.Schreibvorgang;
 
-import java.sql.Connection;
 import java.sql.PreparedStatement;
 
 public class OcrPruefentscheidungRepository {
 
     public void speichernOderAktualisieren(
             int bandID,
-            int bildIndex,
+            int mappingId,
             String entscheidungsart,
             String bemerkung,
             String gepruefteQuelle,
@@ -25,13 +23,15 @@ public class OcrPruefentscheidungRepository {
                 USING (
                     SELECT
                         ? AS BandID,
+                        ? AS MappingID,
                         ? AS BildIndex
                 ) AS quelle
                     ON ziel.BandID = quelle.BandID
-                   AND ziel.BildIndex = quelle.BildIndex
+                   AND ziel.MappingID = quelle.MappingID
 
                 WHEN MATCHED THEN
                     UPDATE SET
+                        BildIndex = quelle.BildIndex,
                         Entscheidungsart = ?,
                         Bemerkung = ?,
                         GepruefteQuelle = ?,
@@ -42,6 +42,7 @@ public class OcrPruefentscheidungRepository {
                     INSERT
                     (
                         BandID,
+                        MappingID,
                         BildIndex,
                         Entscheidungsart,
                         Bemerkung,
@@ -50,8 +51,9 @@ public class OcrPruefentscheidungRepository {
                     )
                     VALUES
                     (
-                        ?,
-                        ?,
+                        quelle.BandID,
+                        quelle.MappingID,
+                        quelle.BildIndex,
                         ?,
                         ?,
                         ?,
@@ -59,27 +61,30 @@ public class OcrPruefentscheidungRepository {
                     );
                 """;
 
-        Schreibvorgang.ausfuehren(Schreibeinstieg.OCR_PRUEFENTSCHEIDUNG, "Pruefentscheidung Band " + bandID + " Bild " + bildIndex, v -> {
+        Schreibvorgang.ausfuehren(Schreibeinstieg.OCR_PRUEFENTSCHEIDUNG,  "Pruefentscheidung Band " + bandID + " Mapping " + mappingId, v -> {
         v.sichereBand(bandID);
-        v.vorher("dbo.OcrPruefentscheidung", "BandID = ? AND BildIndex = ?", bandID, bildIndex);
+        var seite = v.leseGesperrt("dbo.SeitenMapping", "BildIndex", "BandID = ? AND MappingID = ?", bandID, mappingId);
+        if (!seite.vorhanden() || seite.wert() == null) {
+            throw new Schreibvorgang.FachlicheAblehnung("Die ausgewaehlte Bildseite gehoert nicht mehr zum Band.");
+        }
+        int bildIndex = Integer.parseInt(seite.wert());
+        v.vorher("dbo.OcrPruefentscheidung", "BandID = ? AND MappingID = ?", bandID, mappingId);
         try (
                 PreparedStatement statement =
                         v.verbindung().prepareStatement(sql)
         ) {
             statement.setInt(1, bandID);
-            statement.setInt(2, bildIndex);
+            statement.setInt(2, mappingId);
+            statement.setInt(3, bildIndex);
 
-            statement.setString(3, entscheidungsart);
-            statement.setString(4, leerZuNull(bemerkung));
-            statement.setString(5, leerZuNull(gepruefteQuelle));
-            statement.setBoolean(6, istErledigt);
-
-            statement.setInt(7, bandID);
-            statement.setInt(8, bildIndex);
-            statement.setString(9, entscheidungsart);
-            statement.setString(10, leerZuNull(bemerkung));
-            statement.setString(11, leerZuNull(gepruefteQuelle));
-            statement.setBoolean(12, istErledigt);
+            statement.setString(4, entscheidungsart);
+            statement.setString(5, leerZuNull(bemerkung));
+            statement.setString(6, leerZuNull(gepruefteQuelle));
+            statement.setBoolean(7, istErledigt);
+            statement.setString(8, entscheidungsart);
+            statement.setString(9, leerZuNull(bemerkung));
+            statement.setString(10, leerZuNull(gepruefteQuelle));
+            statement.setBoolean(11, istErledigt);
 
             Schreibvorgang.erwarte(statement.executeUpdate(), 1, "OCR-Pruefentscheidung speichern");
 

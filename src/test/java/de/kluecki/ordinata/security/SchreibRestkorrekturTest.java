@@ -142,6 +142,8 @@ class SchreibRestkorrekturTest {
 
     private static int aendere(Schreibvorgang v) throws SQLException {
         try (var ps = v.verbindung().prepareStatement("UPDATE dbo.Heft SET Ort = ? WHERE HeftID = ?")) {
+            ps.setString(1, "Test");
+            ps.setInt(2, 1);
             return Schreibvorgang.erwarte(ps.executeUpdate(), 1, "Test");
         }
     }
@@ -857,7 +859,7 @@ class SchreibRestkorrekturTest {
             SchreibFehler c = assertThrows(SchreibFehler.class, () -> m.synchronisiereMappingMitDateiliste(7, dateien));
             for (SchreibFehler sf : List.of(a, b, c)) {
                 assertEquals(SchreibFehler.Art.ZEILENZAHL, sf.art());
-                assertTrue(sf.getMessage().contains("Mehrdeutige Zuordnung"), sf.getMessage());
+                assertTrue(sf.getMessage().toLowerCase(java.util.Locale.ROOT).contains("mehrdeutig"), sf.getMessage());
             }
             assertTrue(f.ausfuehrungen.isEmpty(), "keine Aenderung: " + f.ausfuehrungen);
         }

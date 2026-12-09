@@ -57,7 +57,8 @@ class SqlAbfrageKatalogTest {
             "HEFTEINTRAG.TITELSUCHE_IM_BAND", "HEFTEINTRAG.TITELSUCHE_IM_GEBIET", "HEFTEINTRAGTYP.AKTIVE",
             "HEFT.NACH_BAND", "HEFT.ANZAHL_ZU_BAND", "HEFT.NACH_ID",
             "INHALTSTYP.ID_NACH_BEZEICHNUNG", "INHALTSEINHEIT.NACH_HEFTEINTRAG", "INHALTSTYP.ALLE",
-            "OCRPRUEFUNG.BAND", "OCRPRUEFUNG.OCR_ZU_BAND", "OCRKONTROLLE.ALLE",
+            "OCRPRUEFUNG.BAND", "OCRPRUEFUNG.BAND_ALT", "OCRPRUEFUNG.OCR_ZU_BAND", "OCRKONTROLLE.ALLE",
+            "MAPPING.FACHLICHE_BEREICHE", "SICHERHEIT.STABILE_SEITENIDENTITAET",
             "QUELLE.ALLE", "BAND.ID_NACH_ZEITRAUM", "BAND.ID_NACH_JAHR", "HAUPTBAND.ID_NACH_ZEITRAUM",
             "HAUPTBAND.ID_NACH_JAHR", "HAUPTBAND.JAHRE_IM_GEBIET", "BAND.NAVIGATION_IM_GEBIET",
             "HAUPTBAENDE.IM_GEBIET", "UNTERBAENDE.ZU_BAND", "UNTERBAND.TITEL_ZU_BAND", "UNTERBAND.ANZAHL_ZU_BAND",
@@ -71,7 +72,7 @@ class SqlAbfrageKatalogTest {
             "OCRDOWNLOAD.SEITENMAPPING_ZU_BAND");
 
     /** Nur aus einer gesperrten Schreibmethode erreichbar (synchronisiereMappingMitDateiliste). */
-    private static final Set<String> NUR_AUS_SCHREIBMETHODE = Set.of(); // ORD-SEC-02b.1: MAX_BILDINDEX entfallen
+    private static final Set<String> NUR_AUS_SCHREIBMETHODE = Set.of("OCRPRUEFUNG.BAND_ALT", "SICHERHEIT.STABILE_SEITENIDENTITAET"); // ORD-SEC-02b.1: MAX_BILDINDEX entfallen
 
     /** Inventar der referenzierten Datenbankobjekte (ohne Schemapraefix). */
     private static final Set<String> ERWARTET_OBJEKTE = Set.of(
@@ -112,7 +113,7 @@ class SqlAbfrageKatalogTest {
         assertEquals(Set.of("SICHERHEIT.IDENTITAET", "SICHERHEIT.RECHTE"), pruefung);
         assertEquals(List.of(OcrGebietssuche.FORM), K.formen());
         assertEquals(1 + OcrGebietssuche.MAX_SUCHWOERTER, OcrGebietssuche.FORM.alleVarianten().size());
-        assertEquals(45 + 2 + 1 + 1 - 1 + OcrGebietssuche.MAX_SUCHWOERTER /* ORD-SEC-02b.1: MAX_BILDINDEX entfallen; ORD-SEC-02c.6i: +SEITENOCR.NACH_ID; ORD-DATA-01b: +OCRPRUEFUNG.OCR_ZU_BAND; ORD-DATA-01b.1: -SEITENOCR.VORHANDEN (Identitaetsregel) */, K.alle().size());
+        assertEquals(ERWARTET_ANWENDUNG.size() + 2 + 1 + OcrGebietssuche.MAX_SUCHWOERTER, K.alle().size());
         for (RegistrierteAbfrage a : K.alle()) {
             assertSame(a, K.abfrage(a.kennung()));
             assertEquals(RegistrierteAbfrage.Zugriffsart.LESEN, a.zugriffsart());
@@ -175,7 +176,10 @@ class SqlAbfrageKatalogTest {
         assertTrue(verstoesse.isEmpty(), "Leseabfragen ausserhalb des Katalogs: " + verstoesse);
         for (LeseAbfrage a : LeseAbfrage.values()) {
             if (a.abfrage().bereich() == RegistrierteAbfrage.Bereich.ANWENDUNG) {
-                assertTrue(alleNutzer.indexOf("LeseAbfrage." + a.name() + ".") >= 0, "verwaister Eintrag " + a);
+                String nutzer = a == LeseAbfrage.STABILE_SEITENIDENTITAET_SCHEMA
+                        ? Files.readString(quellen.resolve("de/kluecki/ordinata/security/SicherheitsStart.java"))
+                        : alleNutzer.toString();
+                assertTrue(nutzer.contains("LeseAbfrage." + a.name() + "."), "verwaister Eintrag " + a);
             }
         }
         assertTrue(alleNutzer.indexOf("OcrGebietssuche.alleWoerter(") >= 0);
@@ -234,6 +238,7 @@ class SqlAbfrageKatalogTest {
         hi.findSchritteZuThema(1);
         SeitenMappingRepository sm = new SeitenMappingRepository();
         sm.findByBandId(2);
+        sm.vorschau(2, List.of("a.jpg"), List.of(), true, false);
         sm.findLogischeSeiteByBandIdAndBildIndex(2, 1);
         sm.countByBandId(2);
         sm.findLogischeSeiteByBandIdAndDateiname(2, "a.jpg");
@@ -440,7 +445,7 @@ class SqlAbfrageKatalogTest {
         //               OcrPruefentscheidung mit)
         // ORD-DATA-01b.1: 38 (einheitliche OCR-Schreibregel: ein gemeinsames Update ohne Seitenangaben)
         // ORD-DATA-01d.2: 37 (UPDATE LogischeSeite entfernt, E-D1)
-        assertEquals(37, texte.size(), "Anzahl schreibender SQL-Texte in den Repositories hat sich geaendert");
+        assertEquals(39, texte.size(), "Anzahl schreibender SQL-Texte in den Repositories hat sich geaendert");
         FakeJdbc treiber = new FakeJdbc();
         Connection c = SchreibgeschuetzteVerbindung.umhuelle(treiber.verbindung(), s -> { });
         for (String sql : texte) {
@@ -501,6 +506,15 @@ class SqlAbfrageKatalogTest {
             if (a.bereich() != RegistrierteAbfrage.Bereich.ANWENDUNG) {
                 continue;
             }
+            if (a.kennung().equals("SICHERHEIT.STABILE_SEITENIDENTITAET")) {
+                Matcher system = Pattern.compile("\\bsys\\.([a-z_]+)").matcher(a.sql());
+                Set<String> katalogsicht = new TreeSet<>();
+                while (system.find()) {
+                    katalogsicht.add(system.group(1));
+                }
+                assertEquals(Set.of("columns", "tables", "schemas", "key_constraints", "foreign_keys", "check_constraints"), katalogsicht);
+                continue;
+            }
             Matcher m = objekt.matcher(a.sql());
             while (m.find()) {
                 objekte.add(m.group(2));
@@ -528,7 +542,7 @@ class SqlAbfrageKatalogTest {
     @Test
     void gemeinsamerTextindexIstVollstaendigEindeutigUndUnveraenderlich() {
         java.util.Map<String, RegistrierteAbfrage> index = K.textindex();
-        assertEquals(45 + 2 + 1 + 1 - 1 + OcrGebietssuche.MAX_SUCHWOERTER /* ORD-SEC-02b.1: MAX_BILDINDEX entfallen; ORD-SEC-02c.6i: +SEITENOCR.NACH_ID; ORD-DATA-01b: +OCRPRUEFUNG.OCR_ZU_BAND; ORD-DATA-01b.1: -SEITENOCR.VORHANDEN (Identitaetsregel) */, index.size());
+        assertEquals(ERWARTET_ANWENDUNG.size() + 2 + 1 + OcrGebietssuche.MAX_SUCHWOERTER, index.size());
         index.forEach((text, a) -> assertEquals(text, a.sql()));
         assertEquals(index.size(), K.alle().stream().map(RegistrierteAbfrage::kennung).distinct().count());
         assertEquals(new java.util.HashSet<>(index.values()), new java.util.HashSet<>(K.alle()));

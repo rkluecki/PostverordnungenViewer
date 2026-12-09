@@ -72,15 +72,17 @@ public class HeftRepository {
         String sql = """
             INSERT INTO dbo.Heft
                 (BandID, HeftNummer, Titel, AusgabeDatum,
-                 SeiteVon, SeiteBis, Ort,Bemerkung, Sortierung, IstAktiv)
+                 SeiteVon, SeiteBis, Ort,Bemerkung, Sortierung, IstAktiv, MappingIDVon, MappingIDBis)
             VALUES
-                (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """;
 
         // ORD-SEC-02b: Fehler werden weitergegeben; Band wird gegen gleichzeitiges Loeschen gesperrt (kein FK).
         Schreibvorgang.ausfuehren(Schreibeinstieg.HEFT_ANLEGEN,
                 "Heft " + heft.getHeftNummer() + " in Band " + heft.getBandID(), v -> {
-            v.sichereBand(heft.getBandID());
+            Integer von = seitenangabe(heft.getSeiteVon());
+            Integer bis = seitenangabe(heft.getSeiteBis());
+            var referenz = FachlicheSeitenreferenz.aufloesen(v, heft.getBandID(), von, bis);
             try (PreparedStatement stmt = v.verbindung().prepareStatement(sql)) {
                 stmt.setInt(1, heft.getBandID());
                 stmt.setString(2, heft.getHeftNummer());
@@ -92,12 +94,13 @@ public class HeftRepository {
                     stmt.setNull(4, java.sql.Types.DATE);
                 }
 
-                stmt.setInt(5, heft.getSeiteVon());
-                stmt.setInt(6, heft.getSeiteBis());
+                FachlicheSeitenreferenz.bindeZahl(stmt, 5, von);
+                FachlicheSeitenreferenz.bindeZahl(stmt, 6, bis);
                 stmt.setString(7, heft.getOrt());
                 stmt.setString(8, heft.getBemerkung());
                 stmt.setInt(9, heft.getSortierung());
                 stmt.setBoolean(10, heft.isIstAktiv());
+                referenz.binde(stmt, 11);
 
                 Schreibvorgang.erwarte(stmt.executeUpdate(), 1, "Heft anlegen");
             }
@@ -117,11 +120,18 @@ public class HeftRepository {
                SeiteBis = ?,
                Ort = ?,
                Sortierung = ?,
-               IstAktiv = ?
-           WHERE HeftID = ?
+               IstAktiv = ?, MappingIDVon = ?, MappingIDBis = ?
+           WHERE HeftID = ? AND BandID = ?
         """;
 
         Schreibvorgang.ausfuehren(Schreibeinstieg.HEFT_AENDERN, "Heft " + heft.getHeftID(), v -> {
+            int band = FachlicheSeitenreferenz.bandDesElternobjekts(v, "dbo.Heft", "HeftID", heft.getHeftID());
+            if (heft.getBandID() > 0 && band != heft.getBandID()) {
+                throw new Schreibvorgang.FachlicheAblehnung("Das Heft gehoert zu einem anderen Band.");
+            }
+            Integer von = seitenangabe(heft.getSeiteVon());
+            Integer bis = seitenangabe(heft.getSeiteBis());
+            var referenz = FachlicheSeitenreferenz.aufloesen(v, band, von, bis);
             v.vorher("dbo.Heft", "HeftID = ?", heft.getHeftID());
             try (PreparedStatement stmt = v.verbindung().prepareStatement(sql)) {
 
@@ -133,17 +143,23 @@ public class HeftRepository {
                     stmt.setNull(2, java.sql.Types.DATE);
                 }
 
-                stmt.setInt(3, heft.getSeiteVon());
-                stmt.setInt(4, heft.getSeiteBis());
+                FachlicheSeitenreferenz.bindeZahl(stmt, 3, von);
+                FachlicheSeitenreferenz.bindeZahl(stmt, 4, bis);
                 stmt.setString(5, heft.getOrt());
                 stmt.setInt(6, heft.getSortierung());
 
                 stmt.setBoolean(7, heft.isIstAktiv());
-                stmt.setInt(8, heft.getHeftID());
+                referenz.binde(stmt, 8);
+                stmt.setInt(10, heft.getHeftID());
+                stmt.setInt(11, band);
                 Schreibvorgang.erwarte(stmt.executeUpdate(), 1, "Heft aendern (HeftID " + heft.getHeftID() + ")");
             }
             return null;
         });
+    }
+
+    private static Integer seitenangabe(int position) {
+        return position == 0 ? null : position;
     }
 
     public boolean hatHefteZuBand(int bandId) {

@@ -20,6 +20,7 @@ public final class SicherheitsKontext {
     private final VerbindungsFabrik verbindungsFabrik;
     private final List<String> warnungen;
     private final Schreibjournal schreibjournal;
+    private final boolean stabilesSeitenschema;
 
     SicherheitsKontext(SicherheitsKonfiguration konfiguration, DatenbankIdentitaet identitaet,
                        Sicherheitsprotokoll protokoll, SchreibSperre schreibSperre, PfadWaechter pfadWaechter,
@@ -32,6 +33,15 @@ public final class SicherheitsKontext {
                        Sicherheitsprotokoll protokoll, SchreibSperre schreibSperre, PfadWaechter pfadWaechter,
                        NetzWaechter netzWaechter, VerbindungsFabrik verbindungsFabrik, List<String> warnungen,
                        Schreibjournal schreibjournal) {
+        this(konfiguration, identitaet, protokoll, schreibSperre, pfadWaechter, netzWaechter,
+                verbindungsFabrik, warnungen, schreibjournal, true);
+    }
+
+    SicherheitsKontext(SicherheitsKonfiguration konfiguration, DatenbankIdentitaet identitaet,
+                       Sicherheitsprotokoll protokoll, SchreibSperre schreibSperre, PfadWaechter pfadWaechter,
+                       NetzWaechter netzWaechter, VerbindungsFabrik verbindungsFabrik, List<String> warnungen,
+                       Schreibjournal schreibjournal, boolean stabilesSeitenschema) {
+        this.stabilesSeitenschema = stabilesSeitenschema;
         this.schreibjournal = schreibjournal;
         this.konfiguration = konfiguration;
         this.identitaet = identitaet;
@@ -77,7 +87,11 @@ public final class SicherheitsKontext {
     }
 
     public Betriebsmodus modus() {
-        return konfiguration.modus();
+        return stabilesSeitenschema ? konfiguration.modus() : Betriebsmodus.NUR_LESEN;
+    }
+
+    public boolean hatStabilesSeitenschema() {
+        return stabilesSeitenschema;
     }
 
     public DatenbankIdentitaet identitaet() {
@@ -115,7 +129,7 @@ public final class SicherheitsKontext {
 
     /** Kurztext fuer Titel und Statusleiste. */
     public String modusAnzeige() {
-        return konfiguration.modus().anzeige() + " · " + konfiguration.datenbankName()
+        return modus().anzeige() + " · " + konfiguration.datenbankName()
                 + " @ " + konfiguration.erwarteterServername();
     }
 }

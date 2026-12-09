@@ -215,6 +215,17 @@ public enum LeseAbfrage {
      * ueber die Dateinamenidentitaet (siehe {@link #OCRPRUEFUNG_OCR_ZU_BAND}); Ansichtsfilter ebenfalls in Java.
      */
     OCRPRUEFUNG_BAND("OCRPRUEFUNG.BAND", List.of(GANZZAHL), """
+            SELECT sm.MappingID, sm.BandID, sm.BildIndex, sm.Dateiname, sm.LogischeSeite,
+                   pe.OcrPruefentscheidungID, pe.Entscheidungsart, pe.Bemerkung AS PruefBemerkung,
+                   pe.GepruefteQuelle, pe.IstErledigt
+            FROM dbo.SeitenMapping sm
+            LEFT JOIN dbo.OcrPruefentscheidung pe
+              ON pe.MappingID = sm.MappingID AND pe.BandID = sm.BandID
+            WHERE sm.BandID = ?
+            ORDER BY sm.BildIndex;
+            """),
+
+    OCRPRUEFUNG_BAND_ALT("OCRPRUEFUNG.BAND_ALT", List.of(GANZZAHL), """
             SELECT
                 sm.BandID,
                 sm.BildIndex,
@@ -531,6 +542,14 @@ public enum LeseAbfrage {
           AND LogischeSeite = ?
         """),
 
+    FACHLICHE_SEITENBEREICHE("MAPPING.FACHLICHE_BEREICHE", List.of(GANZZAHL, GANZZAHL, GANZZAHL), """
+            SELECT 'Heft' AS Typ, HeftID AS ID, SeiteVon, SeiteBis, MappingIDVon, MappingIDBis FROM dbo.Heft WHERE BandID = ?
+            UNION ALL
+            SELECT 'HeftEintrag', HeftEintragID, SeiteVon, SeiteBis, MappingIDVon, MappingIDBis FROM dbo.HeftEintrag WHERE BandID = ?
+            UNION ALL
+            SELECT 'Inhaltseinheit', InhaltseinheitID, SeiteVon, SeiteBis, MappingIDVon, MappingIDBis FROM dbo.Inhaltseinheit WHERE BandID = ?
+            """),
+
     /** SeitenMappingRepository#erweitereMappingFuerBandFallsNoetig, SeitenMappingRepository#findeVerwaisteDateinamenZuBand, SeitenMappingRepository#findeNichtGemappteDateinamenZuBand */
     SEITENMAPPING_DATEINAMEN_ZU_BAND("SEITENMAPPING.DATEINAMEN_ZU_BAND", List.of(GANZZAHL), """
             SELECT Dateiname
@@ -625,6 +644,7 @@ public enum LeseAbfrage {
     /** OcrDownloadService#ladeSeitenMappings */
     OCRDOWNLOAD_SEITENMAPPING_ZU_BAND("OCRDOWNLOAD.SEITENMAPPING_ZU_BAND", List.of(GANZZAHL), """
                 SELECT
+                    MappingID,
                     BildIndex,
                     Dateiname,
                     LogischeSeite
@@ -634,6 +654,38 @@ public enum LeseAbfrage {
                 """),
     /** VerbindungsFabrik#oeffneGeprueft (DatenbankIdentitaet#lese), nur auf der Treiberverbindung vor der Freigabe */
     SICHERHEIT_IDENTITAET("SICHERHEIT.IDENTITAET", DatenbankIdentitaet.ABFRAGE),
+
+    STABILE_SEITENIDENTITAET_SCHEMA("SICHERHEIT.STABILE_SEITENIDENTITAET", List.of(), """
+            SELECT CASE WHEN
+                11 = (SELECT COUNT(*) FROM sys.columns c JOIN sys.tables t ON t.object_id = c.object_id
+                    JOIN sys.schemas s ON s.schema_id = t.schema_id
+                    WHERE s.name = 'dbo' AND (
+                        (t.name = 'SeitenOCR' AND c.name = 'MappingID' AND c.max_length = 4 AND c.is_nullable = 0)
+                        OR (t.name = 'OcrPruefentscheidung' AND c.name = 'MappingID' AND c.max_length = 4 AND c.is_nullable = 0)
+                        OR (t.name = 'SeitenMapping' AND c.name = 'Dateiname' AND c.is_nullable = 0)
+                        OR (t.name IN ('Heft', 'HeftEintrag', 'Inhaltseinheit')
+                            AND c.name IN ('MappingIDVon', 'MappingIDBis') AND c.max_length = 4)
+                        OR (t.name = 'HeftEintrag' AND c.name = 'BandID' AND c.max_length = 4 AND c.is_nullable = 0)
+                        OR (t.name = 'Inhaltseinheit' AND c.name = 'BandID' AND c.max_length = 4)))
+                AND 6 = (SELECT COUNT(*) FROM sys.key_constraints k JOIN sys.schemas s ON s.schema_id = k.schema_id
+                    WHERE s.name = 'dbo' AND k.type = 'UQ' AND k.name IN (
+                        'UQ_SeitenMapping_Band_Dateiname', 'UQ_SeitenMapping_MappingID_BandID', 'UQ_SeitenOCR_MappingID',
+                        'UQ_OcrPruefentscheidung_MappingID', 'UQ_Heft_HeftID_BandID', 'UQ_HeftEintrag_ID_BandID'))
+                AND NOT EXISTS (SELECT 1 FROM sys.key_constraints k JOIN sys.schemas s ON s.schema_id = k.schema_id
+                    WHERE s.name = 'dbo' AND k.name = 'UQ_OcrPruefentscheidung_Band_Bild')
+                AND 10 = (SELECT COUNT(*) FROM sys.foreign_keys f JOIN sys.schemas s ON s.schema_id = f.schema_id
+                    WHERE s.name = 'dbo' AND f.is_disabled = 0 AND f.is_not_trusted = 0 AND f.name IN (
+                        'FK_SeitenOCR_Mapping', 'FK_OcrPruefentscheidung_Mapping', 'FK_Heft_MappingVon', 'FK_Heft_MappingBis',
+                        'FK_HeftEintrag_HeftBand', 'FK_HeftEintrag_MappingVon', 'FK_HeftEintrag_MappingBis',
+                        'FK_Inhaltseinheit_HeftEintragBand', 'FK_Inhaltseinheit_MappingVon', 'FK_Inhaltseinheit_MappingBis'))
+                AND 9 = (SELECT COUNT(*) FROM sys.check_constraints k JOIN sys.schemas s ON s.schema_id = k.schema_id
+                    WHERE s.name = 'dbo' AND k.is_disabled = 0 AND k.is_not_trusted = 0 AND k.name IN (
+                        'CK_SeitenMapping_LogischeSeite_BildIndex', 'CK_SeitenMapping_BildIndex_positiv',
+                        'CK_Heft_Seitenbereich', 'CK_Heft_MappingSeite', 'CK_HeftEintrag_Seitenbereich',
+                        'CK_HeftEintrag_MappingSeite', 'CK_Inhaltseinheit_Band',
+                        'CK_Inhaltseinheit_Seitenbereich', 'CK_Inhaltseinheit_MappingSeite'))
+                THEN 1 ELSE 0 END AS SchemaVorhanden
+            """),
 
     /** VerbindungsFabrik#oeffneGeprueft (EffektiveRechte#lese), nur auf der Treiberverbindung vor der Freigabe */
     SICHERHEIT_RECHTE("SICHERHEIT.RECHTE", EffektiveRechte.ABFRAGE);

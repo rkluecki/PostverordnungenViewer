@@ -112,22 +112,94 @@ final class SchreibFake {
                 return e.getValue();
             }
         }
+        if (sql.startsWith("SELECT COUNT(*) FROM dbo.Heft ")
+                || sql.startsWith("SELECT COUNT(*) FROM dbo.HeftEintrag ")
+                || sql.startsWith("SELECT COUNT(*) FROM dbo.Inhaltseinheit ")
+                || sql.startsWith("SELECT COUNT(*) FROM dbo.SeitenOCR ")
+                || sql.startsWith("SELECT COUNT(*) FROM dbo.OcrPruefentscheidung ")) {
+            return List.of(Map.of("Anzahl", 0));
+        }
         return List.of();
     }
 
     /** ORD-SEC-02b.2c: ausgefuehrte Aenderungen als "erste SQL-Zeile [Parameter]". */
     final List<String> ausfuehrungen = new ArrayList<>();
 
+    /**
+     * ORD-DATA-01d.4c (P1): Bei jeder Ausfuehrung muessen genau die Parameter 1..n gebunden sein, wobei n die Zahl
+     * der tatsaechlichen Platzhalter ist (ausserhalb von Zeichenketten, [Bezeichnern] und Kommentaren). Ein
+     * fehlender, zusaetzlicher oder verschobener Index loest wie beim echten Treiber einen SQL-Fehler aus.
+     */
+    boolean bindungStreng = true;
+
+    static int platzhalter(String sql) {
+        int n = 0;
+        for (int i = 0; i < sql.length(); i++) {
+            char c = sql.charAt(i);
+            if (c == '\'' || c == '[') {
+                char ende = c == '[' ? ']' : '\'';
+                for (i++; i < sql.length(); i++) {
+                    if (sql.charAt(i) == ende) {
+                        if (i + 1 < sql.length() && sql.charAt(i + 1) == ende) {
+                            i++;
+                        } else {
+                            break;
+                        }
+                    }
+                }
+            } else if (c == '-' && i + 1 < sql.length() && sql.charAt(i + 1) == '-') {
+                while (i < sql.length() && sql.charAt(i) != (char) 10) {
+                    i++;
+                }
+            } else if (c == '/' && i + 1 < sql.length() && sql.charAt(i + 1) == '*') {
+                int e = sql.indexOf("*/", i + 2);
+                i = e < 0 ? sql.length() : e + 1;
+            } else if (c == '?') {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    static void pruefeBindung(String sql, java.util.Set<Integer> gebunden) throws SQLException {
+        int n = platzhalter(sql);
+        java.util.Set<Integer> soll = new java.util.TreeSet<>();
+        for (int i = 1; i <= n; i++) {
+            soll.add(i);
+        }
+        if (!soll.equals(new java.util.TreeSet<>(gebunden))) {
+            throw new SQLException("Parameterbindung passt nicht zu " + n + " Platzhaltern: gebunden "
+                    + new java.util.TreeSet<>(gebunden) + " (Attrappe)");
+        }
+    }
+
     private Object anweisung(String sql) {
         java.util.TreeMap<Integer, Object> param = new java.util.TreeMap<>();
+        java.util.Set<Integer> gebunden = new java.util.HashSet<>();
         return Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{PreparedStatement.class},
-                (proxy, m, args) -> switch (m.getName()) {
-                    case "executeQuery" -> ergebnis(antwort(sql));
+                (proxy, m, args) -> {
+                    if (m.getName().startsWith("set") && args != null && args.length >= 2 && args[0] instanceof Integer idx) {
+                        gebunden.add(idx);
+                    }
+                    if (m.getName().equals("clearParameters")) {
+                        gebunden.clear();
+                        param.clear();
+                    }
+                    return switch (m.getName()) {
+                    case "executeQuery" -> {
+                        if (bindungStreng) {
+                            pruefeBindung(sql, gebunden);
+                        }
+                        yield ergebnis(antwort(sql));
+                    }
                     case "setInt", "setString", "setObject" -> {
                         param.put((Integer) args[0], args[1]);
                         yield null;
                     }
                     case "executeUpdate" -> {
+                        if (bindungStreng) {
+                            pruefeBindung(sql, gebunden);
+                        }
                         ereignisse.add("update");
                         ausfuehrungen.add(sql.strip().lines().findFirst().orElse("") + " " + param.values());
                         if (updateFehler != null) {
@@ -146,6 +218,7 @@ final class SchreibFake {
                     case "hashCode" -> System.identityHashCode(proxy);
                     case "equals" -> proxy == args[0];
                     default -> null;
+                    };
                 });
     }
 

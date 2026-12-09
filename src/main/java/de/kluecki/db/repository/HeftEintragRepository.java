@@ -94,11 +94,13 @@ public class HeftEintragRepository {
 
         String sql = """
             INSERT INTO HeftEintrag
-            (HeftID, HeftEintragTypID, Nro, Titel, Datum, SeiteVon, SeiteBis, Forschungsnotiz)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            (HeftID, HeftEintragTypID, Nro, Titel, Datum, SeiteVon, SeiteBis, Forschungsnotiz, BandID, MappingIDVon, MappingIDBis)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """;
 
-        Schreibvorgang.ausfuehren(Schreibeinstieg.HEFTEINTRAG_ANLEGEN, "HeftEintrag in Heft " + eintrag.getHeftID(), v -> {
+        Schreibvorgang.ausfuehren(Schreibeinstieg.HEFTEINTRAG_ANLEGEN,  "HeftEintrag in Heft " + eintrag.getHeftID(), v -> {
+            int band = bandDesHefts(v, eintrag);
+            var referenz = FachlicheSeitenreferenz.aufloesen(v, band, eintrag.getSeiteVon(), eintrag.getSeiteBis());
             try (PreparedStatement stmt = v.verbindung().prepareStatement(sql)) {
                 stmt.setInt(1, eintrag.getHeftID());
                 stmt.setInt(2, eintrag.getHeftEintragTypID());
@@ -112,8 +114,10 @@ public class HeftEintragRepository {
                 }
 
                 stmt.setInt(6, eintrag.getSeiteVon());
-                stmt.setInt(7, eintrag.getSeiteBis());
+                FachlicheSeitenreferenz.bindeZahl(stmt, 7, eintrag.getSeiteBis());
                 stmt.setString(8, eintrag.getForschungsnotiz());
+                stmt.setInt(9, band);
+                referenz.binde(stmt, 10);
 
                 Schreibvorgang.erwarte(stmt.executeUpdate(), 1, "HeftEintrag anlegen");
             }
@@ -135,11 +139,20 @@ public class HeftEintragRepository {
                 Datum = ?,
                 SeiteVon = ?,
                 SeiteBis = ?,
-                Forschungsnotiz = ?
-            WHERE HeftEintragID = ?
+                Forschungsnotiz = ?, BandID = ?, MappingIDVon = ?, MappingIDBis = ?
+            WHERE HeftEintragID = ? AND BandID = ?
             """;
 
         Schreibvorgang.ausfuehren(Schreibeinstieg.HEFTEINTRAG_AENDERN, "HeftEintrag " + eintrag.getHeftEintragID(), v -> {
+            int band = bandDesHefts(v, eintrag);
+            var bestand = v.leseGesperrt("dbo.HeftEintrag", "BandID", "HeftEintragID = ?", eintrag.getHeftEintragID());
+            if (!bestand.vorhanden() || bestand.wert() == null) {
+                throw new Schreibvorgang.FachlicheAblehnung("Der HeftEintrag ist nicht mehr vorhanden oder hat keinen Bandbezug.");
+            }
+            if (Integer.parseInt(bestand.wert().trim()) != band) {
+                throw new Schreibvorgang.FachlicheAblehnung("Ein HeftEintrag kann nicht in einen anderen Band verschoben werden.");
+            }
+            var referenz = FachlicheSeitenreferenz.aufloesen(v, band, eintrag.getSeiteVon(), eintrag.getSeiteBis());
             v.vorher("dbo.HeftEintrag", "HeftEintragID = ?", eintrag.getHeftEintragID());
             try (PreparedStatement stmt = v.verbindung().prepareStatement(sql)) {
 
@@ -156,16 +169,27 @@ public class HeftEintragRepository {
             }
 
             stmt.setInt(6, eintrag.getSeiteVon());
-            stmt.setInt(7, eintrag.getSeiteBis());
+            FachlicheSeitenreferenz.bindeZahl(stmt, 7, eintrag.getSeiteBis());
             stmt.setString(8, eintrag.getForschungsnotiz());
 
-            stmt.setInt(9, eintrag.getHeftEintragID());
+            stmt.setInt(9, band);
+            referenz.binde(stmt, 10);
+            stmt.setInt(12, eintrag.getHeftEintragID());
+            stmt.setInt(13, band);
 
             Schreibvorgang.erwarte(stmt.executeUpdate(), 1,
                     "HeftEintrag aendern (HeftEintragID " + eintrag.getHeftEintragID() + ")");
             }
             return null;
         });
+    }
+
+    private static int bandDesHefts(Schreibvorgang v, HeftEintrag eintrag) throws SQLException {
+        int band = FachlicheSeitenreferenz.bandDesElternobjekts(v, "dbo.Heft", "HeftID", eintrag.getHeftID());
+        if (eintrag.getBandID() > 0 && eintrag.getBandID() != band) {
+            throw new Schreibvorgang.FachlicheAblehnung("Der HeftEintrag gehoert zu einem anderen Band.");
+        }
+        return band;
     }
 
     public boolean hatEintraegeZuHeft(int heftId) {

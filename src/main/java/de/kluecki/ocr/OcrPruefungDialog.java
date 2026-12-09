@@ -447,7 +447,7 @@ public final class OcrPruefungDialog {
 
                 repository.speichernOderAktualisieren(
                         eintrag.getBandID(),
-                        eintrag.getBildIndex(),
+                        eintrag.getMappingID(),
                         entscheidung.entscheidungsart(),
                         entscheidung.bemerkung(),
                         entscheidung.gepruefteQuelle(),

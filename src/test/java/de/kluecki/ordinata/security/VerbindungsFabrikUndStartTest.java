@@ -147,6 +147,18 @@ class VerbindungsFabrikUndStartTest {
                 (url, p) -> ziel.verbindung(), Clock.systemDefaultZone());
     }
 
+    @Test
+    void altesSeitenschemaErhaeltGeschuetztenLesebetrieb() throws Exception {
+        FakeJdbc ziel = korrektesZiel();
+        ziel.antwort(LeseAbfrage.STABILE_SEITENIDENTITAET_SCHEMA.sql(), Map.of("SchemaVorhanden", 0));
+        SicherheitsKontext kontext = gestartet(ziel);
+        assertFalse(kontext.hatStabilesSeitenschema());
+        assertEquals(Betriebsmodus.NUR_LESEN, kontext.modus());
+        try (Connection c = kontext.verbindungsFabrik().oeffne()) {
+            assertTrue(c.toString().startsWith("Schreibgeschuetzt"));
+        }
+    }
+
     /** B02: Jede neue Verbindung nach dem Start wird erneut vollstaendig geprueft (Identitaet). */
     @Test
     void identitaetswechselNachErfolgreichemStartWirdAbgewiesen() throws Exception {
