@@ -424,7 +424,7 @@ public class PostverordnungenApp extends Application {
                     setText(null);
                 }
                 else {
-                    setText(item.getNr() + "  " + item.getTitel() + "  S. " + item.getSeite());
+                    setText(item.getNrAnzeige() + "  " + item.getTitel() + "  S. " + item.getSeite());
                 }
             }
         });

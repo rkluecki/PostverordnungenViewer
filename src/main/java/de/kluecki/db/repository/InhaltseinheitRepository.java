@@ -36,6 +36,8 @@ public class InhaltseinheitRepository {
         Schreibvorgang.ausfuehren(Schreibeinstieg.INHALT_ANLEGEN,
                 "Inhaltseinheit " + heftEintragId + "/" + lfdNr, v -> {
             int band = FachlicheSeitenreferenz.bandDesElternobjekts(v, "dbo.HeftEintrag", "HeftEintragID", heftEintragId);
+            // ORD-REST-03: laufende Nummer im Hefteintrag eindeutig halten (kein UNIQUE im Schema)
+            pruefeNummerFrei(v, heftEintragId, lfdNr, null);
             var referenz = FachlicheSeitenreferenz.aufloesen(v, band, seiteVon, seiteBis);
             try (PreparedStatement ps = v.verbindung().prepareStatement(sql)) {
 
@@ -98,7 +100,9 @@ public class InhaltseinheitRepository {
             ResultSet rs = ps.executeQuery();
 
             while (rs.next()) {
-                String nr = String.valueOf(rs.getInt("LfdNr"));
+                // ORD-REST-03b: SQL NULL bleibt null (nicht 0)
+                Object lfdNrWert = rs.getObject("LfdNr");
+                String nr = lfdNrWert == null ? null : String.valueOf(((Number) lfdNrWert).intValue());
                 String titel = rs.getString("Ueberschrift");
 
                 int seiteVon = rs.getInt("SeiteVon");
@@ -119,7 +123,7 @@ public class InhaltseinheitRepository {
 
                 Inhaltstyp typObj = new Inhaltstyp(inhaltstypId, typ);
 
-                liste.add(new InhaltTabellenEintrag(
+                InhaltTabellenEintrag eintrag = new InhaltTabellenEintrag(
                         nr,
                         titel,
                         seite,
@@ -129,7 +133,11 @@ public class InhaltseinheitRepository {
                         bandJahr,
                         seiteVon,
                         seiteBis
-                ));
+                );
+                // ORD-REST-03: stabile Identitaet fuer Aendern/Loeschen
+                eintrag.setInhaltseinheitId(rs.getInt("InhaltseinheitID"));
+                eintrag.setHeftEintragId(heftEintragId);
+                liste.add(eintrag);
             }
 
         } catch (Exception ex) {
@@ -139,24 +147,33 @@ public class InhaltseinheitRepository {
         return liste;
     }
 
-    public void deleteByHeftEintragIdUndLfdNr(int heftEintragId, int lfdNr) {
+    /**
+     * ORD-REST-03 (ORD-057): Loescht genau die Inhaltseinheit mit dieser ID. Die Zeile muss zum erwarteten
+     * Hefteintrag gehoeren und noch die angezeigte laufende Nummer tragen (sonst Abweisung, kein anderer
+     * Datensatz). Abhaengige Kindzeilen (Person/Ort/Begriff/Koerperschaft) verhindert der FK (NO ACTION);
+     * der Fehler wird weitergegeben (ORD-053).
+     */
+    public void delete(int inhaltseinheitId, int heftEintragId, Integer erwarteteLfdNr) {
         de.kluecki.ordinata.security.Schreibschutz.pruefe(
                 de.kluecki.ordinata.security.Schreibeinstieg.INHALT_LOESCHEN);
+        pruefeIds(inhaltseinheitId, heftEintragId);
 
+        // ORD-REST-03b: fehlende Nummer (NULL) wird als IS NULL geprueft, nie als 0
         String sql = """
         DELETE FROM Inhaltseinheit
-        WHERE HeftEintragID = ? AND LfdNr = ?
-    """;
+        WHERE InhaltseinheitID = ? AND HeftEintragID = ? AND\s""" + nummerBedingung(erwarteteLfdNr);
 
-        // Abhaengige Kindzeilen (Person/Ort/Begriff/Koerperschaft, Unterinhalte) verhindert der FK (NO ACTION);
-        // der Fehler wird weitergegeben (ORD-053).
         Schreibvorgang.ausfuehren(Schreibeinstieg.INHALT_LOESCHEN,
-                "Inhaltseinheit " + heftEintragId + "/" + lfdNr, v -> {
-            v.vorher("dbo.Inhaltseinheit", "HeftEintragID = ? AND LfdNr = ?", heftEintragId, lfdNr);
+                "Inhaltseinheit ID " + inhaltseinheitId + " (" + heftEintragId + "/" + nrText(erwarteteLfdNr) + ")", v -> {
+            pruefeIdentitaet(v, inhaltseinheitId, heftEintragId, erwarteteLfdNr);
+            v.vorher("dbo.Inhaltseinheit", "InhaltseinheitID = ?", inhaltseinheitId);
             try (PreparedStatement ps = v.verbindung().prepareStatement(sql)) {
 
-                ps.setInt(1, heftEintragId);
-                ps.setInt(2, lfdNr);
+                ps.setInt(1, inhaltseinheitId);
+                ps.setInt(2, heftEintragId);
+                if (erwarteteLfdNr != null) {
+                    ps.setInt(3, erwarteteLfdNr);
+                }
 
                 Schreibvorgang.erwarte(ps.executeUpdate(), 1, "Inhaltseinheit loeschen");
             }
@@ -164,8 +181,15 @@ public class InhaltseinheitRepository {
         });
     }
 
+    /**
+     * ORD-REST-03 (ORD-057): Aendert genau die Inhaltseinheit mit dieser ID. {@code bisherigeLfdNr} ist die
+     * angezeigte Nummer (Pruefung auf veraltete Anzeige), {@code lfdNr} die neue Nummer; eine Umnummerierung
+     * ist nur auf eine im Hefteintrag freie Nummer moeglich.
+     */
     public void update(
+            int inhaltseinheitId,
             int heftEintragId,
+            Integer bisherigeLfdNr,
             int lfdNr,
             String ueberschrift,
             int inhaltstypId,
@@ -175,45 +199,119 @@ public class InhaltseinheitRepository {
          ) {
         de.kluecki.ordinata.security.Schreibschutz.pruefe(
                 de.kluecki.ordinata.security.Schreibeinstieg.INHALT_AENDERN);
+        pruefeIds(inhaltseinheitId, heftEintragId);
 
         String sql = """
         UPDATE Inhaltseinheit
-        SET Ueberschrift = ?,
+        SET LfdNr = ?,
+            Ueberschrift = ?,
             InhaltstypID = ?,
             SeiteVon = ?,
             SeiteBis = ?,
             Bemerkung = ?, BandID = ?, MappingIDVon = ?, MappingIDBis = ?
-        WHERE HeftEintragID = ? AND LfdNr = ? AND BandID = ?
-    """;
+        WHERE InhaltseinheitID = ? AND HeftEintragID = ? AND BandID = ? AND\s""" + nummerBedingung(bisherigeLfdNr);
+        boolean nummerGeaendert = !Integer.valueOf(lfdNr).equals(bisherigeLfdNr);
 
         Schreibvorgang.ausfuehren(Schreibeinstieg.INHALT_AENDERN,
-                 "Inhaltseinheit " + heftEintragId + "/" + lfdNr, v -> {
+                 "Inhaltseinheit ID " + inhaltseinheitId + " (" + heftEintragId + "/" + nrText(bisherigeLfdNr)
+                         + (nummerGeaendert ? " -> " + lfdNr : "") + ")", v -> {
+            // Sperrreihenfolge wie beim Anlegen: Band -> Hefteintrag -> Inhaltseinheit
             int band = FachlicheSeitenreferenz.bandDesElternobjekts(v, "dbo.HeftEintrag", "HeftEintragID", heftEintragId);
+            pruefeIdentitaet(v, inhaltseinheitId, heftEintragId, bisherigeLfdNr);
+            if (nummerGeaendert) {
+                pruefeNummerFrei(v, heftEintragId, lfdNr, inhaltseinheitId);
+            }
             var referenz = FachlicheSeitenreferenz.aufloesen(v, band, seiteVon, seiteBis);
-            v.vorher("dbo.Inhaltseinheit", "HeftEintragID = ? AND LfdNr = ?", heftEintragId, lfdNr);
+            v.vorher("dbo.Inhaltseinheit", "InhaltseinheitID = ?", inhaltseinheitId);
             try (PreparedStatement ps = v.verbindung().prepareStatement(sql)) {
 
-                ps.setString(1, ueberschrift);
-                ps.setInt(2, inhaltstypId);
-                ps.setInt(3, seiteVon);
+                ps.setInt(1, lfdNr);
+                ps.setString(2, ueberschrift);
+                ps.setInt(3, inhaltstypId);
+                ps.setInt(4, seiteVon);
 
                 if (seiteBis == null) {
-                    ps.setNull(4, java.sql.Types.INTEGER);
+                    ps.setNull(5, java.sql.Types.INTEGER);
                 } else {
-                    ps.setInt(4, seiteBis);
+                    ps.setInt(5, seiteBis);
                 }
 
-                ps.setString(5, bemerkung);
+                ps.setString(6, bemerkung);
 
-                ps.setInt(6, band);
-                referenz.binde(ps, 7);
-                ps.setInt(9, heftEintragId);
-                ps.setInt(10, lfdNr);
-                ps.setInt(11, band);
+                ps.setInt(7, band);
+                referenz.binde(ps, 8);
+                ps.setInt(10, inhaltseinheitId);
+                ps.setInt(11, heftEintragId);
+                ps.setInt(12, band);
+                if (bisherigeLfdNr != null) {
+                    ps.setInt(13, bisherigeLfdNr);
+                }
 
                 Schreibvorgang.erwarte(ps.executeUpdate(), 1, "Inhaltseinheit aendern");
             }
             return null;
         });
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // ORD-REST-03: Identitaet der Inhaltseinheit
+    // ------------------------------------------------------------------------------------------
+
+    private static void pruefeIds(int inhaltseinheitId, int heftEintragId) {
+        if (inhaltseinheitId <= 0 || heftEintragId <= 0) {
+            throw new IllegalArgumentException("Der Inhaltseintrag ist nicht eindeutig bestimmt (fehlende ID). "
+                    + "Bitte das Fenster neu oeffnen.");
+        }
+    }
+
+    /**
+     * Liest die Zeile zur ID gesperrt und weist ab, wenn sie fehlt, zu einem anderen Hefteintrag gehoert oder
+     * nicht mehr die angezeigte laufende Nummer traegt.
+     */
+    /** ORD-REST-03b: Bedingung fuer die erwartete Nummer; NULL ist "keine Nummer", nicht 0. */
+    static String nummerBedingung(Integer erwarteteLfdNr) {
+        return erwarteteLfdNr == null ? "LfdNr IS NULL" : "LfdNr = ?";
+    }
+
+    static String nrText(Integer lfdNr) {
+        return lfdNr == null ? "ohne Nr." : String.valueOf(lfdNr);
+    }
+
+    static void pruefeIdentitaet(Schreibvorgang v, int inhaltseinheitId, int heftEintragId, Integer erwarteteLfdNr)
+            throws java.sql.SQLException {
+        List<String[]> zeilen = v.leseAlleGesperrt("dbo.Inhaltseinheit", List.of("HeftEintragID", "LfdNr"),
+                "InhaltseinheitID = ?", inhaltseinheitId);
+        if (zeilen.isEmpty()) {
+            throw new Schreibvorgang.FachlicheAblehnung("Der Inhaltseintrag ist nicht (mehr) vorhanden. "
+                    + "Bitte das Fenster neu oeffnen.");
+        }
+        if (zeilen.size() > 1) {
+            throw new Schreibvorgang.FachlicheAblehnung("Die ID des Inhaltseintrags ist nicht eindeutig.");
+        }
+        String[] z = zeilen.get(0);
+        if (!String.valueOf(heftEintragId).equals(z[0] == null ? null : z[0].trim())) {
+            throw new Schreibvorgang.FachlicheAblehnung("Der Inhaltseintrag gehoert zu einem anderen Hefteintrag "
+                    + "und wurde nicht geaendert.");
+        }
+        // ORD-REST-03b: NULL und 0 werden unterschieden (NULL = keine Nummer)
+        String ist = z[1] == null ? null : z[1].trim();
+        String soll = erwarteteLfdNr == null ? null : String.valueOf(erwarteteLfdNr);
+        if (!java.util.Objects.equals(soll, ist)) {
+            throw new Schreibvorgang.FachlicheAblehnung("Der Inhaltseintrag traegt inzwischen "
+                    + (ist == null ? "keine Nr." : "die Nr. " + ist) + " statt " + nrText(erwarteteLfdNr)
+                    + ". Die Anzeige ist veraltet; bitte das Fenster neu oeffnen.");
+        }
+    }
+
+    /** Weist eine laufende Nummer ab, die im Hefteintrag bereits von einer anderen Inhaltseinheit belegt ist. */
+    static void pruefeNummerFrei(Schreibvorgang v, int heftEintragId, int lfdNr, Integer eigeneId)
+            throws java.sql.SQLException {
+        for (String[] z : v.leseAlleGesperrt("dbo.Inhaltseinheit", List.of("InhaltseinheitID"),
+                "HeftEintragID = ? AND LfdNr = ?", heftEintragId, lfdNr)) {
+            if (eigeneId == null || !String.valueOf(eigeneId).equals(z[0] == null ? null : z[0].trim())) {
+                throw new Schreibvorgang.FachlicheAblehnung("Die Nr. " + lfdNr
+                        + " ist in diesem Hefteintrag bereits vergeben.");
+            }
+        }
     }
 }

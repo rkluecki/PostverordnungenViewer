@@ -188,7 +188,8 @@ public enum LeseAbfrage {
 
     /** InhaltseinheitRepository#findByHeftEintragId */
     INHALTSEINHEIT_NACH_HEFTEINTRAG("INHALTSEINHEIT.NACH_HEFTEINTRAG", List.of(GANZZAHL), """
-           SELECT ie.LfdNr,
+           SELECT ie.InhaltseinheitID,
+                  ie.LfdNr,
                   ie.Ueberschrift,
                   ie.SeiteVon,
                   ie.SeiteBis,
@@ -203,7 +204,7 @@ public enum LeseAbfrage {
          INNER JOIN Quelle qBand ON h.BandID = qBand.QuelleID
          LEFT JOIN Inhaltstyp it ON ie.InhaltstypID = it.InhaltstypID
          WHERE ie.HeftEintragID = ?
-         ORDER BY ie.LfdNr
+         ORDER BY ie.LfdNr, ie.InhaltseinheitID
 """),
 
     /** InhaltstypRepository#findAllInhaltstypen */

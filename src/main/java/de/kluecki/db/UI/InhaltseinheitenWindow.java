@@ -147,7 +147,7 @@ public class InhaltseinheitenWindow {
         );
 
         colNr.setCellValueFactory(data ->
-                new SimpleStringProperty(data.getValue().getNr()));
+                new SimpleStringProperty(data.getValue().getNrAnzeige()));
 
         colTitel.setCellValueFactory(data ->
                 new SimpleStringProperty(data.getValue().getTitel()));
@@ -172,7 +172,7 @@ public class InhaltseinheitenWindow {
                 if (event.getClickCount() == 2 && !row.isEmpty()) {
                     InhaltTabellenEintrag eintrag = row.getItem();
 
-                    txtNr.setText(eintrag.getNr());
+                    txtNr.setText(eintrag.getNr() == null ? "" : eintrag.getNr());   // ORD-REST-03b: ohne Nr. = leer
                     txtTitel.setText(eintrag.getTitel());
 
                     txtSeiteVon.setText(String.valueOf(eintrag.getSeiteVon()));
@@ -202,7 +202,7 @@ public class InhaltseinheitenWindow {
                 return;
             }
 
-            txtNr.setText(neu.getNr());
+            txtNr.setText(neu.getNr() == null ? "" : neu.getNr());   // ORD-REST-03b: ohne Nr. = leer
             txtTitel.setText(neu.getTitel());
             System.out.println("DB Typ: [" + neu.getTyp() + "]");
             cmbTyp.setValue(neu.getTyp());
@@ -435,7 +435,7 @@ public class InhaltseinheitenWindow {
                     alert.setHeaderText(null);
                     alert.setContentText(
                             "Überschneidung mit Inhalt Nr. "
-                                    + eintrag.getNr()
+                                    + eintrag.getNrAnzeige()
                                     + " (" + eintrag.getSeite() + ")"
                     );
 
@@ -450,7 +450,7 @@ public class InhaltseinheitenWindow {
                     continue;
                 }
 
-                if (eintrag.getNr().equals(nr)) {
+                if (nr.equals(eintrag.getNr())) {
                     Alert alert = new Alert(Alert.AlertType.WARNING);
                     alert.setTitle("Hinweis");
                     alert.setHeaderText(null);
@@ -458,6 +458,12 @@ public class InhaltseinheitenWindow {
                     alert.showAndWait();
                     return;
                 }
+            }
+
+            // ORD-REST-03: Aendern nur mit eindeutiger ID aus der Datenbank, nie ueber die Nummer
+            if (aktuellBearbeitet != null && !hatIdentitaet(aktuellBearbeitet)) {
+                zeigeOhneIdentitaet();
+                return;
             }
 
             // ORD-SEC-02b (ORD-021): Tabelle erst nach nachgewiesener Speicherung aendern;
@@ -475,7 +481,9 @@ public class InhaltseinheitenWindow {
                     );
                 } else {
                     repository.update(
+                            aktuellBearbeitet.getInhaltseinheitId(),
                             heftEintrag.getHeftEintragID(),
+                            aktuellBearbeitet.getLfdNrWert(),
                             lfdNr,
                             titel,
                             inhaltstypId,
@@ -497,12 +505,8 @@ public class InhaltseinheitenWindow {
             }
 
             if (aktuellBearbeitet == null) {
-                InhaltTabellenEintrag neuerEintrag =
-                        new InhaltTabellenEintrag(nr, titel, seite, typ, beschreibung);
-
-                neuerEintrag.setSeiteVon(seiteVonInt);
-                neuerEintrag.setSeiteBis(seiteBisInt);
-                daten.add(neuerEintrag);
+                // ORD-REST-03: neu laden, damit auch der neue Eintrag seine Datenbank-ID traegt
+                ladeNeu(daten, repository, heftEintrag.getHeftEintragID());
 
                 table.getSelectionModel().clearSelection();
 
@@ -524,8 +528,11 @@ public class InhaltseinheitenWindow {
                 aktuellBearbeitet.setTyp(typ);
                 aktuellBearbeitet.setBeschreibung(beschreibung);
 
+                // ORD-REST-03: Reihenfolge nach (ggf. geaenderter) Nummer, Auswahl bleibt am selben Datensatz
+                FXCollections.sort(daten, REIHENFOLGE);
+                table.getSelectionModel().select(aktuellBearbeitet);
                 table.refresh();
-            };
+            }
         });
 
         btnLoeschen.setOnAction(e -> {
@@ -546,12 +553,19 @@ public class InhaltseinheitenWindow {
             confirm.setHeaderText(null);
             confirm.setContentText("Eintrag wirklich löschen?");
 
+            if (!hatIdentitaet(ausgewaehlt)) {
+                zeigeOhneIdentitaet();
+                return;
+            }
+
             if (confirm.showAndWait().orElse(ButtonType.CANCEL) == ButtonType.OK) {
 
-                int lfdNr = Integer.parseInt(ausgewaehlt.getNr());
+                Integer lfdNr = ausgewaehlt.getLfdNrWert();   // ORD-REST-03b: null = ohne Nr.
 
                 try {
-                    repository.deleteByHeftEintragIdUndLfdNr(
+                    // ORD-REST-03: genau dieser Datensatz (ID), Hefteintrag und angezeigte Nummer werden geprueft
+                    repository.delete(
+                            ausgewaehlt.getInhaltseinheitId(),
                             heftEintrag.getHeftEintragID(),
                             lfdNr
                     );
@@ -615,6 +629,35 @@ public class InhaltseinheitenWindow {
 
         stage.setScene(scene);
         stage.showAndWait();
+    }
+
+    /** ORD-REST-03: Anzeige- und Bearbeitungsreihenfolge nach laufender Nummer, bei Gleichstand nach ID. */
+    static final java.util.Comparator<InhaltTabellenEintrag> REIHENFOLGE = java.util.Comparator
+            .comparingInt((InhaltTabellenEintrag e) -> e.getNr() != null && e.getNr().matches("\\d+")
+                    ? Integer.parseInt(e.getNr()) : Integer.MAX_VALUE)
+            .thenComparing(InhaltTabellenEintrag::getInhaltseinheitId,
+                    java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder()));
+
+    /**
+     * ORD-REST-03: Ein Eintrag ist nur mit Datenbank-ID aenderbar/loeschbar. ORD-REST-03b: Eine fehlende Nummer
+     * (SQL NULL) ist zulaessig und wird als "ohne Nr." geprueft; eine vorhandene muss numerisch sein.
+     */
+    static boolean hatIdentitaet(InhaltTabellenEintrag e) {
+        return e != null && e.getInhaltseinheitId() != null && e.getInhaltseinheitId() > 0
+                && (e.getNr() == null || e.getNr().matches("\\d+"));
+    }
+
+    private static void zeigeOhneIdentitaet() {
+        Alert alert = new Alert(Alert.AlertType.WARNING);
+        alert.setTitle("Hinweis");
+        alert.setHeaderText(null);
+        alert.setContentText("Der Eintrag ist nicht eindeutig bestimmt. Bitte das Fenster schließen und neu öffnen.");
+        alert.showAndWait();
+    }
+
+    private static void ladeNeu(ObservableList<InhaltTabellenEintrag> daten, InhaltseinheitRepository repository,
+                                int heftEintragId) {
+        daten.setAll(repository.findByHeftEintragId(heftEintragId));
     }
 
     private static String ermittleNaechsteNr(TableView<InhaltTabellenEintrag> table) {

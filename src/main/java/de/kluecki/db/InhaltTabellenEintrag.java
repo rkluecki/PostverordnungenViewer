@@ -15,6 +15,36 @@ public class InhaltTabellenEintrag {
     private Integer seiteVon;
     private Integer seiteBis;
 
+    /** ORD-REST-03: stabile Identitaet aus der Datenbank; null = (noch) nicht aus der Datenbank geladen. */
+    private Integer inhaltseinheitId;
+    private Integer heftEintragId;
+
+    public Integer getInhaltseinheitId() {
+        return inhaltseinheitId;
+    }
+
+    public void setInhaltseinheitId(Integer inhaltseinheitId) {
+        this.inhaltseinheitId = inhaltseinheitId;
+    }
+
+    /** ORD-REST-03b: Anzeigetext der Nummer; eine fehlende Nummer (SQL NULL) erscheint als Strich, nicht als 0. */
+    public String getNrAnzeige() {
+        return nr == null || nr.isBlank() ? "–" : nr;
+    }
+
+    /** ORD-REST-03b: Nummer als Zahl; null bei fehlender Nummer (SQL NULL), nie stillschweigend 0. */
+    public Integer getLfdNrWert() {
+        return nr == null || !nr.matches("\\d+") ? null : Integer.valueOf(nr);
+    }
+
+    public Integer getHeftEintragId() {
+        return heftEintragId;
+    }
+
+    public void setHeftEintragId(Integer heftEintragId) {
+        this.heftEintragId = heftEintragId;
+    }
+
     public InhaltTabellenEintrag(String nr, String titel, String seite) {
         this.nr = nr;
         this.titel = titel;
