@@ -104,4 +104,121 @@ class QuellenAuswahlTest {
         assertEquals(List.of(dokument, ocr), QuellenAuswahl.Ansicht.BEIDE.sichtbareBereiche(dokument, ocr));
         assertEquals(List.of(ocr), QuellenAuswahl.Ansicht.OCR.sichtbareBereiche(dokument, ocr));
     }
+    @Test
+    void dokumentmarkierungLaesstExpliziteGrenzeErhaltenUndErneuteHeftwahlErweitertSie() {
+        var auswahl = ausgefuellt();
+        auswahl.begrenze(HEFT, QuellenAuswahl.Bereich.aus(3, 25));
+        auswahl.begrenze(HEFTEINTRAG, QuellenAuswahl.Bereich.aus(8, 20));
+        assertTrue(auswahl.waehle(HEFTEINTRAG, 99, DOKUMENT));
+        assertEquals(new QuellenAuswahl.Bereich(8, 20), auswahl.navigationsbereich(50));
+        auswahl.begrenze(HEFT, QuellenAuswahl.Bereich.aus(3, 25));
+        assertEquals(new QuellenAuswahl.Bereich(3, 25), auswahl.navigationsbereich(50));
+    }
+
+    @Test
+    void mehrdeutigeOderFehlendeSeitentrefferWerdenNichtErzwungen() {
+        var a = new QuellenAuswahl.Bereich(1, 5);
+        var b = new QuellenAuswahl.Bereich(5, 9);
+        assertSame(a, QuellenAuswahl.eindeutigerSeitentreffer(List.of(a, b), 2,
+                QuellenAuswahl.Bereich::von, QuellenAuswahl.Bereich::bis));
+        assertNull(QuellenAuswahl.eindeutigerSeitentreffer(List.of(a, b), 5,
+                QuellenAuswahl.Bereich::von, QuellenAuswahl.Bereich::bis));
+        assertNull(QuellenAuswahl.eindeutigerSeitentreffer(List.of(a, b), 10,
+                QuellenAuswahl.Bereich::von, QuellenAuswahl.Bereich::bis));
+    }
+
+    // ORD-R04b.4 (F1): Überlappung mit ausdrücklicher Auswahl
+    @Test
+    void ausdruecklicheAuswahlBleibtBeiUeberlappenderSeiteErhalten() {
+        var i1 = new QuellenAuswahl.Bereich(1, 3);
+        var i2 = new QuellenAuswahl.Bereich(3, 5);
+        var zeilen = List.of(i1, i2);
+        assertSame(i1, ziel(zeilen, i1, true, 3), "Seite 3 liegt in I1: Auswahl bleibt");
+        assertSame(i1, ziel(zeilen, i1, true, 2));
+        assertSame(i2, ziel(zeilen, i1, true, 4), "außerhalb von I1 gilt der eindeutige Treffer");
+        assertNull(ziel(zeilen, new QuellenAuswahl.Bereich(9, 9), true, 3), "fremde Zeile wird nicht geschützt");
+    }
+
+    // ORD-R04b.4 (F1): Überlappung ohne ausdrückliche Auswahl
+    @Test
+    void ohneAusdruecklicheAuswahlBleibtMehrdeutigeSeiteUnmarkiert() {
+        var i1 = new QuellenAuswahl.Bereich(1, 3);
+        var i2 = new QuellenAuswahl.Bereich(3, 5);
+        assertNull(ziel(List.of(i1, i2), i1, false, 3));
+        assertNull(ziel(List.of(i1, i2), null, true, 3));
+        assertSame(i2, ziel(List.of(i1, i2), i1, false, 4));
+    }
+
+    private static QuellenAuswahl.Bereich ziel(List<QuellenAuswahl.Bereich> zeilen, QuellenAuswahl.Bereich aktuell,
+                                               boolean geschuetzt, int seite) {
+        return QuellenAuswahl.markierungsziel(zeilen, aktuell, geschuetzt, seite,
+                QuellenAuswahl.Bereich::von, QuellenAuswahl.Bereich::bis);
+    }
+
+    // ORD-R04b.4 (F1): Schutz folgt der Nutzerauswahl, Dokumentmarkierungen sind nie geschützt
+    @Test
+    void schutzUnterscheidetNutzerauswahlVonDokumentmarkierung() {
+        var auswahl = ausgefuellt(); // Heft EXPLORER, Hefteintrag SUCHE, Inhalt EXPLORER
+        assertTrue(auswahl.geschuetzt(HEFT));
+        assertTrue(auswahl.geschuetzt(INHALT));
+        auswahl.begrenze(HEFTEINTRAG, QuellenAuswahl.Bereich.aus(8, 20));
+
+        assertTrue(auswahl.waehle(INHALT, 72, DOKUMENT));
+        assertFalse(auswahl.geschuetzt(INHALT), "Dokumentmarkierung ist keine Nutzerauswahl");
+        assertTrue(auswahl.geschuetzt(HEFTEINTRAG), "darüberliegende Nutzerauswahl bleibt");
+        assertEquals(new QuellenAuswahl.Bereich(8, 20), auswahl.navigationsbereich(50), "Grenze unverändert");
+        assertEquals(42, auswahl.heftEintrag(), "abhängiger Kontext bleibt");
+
+        auswahl.bestaetige(INHALT);
+        assertTrue(auswahl.geschuetzt(INHALT), "Klick auf markierte Zeile macht sie ausdrücklich");
+
+        assertTrue(auswahl.waehle(HEFT, 8, DOKUMENT));
+        assertFalse(auswahl.geschuetzt(HEFT), "Heftwechsel aus dem Dokument verwirft tieferen Schutz");
+        auswahl.bestaetige(HEFTEINTRAG);
+        assertFalse(auswahl.geschuetzt(HEFTEINTRAG), "nicht gewählte Ebene kann nicht bestätigt werden");
+    }
+
+    // ORD-R04b.4 (N2): Rückmarkierung unabhängig vom fachlichen Ursprung gesteuert
+    @Test
+    void seitenabgleichIstVomFachlichenUrsprungGetrennt() {
+        var auswahl = ausgefuellt();
+        assertFalse(auswahl.seitenabgleich(), "Seite aus dem Explorer");
+        assertTrue(auswahl.waehle(SEITE, 13, DOKUMENT));
+        assertTrue(auswahl.seitenabgleich());
+        auswahl.sperreSeitenabgleich();
+        assertFalse(auswahl.seitenabgleich());
+        assertEquals(DOKUMENT, auswahl.seitenausloeser(), "Sperre verändert den Auslöser nicht");
+        assertEquals(EXPLORER, auswahl.ursprung(), "Sperre verändert den Ursprung nicht");
+        auswahl.erlaubeSeitenabgleich();
+        assertTrue(auswahl.seitenabgleich());
+        auswahl.seiteAuswahl(20);
+        assertFalse(auswahl.seitenabgleich(), "Sprung aus dem Explorer löst keine Rückmarkierung aus");
+        assertTrue(auswahl.waehle(BAND, 21, KOPF));
+        auswahl.erlaubeSeitenabgleich();
+        assertFalse(auswahl.seitenabgleich(), "ohne Seite kein Abgleich");
+    }
+
+    // ORD-R04b.4 (N3): ausgeschaltete und wieder eingeschaltete Synchronisierung
+    @Test
+    void ausgeschalteteSynchronisierungEntkoppeltExplorerUndDokumentbereich() {
+        assertTrue(QuellenAuswahl.steuertDokument(true, true, EXPLORER));
+        assertFalse(QuellenAuswahl.steuertDokument(true, false, EXPLORER), "Explorerwahl steuert nicht");
+        assertTrue(QuellenAuswahl.steuertDokument(true, false, SUCHE), "Suchtreffer steuert weiterhin");
+        assertFalse(QuellenAuswahl.steuertDokument(false, true, DOKUMENT));
+        assertFalse(QuellenAuswahl.steuertDokument(false, true, EXPLORER), "programmgesteuerte Änderung steuert nicht");
+
+        var auswahl = ausgefuellt();
+        auswahl.begrenze(HEFT, QuellenAuswahl.Bereich.aus(3, 25));
+        // Synchronisierung aus: Wahl von Heft 8 (Seiten 30–40) ohne Grenze und Sprung
+        assertTrue(auswahl.waehle(HEFT, 8, EXPLORER));
+        assertEquals(new QuellenAuswahl.Bereich(3, 25), auswahl.navigationsbereich(50), "Dokumentbereich bleibt");
+        assertEquals(12, auswahl.seite(), "Seite bleibt");
+        // „Zur Dokumentansicht“ übernimmt den Bereich ausdrücklich
+        auswahl.begrenze(HEFT, QuellenAuswahl.Bereich.aus(30, 40));
+        assertEquals(new QuellenAuswahl.Bereich(30, 40), auswahl.navigationsbereich(50));
+        // Wieder einschalten: Rückmarkierung erlaubt, ausdrückliche Wahl bleibt nur innerhalb ihres Bereichs
+        auswahl.erlaubeSeitenabgleich();
+        assertTrue(auswahl.seitenabgleich());
+        assertTrue(auswahl.geschuetzt(HEFT));
+    }
 }

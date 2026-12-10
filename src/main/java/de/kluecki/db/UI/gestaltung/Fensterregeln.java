@@ -40,6 +40,34 @@ public final class Fensterregeln {
         return new Rectangle2D(x, y, breite, hoehe);
     }
 
+    public static Rectangle2D wiederherstellen(Rectangle2D lage, Rectangle2D haupt,
+            List<Rectangle2D> bildschirme, Rectangle2D standard) {
+        Rectangle2D arbeitsbereich = besterBildschirm(lage, bildschirme);
+        if (arbeitsbereich == null) arbeitsbereich = besterBildschirm(haupt, bildschirme);
+        if (arbeitsbereich == null) arbeitsbereich = standard;
+        Rectangle2D rechteck = lage == null
+                ? new Rectangle2D(arbeitsbereich.getMinX() + 40, arbeitsbereich.getMinY() + 60, 1080, 420)
+                : lage;
+        return inArbeitsbereich(rechteck, arbeitsbereich);
+    }
+
+    private static Rectangle2D besterBildschirm(Rectangle2D lage, List<Rectangle2D> bildschirme) {
+        if (lage == null) return null;
+        Rectangle2D bester = null;
+        double groessteFlaeche = 0;
+        for (Rectangle2D monitor : bildschirme) {
+            double breite = Math.max(0, Math.min(monitor.getMaxX(), lage.getMaxX())
+                    - Math.max(monitor.getMinX(), lage.getMinX()));
+            double hoehe = Math.max(0, Math.min(monitor.getMaxY(), lage.getMaxY())
+                    - Math.max(monitor.getMinY(), lage.getMinY()));
+            if (breite * hoehe > groessteFlaeche) {
+                groessteFlaeche = breite * hoehe;
+                bester = monitor;
+            }
+        }
+        return bester;
+    }
+
     /** Mindestgroesse auf die Grenzwerte §7.1 kappen. Ergebnis: {breite, hoehe}. */
     public static double[] zulaessigeMindestgroesse(double breite, double hoehe) {
         return new double[] {

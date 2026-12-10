@@ -46,4 +46,13 @@ class FensterregelnTest {
         assertArrayEquals(new double[] {1200, 640}, Fensterregeln.zulaessigeMindestgroesse(1250, 700));
         assertArrayEquals(new double[] {800, 500}, Fensterregeln.zulaessigeMindestgroesse(800, 500));
     }
+    @org.junit.jupiter.api.Test
+    void fehlenderZweitmonitorFaelltAufHauptfensterMonitorZurueck() {
+        Rectangle2D links = new Rectangle2D(-1200, 0, 1200, 680);
+        Rectangle2D rechts = new Rectangle2D(0, 0, 1280, 680);
+        var gespeicherteLage = new Rectangle2D(2000, 200, 900, 600);
+        var hauptlage = new Rectangle2D(-1000, 10, 800, 600);
+        var ziel = Fensterregeln.wiederherstellen(gespeicherteLage, hauptlage, java.util.List.of(links, rechts), rechts);
+        org.junit.jupiter.api.Assertions.assertTrue(links.contains(ziel));
+    }
 }

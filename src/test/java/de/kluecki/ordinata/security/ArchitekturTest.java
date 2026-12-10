@@ -161,7 +161,23 @@ class ArchitekturTest {
                 anzahl++;
             }
             String name = p.getFileName().toString();
-            assertEquals(erlaubt.getOrDefault(name, 0), anzahl, "Dateisystem-Schreibzugriffe in " + p);
+            if (name.equals("FensterzustandSpeicher.java")) {
+                assertTrue(p.endsWith(Path.of("de/kluecki/db/FensterzustandSpeicher.java")));
+                assertEquals(4, anzahl);
+                for (String schreibstelle : List.of("Files.createDirectory(ordner)",
+                        "Files.createTempFile(ordner, \"fensterzustand-\", \".tmp\")",
+                        "Files.write(temporaer, ausgabe.toByteArray(), LinkOption.NOFOLLOW_LINKS)",
+                        "Files.move(temporaer, datei, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)",
+                        "Files.deleteIfExists(temporaer)")) {
+                    assertTrue(c.contains(schreibstelle), schreibstelle);
+                }
+                assertTrue(c.contains("System.getenv(\"LOCALAPPDATA\")"));
+                assertTrue(c.contains("basis.resolve(\"Ordinata\")"));
+                assertTrue(c.contains("ordner.resolve(DATEI)"));
+                assertTrue(c.contains("DATEI = \"fensterzustand.properties\""));
+            } else {
+                assertEquals(erlaubt.getOrDefault(name, 0), anzahl, "Dateisystem-Schreibzugriffe in " + p);
+            }
         });
     }
 

@@ -6,17 +6,14 @@ import de.kluecki.db.UI.gestaltung.Symbole;
 import de.kluecki.db.model.Heft;
 import de.kluecki.db.model.HeftEintrag;
 import javafx.beans.property.ReadOnlyStringWrapper;
-import javafx.geometry.Orientation;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Control;
 import javafx.scene.control.Label;
-import javafx.scene.control.SplitPane;
 import javafx.scene.control.TableCell;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
-import javafx.scene.control.ToggleButton;
 import javafx.scene.control.ToolBar;
 import javafx.scene.control.Tooltip;
 import javafx.scene.layout.ColumnConstraints;
@@ -30,7 +27,7 @@ import java.util.function.Function;
 final class Quellenexplorer extends VBox {
     Quellenexplorer(TableView<Heft> hefte, TableView<HeftEintrag> eintraege,
                     TableView<InhaltTabellenEintrag> inhalte, ComboBox<String> filter,
-                    Button bearbeiten, Runnable schliessen) {
+                    Button bearbeiten, Runnable schliessen, Node... kopfaktionen) {
         getStyleClass().add("ord-quellenexplorer");
         setMinHeight(0);
         Button ausblenden = new Button("Schließen");
@@ -52,26 +49,14 @@ final class Quellenexplorer extends VBox {
                 spalte("Hefteinträge", eintraege, filter), spalte("Inhaltseinheiten", inhalte, bearbeiten), abschnitte);
         for (var spalte : spalten.getChildren()) GridPane.setVgrow(spalte, Priority.ALWAYS);
         Bereich explorer = new Bereich("Quellenexplorer", Symbole.Symbol.DOKUMENT, spalten);
-        explorer.kopfRechts(ausblenden);
+        var aktionen = new java.util.ArrayList<>(java.util.List.of(kopfaktionen));
+        aktionen.add(ausblenden);
+        explorer.kopfRechts(aktionen.toArray(Node[]::new));
         explorer.setMinHeight(0);
         VBox.setVgrow(explorer, Priority.ALWAYS);
         getChildren().add(explorer);
     }
 
-    static SplitPane angedockt(Node dokument, Quellenexplorer explorer, ToggleButton schalter) {
-        SplitPane arbeitsbereich = new SplitPane(dokument);
-        arbeitsbereich.setOrientation(Orientation.VERTICAL);
-        schalter.setSelected(false);
-        schalter.selectedProperty().addListener((obs, alt, offen) -> {
-            if (offen) {
-                arbeitsbereich.getItems().add(explorer);
-                arbeitsbereich.setDividerPositions(0.70);
-            } else {
-                arbeitsbereich.getItems().remove(explorer);
-            }
-        });
-        return arbeitsbereich;
-    }
 
     private static Bereich spalte(String text, TableView<?> liste, Control aktion) {
         liste.getStyleClass().add(Stilklassen.TABELLE);

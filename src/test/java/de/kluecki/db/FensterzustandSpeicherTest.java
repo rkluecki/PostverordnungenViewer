@@ -1,0 +1,54 @@
+package de.kluecki.db;
+
+import javafx.geometry.Rectangle2D;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class FensterzustandSpeicherTest {
+    @TempDir Path profil;
+
+    private static FensterzustandSpeicher.Zustand zustand(QuellenAuswahl.Ansicht ansicht) {
+        return new FensterzustandSpeicher.Zustand(new Rectangle2D(0, 0, 1000, 680), true,
+                ExplorerFenster.Modus.FENSTER, new Rectangle2D(-1200, 30, 800, 480), true, 280, ansicht);
+    }
+
+    @Test
+    void speichertUndErsetztNurDieZugesagteDatei() throws Exception {
+        var speicher = FensterzustandSpeicher.ausBenutzerprofil(profil.toString());
+        assertTrue(speicher.lade().isEmpty());
+        assertTrue(speicher.speichere(zustand(QuellenAuswahl.Ansicht.OCR)));
+        assertTrue(speicher.speichere(zustand(QuellenAuswahl.Ansicht.DOKUMENT)));
+        assertEquals(zustand(QuellenAuswahl.Ansicht.DOKUMENT), speicher.lade().orElseThrow());
+        try (var dateien = Files.list(profil.resolve("Ordinata"))) {
+            assertEquals(java.util.List.of("fensterzustand.properties"),
+                    dateien.map(p -> p.getFileName().toString()).toList());
+        }
+    }
+
+    @Test
+    void ungueltigeVersionUndNichtEndlicheHoeheVerwerfenDenDateistand() throws Exception {
+        var speicher = FensterzustandSpeicher.ausBenutzerprofil(profil.toString());
+        assertTrue(speicher.speichere(zustand(QuellenAuswahl.Ansicht.OCR)));
+        Path datei = profil.resolve("Ordinata").resolve("fensterzustand.properties");
+        var text = Files.readString(datei);
+        Files.writeString(datei, text.replace("version=1", "version=2"));
+        assertTrue(speicher.lade().isEmpty());
+        Files.writeString(datei, text.replace("andockhoehe=280.0", "andockhoehe=NaN"));
+        assertTrue(speicher.lade().isEmpty());
+    }
+
+    @Test
+    void blockierterZielordnerFuehrtZuKeinemAusweichpfad() throws Exception {
+        Path blockiert = Files.writeString(profil.resolve("Ordinata"), "Bestand");
+        var speicher = FensterzustandSpeicher.ausBenutzerprofil(profil.toString());
+        assertFalse(speicher.speichere(zustand(QuellenAuswahl.Ansicht.OCR)));
+        assertTrue(speicher.lade().isEmpty());
+        assertEquals("Bestand", Files.readString(blockiert));
+        assertFalse(FensterzustandSpeicher.ausBenutzerprofil("relativ").speichere(zustand(QuellenAuswahl.Ansicht.OCR)));
+    }
+}

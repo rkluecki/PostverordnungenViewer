@@ -102,16 +102,16 @@ public class PostverordnungenApp extends Application {
     private HBox ansichtsschalter;
     private final QuellenAuswahl quellenAuswahl = new QuellenAuswahl();
     private final Leseauftraege gebietsOrdnerLader = new Leseauftraege(Platform::runLater, "Gebietsordner");
-    private final Leseauftraege eintraegeLader = new Leseauftraege(Platform::runLater, "Hefteinträge");
-    private final Leseauftraege inhalteLader = new Leseauftraege(Platform::runLater, "Inhaltseinheiten");
     private final List<Button> spruengeZurueck = new ArrayList<>();
     private final List<Button> spruengeWeiter = new ArrayList<>();
     private Label kontextpfad;
     private String angezeigteLogischeSeite;
-    private Suchauswahl gesuchterTreffer;
+    private ExplorerFenster explorerFenster;
+    private final javafx.beans.property.BooleanProperty explorerSynchron = new javafx.beans.property.SimpleBooleanProperty(true);
+    /** ORD-R04b.6: Auswahlverdrahtung des Quellenexplorers (Typfilter, Rückwärtssynchronisierung, Laden). */
+    private Explorersteuerung explorerSteuerung;
+    private Dokumentansichten dokumentansichten;
 
-    private record Suchauswahl(int heftId, int heftEintragId) {
-    }
     private TableView<Heft> heftListView;
 
     // Dokumentanzeige / Bild
@@ -194,7 +194,6 @@ public class PostverordnungenApp extends Application {
 
     // Sonstiges
     private List<String> gebieteCache = null;
-    private List<HeftEintrag> aktuelleHeftEintragListe = new ArrayList<>();
     private ComboBox<String> cmbTypFilter;
     /** ORD-DATA-01b.4: anwendungsweit hoechstens ein Grundmapping-Auftrag. */
     private final GrundmappingSteuerung grundmappingSteuerung = new GrundmappingSteuerung();
@@ -257,11 +256,11 @@ public class PostverordnungenApp extends Application {
 
     @Override
     public void stop() {
+        if (explorerFenster != null) explorerFenster.close();
         statusPause.stop();
         gebietsLader.close();
         gebietsOrdnerLader.close();
-        eintraegeLader.close();
-        inhalteLader.close();
+        if (explorerSteuerung != null) explorerSteuerung.close();
     }
 
     private void zeigeSplashUndStarteDanach(Stage hauptStage) {
@@ -346,32 +345,53 @@ public class PostverordnungenApp extends Application {
                 Quellenexplorer.spalte("Titel", 180, InhaltTabellenEintrag::getTitel),
                 Quellenexplorer.spalte("Seiten", 70, InhaltTabellenEintrag::getSeite));
 
-        lstInhalteDetail.getSelectionModel().selectedItemProperty().addListener((obs, alt, neu) -> {
-            Integer id = neu == null ? null : neu.getInhaltseinheitId();
-            if (!quellenAuswahl.waehle(QuellenAuswahl.Ebene.INHALT, id, QuellenAuswahl.Ursprung.EXPLORER)) {
-                return;
-            }
-            if (neu != null && neu.getSeiteVon() != null) springeZuSeite(neu.getSeiteVon());
-            aktualisiereKontextpfad();
-            setzeNavigationsgrenzen();
-            updateOutputButtons();
-        });
 
         currentImage = new Image(getClass().getResourceAsStream("/images/Ordinata_splash.png"));
         imageScrollPane = createImageViewer();
 
         BorderPane documentPane = createDocumentPane(imageToolbar, bildNavigation);
 
-        ToggleButton explorerSchalter = new ToggleButton("Quellenexplorer");
-        explorerSchalter.getStyleClass().add(Stilklassen.PRIMAER);
-        Quellenexplorer explorer = createNavigationPane(() -> explorerSchalter.setSelected(false));
-        SplitPane arbeitsbereich = Quellenexplorer.angedockt(documentPane, explorer, explorerSchalter);
-        root.setTop(new VBox(menue, createQuellenkopf(explorerSchalter)));
-        root.setCenter(arbeitsbereich);
+        Quellenexplorer explorer = createNavigationPane(() -> explorerFenster.wechsle(ExplorerFenster.Modus.AUSGEBLENDET));
+        explorerFenster = new ExplorerFenster(stage, documentPane, explorer);
+        explorerSteuerung = new Explorersteuerung(quellenAuswahl, explorerSynchron, heftListView, tblHeftEintraege,
+                lstInhalteDetail, cmbTypFilter, new Explorersteuerung.Quellen() {
+                    @Override
+                    public List<HeftEintrag> hefteintraege(int heftId) {
+                        return heftEintragRepository.findByHeft(heftId);
+                    }
+
+                    @Override
+                    public List<InhaltTabellenEintrag> inhalte(int heftEintragId) throws Exception {
+                        return new InhaltseinheitRepository().findByHeftEintragId(heftEintragId);
+                    }
+                }, new Explorersteuerung.Dokument() {
+                    @Override
+                    public int seitenzahl() {
+                        return aktuelleBildliste.size();
+                    }
+
+                    @Override
+                    public int aktuelleSeite() {
+                        return aktuellerBildIndex + 1;
+                    }
+
+                    @Override
+                    public void zeigeSeite(int seite) {
+                        aktuellerBildIndex = seite - 1;
+                        ladeAktuellesBild();
+                    }
+
+                    @Override
+                    public void auswahlGeaendert() {
+                        aktualisiereAuswahlanzeige();
+                    }
+                });
+        root.setTop(new VBox(menue, createQuellenkopf(explorerFenster.menue())));
+        root.setCenter(explorerFenster.dock());
 
         configureSelectionListeners();
         ladeGebietsauswahl();
-        configureKeyboardNavigation(root);
+        configureKeyboardNavigation();
 
         updateImageView();
         updateNavigationState();
@@ -386,7 +406,25 @@ public class PostverordnungenApp extends Application {
 
         stage.setMinWidth(740);
         stage.setMinHeight(440);
-        stage.setMaximized(true);
+        var zustandSpeicher = FensterzustandSpeicher.lokal();
+        var fensterzustand = zustandSpeicher.lade();
+        var normaleHauptlage = new javafx.beans.property.SimpleObjectProperty<javafx.geometry.Rectangle2D>();
+        fensterzustand.ifPresent(zustand -> {
+            normaleHauptlage.set(zustand.haupt());
+            if (zustand.haupt() != null) ExplorerFenster.platziere(stage, zustand.haupt(), null);
+            dokumentansichten.waehle(zustand.ansicht());
+            explorerFenster.ladeLage(zustand.andockhoehe(), zustand.explorerLage(), zustand.explorerMaximiert());
+        });
+        javafx.beans.InvalidationListener merkeNormalgroesse = ignoriert -> Platform.runLater(() -> {
+            if (stage.isShowing() && !stage.isMaximized() && !stage.isIconified()) {
+                normaleHauptlage.set(ExplorerFenster.rechteck(stage));
+            }
+        });
+        stage.xProperty().addListener(merkeNormalgroesse);
+        stage.yProperty().addListener(merkeNormalgroesse);
+        stage.widthProperty().addListener(merkeNormalgroesse);
+        stage.heightProperty().addListener(merkeNormalgroesse);
+        stage.setMaximized(fensterzustand.map(FensterzustandSpeicher.Zustand::maximiert).orElse(true));
         stage.setTitle(ModusHinweis.fenstertitel(SicherheitsKontext.aktuell().modus(),
                 AppInfo.TITEL_MIT_VERSION, SicherheitsKontext.aktuell().modusAnzeige()));
 
@@ -416,11 +454,24 @@ public class PostverordnungenApp extends Application {
                 hinweis.setContentText("Folgende Arbeiten laufen noch:\n- " + String.join("\n- ", laufend)
                         + "\n\nBitte deren Abschluss abwarten und danach erneut beenden.");
                 hinweis.show();
+                return;
             }
+            explorerFenster.merkeLage();
+            var hauptlage = stage.isMaximized() || stage.isIconified()
+                    ? normaleHauptlage.get() : ExplorerFenster.rechteck(stage);
+            zustandSpeicher.speichere(new FensterzustandSpeicher.Zustand(hauptlage, stage.isMaximized(),
+                    explorerFenster.modus(), explorerFenster.fensterlage(), explorerFenster.maximiert(),
+                    explorerFenster.andockhoehe(), dokumentansichten.ansicht()));
+            explorerFenster.close();
+            stage.xProperty().removeListener(merkeNormalgroesse);
+            stage.yProperty().removeListener(merkeNormalgroesse);
+            stage.widthProperty().removeListener(merkeNormalgroesse);
+            stage.heightProperty().removeListener(merkeNormalgroesse);
         });
 
         stage.show();
         WindowsTitelleiste.installiere(stage, statusleiste, statusLabel);
+        fensterzustand.ifPresent(zustand -> Platform.runLater(() -> explorerFenster.wechsle(zustand.explorer())));
 
         List<String> sicherheitsWarnungen = SicherheitsKontext.aktuell().warnungen();
         if (!sicherheitsWarnungen.isEmpty()) {
@@ -2276,7 +2327,7 @@ public class PostverordnungenApp extends Application {
             }
 
             InhaltseinheitenWindow.open(heftEintrag, () -> {
-                ladeInhalteZuHeftEintrag(heftEintrag);
+                explorerSteuerung.ladeInhalteNeu(heftEintrag);
                 updateOutputButtons();
             }, seite -> {
                 aktuellerBildIndex = seite - 1;
@@ -2285,40 +2336,21 @@ public class PostverordnungenApp extends Application {
         });
 
         heftListView.setFixedCellSize(28);
-        Listenzustand.setze(heftListView,
-                Listenzustand.keineAuswahl("Bitte einen Band wählen."));
-        Listenzustand.setze(tblHeftEintraege,
-                Listenzustand.keineAuswahl("Bitte ein Heft wählen."));
-        Listenzustand.setze(lstInhalteDetail,
-                Listenzustand.keineAuswahl("Bitte einen Hefteintrag wählen."));
-
-        cmbTypFilter.setOnAction(e -> wendeTypfilterAn());
+        CheckBox synchronisieren = new CheckBox("Mit Dokumentansicht synchronisieren");
+        synchronisieren.selectedProperty().bindBidirectional(explorerSynchron);
+        Button zumDokument = new Button("Zur Dokumentansicht");
+        zumDokument.setOnAction(e -> {
+            explorerSteuerung.zumDokument();
+            if (dokumentansichten.ansicht() == QuellenAuswahl.Ansicht.OCR) dokumentansichten.waehle(QuellenAuswahl.Ansicht.BEIDE);
+            bildFokussieren();
+        });
         return new Quellenexplorer(heftListView, tblHeftEintraege, lstInhalteDetail,
-                cmbTypFilter, btnInhaltseinheiten, schliessen);
+                cmbTypFilter, btnInhaltseinheiten, schliessen, synchronisieren, zumDokument);
     }
 
-    private void aktualisiereTypfilter() {
-        List<String> typen = new ArrayList<>();
-        typen.add("Alle");
-        aktuelleHeftEintragListe.stream().map(HeftEintrag::getTypBezeichnung)
-                .filter(Objects::nonNull).filter(bezeichnung -> !bezeichnung.isBlank())
-                .distinct().sorted().forEach(typen::add);
-        String ausgewaehlt = cmbTypFilter.getValue();
-        if (!cmbTypFilter.getItems().equals(typen)) cmbTypFilter.getItems().setAll(typen);
-        cmbTypFilter.getSelectionModel().select(typen.contains(ausgewaehlt) ? ausgewaehlt : "Alle");
-    }
 
-    private void wendeTypfilterAn() {
-        String filter = cmbTypFilter.getValue();
-        List<HeftEintrag> gefiltert = filter == null || filter.equals("Alle")
-                ? aktuelleHeftEintragListe : aktuelleHeftEintragListe.stream()
-                .filter(e -> filter.equals(e.getTypBezeichnung())).toList();
-        if (!tblHeftEintraege.getItems().equals(gefiltert)) {
-            tblHeftEintraege.getItems().setAll(gefiltert);
-        }
-    }
 
-    private HBox createQuellenkopf(ToggleButton explorerSchalter) {
+    private HBox createQuellenkopf(MenuButton explorerSchalter) {
         gebietListView.setPromptText("Gebiet wählen");
         gebietListView.setAccessibleText("Gebiet");
         gebietListView.setPrefWidth(145);
@@ -2376,57 +2408,14 @@ public class PostverordnungenApp extends Application {
         if (quellenAuswahl.band() != null && bandAuswahl.getValue() != null) {
             teile.add(bandtitel(bandAuswahl.getValue()));
         }
-        Heft heft = heftListView.getSelectionModel().getSelectedItem();
-        if (quellenAuswahl.heft() != null && heft != null) teile.add("Heft " + heft.getHeftNummer());
-        HeftEintrag eintrag = tblHeftEintraege.getSelectionModel().getSelectedItem();
-        if (quellenAuswahl.heftEintrag() != null && eintrag != null && eintrag.getTitel() != null) teile.add(eintrag.getTitel());
-        InhaltTabellenEintrag inhalt = lstInhalteDetail.getSelectionModel().getSelectedItem();
-        if (quellenAuswahl.inhalt() != null && inhalt != null && inhalt.getTitel() != null) teile.add(inhalt.getTitel());
+        if (explorerSteuerung != null) teile.addAll(explorerSteuerung.kontextteile());
         kontextpfad.setText(String.join(" › ", teile));
     }
 
-    private void ladeInhalteZuHeftEintrag(HeftEintrag heftEintrag) {
-        if (heftEintrag == null || !Objects.equals(quellenAuswahl.heftEintrag(), heftEintrag.getHeftEintragID())) return;
-        ladeInhalte(heftEintrag);
-    }
 
-    private void ladeInhalte(HeftEintrag eintrag) {
-        inhalteLader.verwerfe();
-        lstInhalteDetail.getItems().clear();
-        if (eintrag == null) {
-            Listenzustand.setze(lstInhalteDetail, Listenzustand.keineAuswahl("Bitte einen Hefteintrag wählen."));
-            return;
-        }
-        Listenzustand.setze(lstInhalteDetail, Listenzustand.laedt("Inhaltseinheiten werden geladen …"));
-        inhalteLader.lade(pruefe -> new InhaltseinheitRepository().findByHeftEintragId(eintrag.getHeftEintragID()),
-                liste -> {
-                    Listenzustand.setze(lstInhalteDetail, Listenzustand.leer("Keine Inhaltseinheiten vorhanden."));
-                    lstInhalteDetail.getItems().setAll(liste);
-                    updateOutputButtons();
-                }, fehler -> Listenzustand.setze(lstInhalteDetail,
-                        Listenzustand.fehler("Inhaltseinheiten konnten nicht geladen werden.",
-                                () -> ladeInhalteZuHeftEintrag(eintrag))));
-    }
 
-    private void waehleHeftInListeAus(int heftId) {
-        for (Heft heft : heftListView.getItems()) {
-            if (heft.getHeftID() == heftId) {
-                heftListView.getSelectionModel().select(heft);
-                heftListView.scrollTo(heft);
-                return;
-            }
-        }
-    }
 
-    private void waehleHeftEintragInTabelleAus(int heftEintragId) {
-        for (HeftEintrag eintrag : tblHeftEintraege.getItems()) {
-            if (eintrag.getHeftEintragID() == heftEintragId) {
-                tblHeftEintraege.getSelectionModel().select(eintrag);
-                tblHeftEintraege.scrollTo(eintrag);
-                return;
-            }
-        }
-    }
+
 
     private void waehleKontextUndTrefferAus(HeftEintrag heftEintrag) {
         if (heftEintrag == null) {
@@ -2457,25 +2446,9 @@ public class PostverordnungenApp extends Application {
             }
         }
 
-        gesuchterTreffer = new Suchauswahl(heftEintrag.getHeftID(), heftEintrag.getHeftEintragID());
-        waehleHeftInListeAus(heftEintrag.getHeftID());
-        if (!Objects.equals(quellenAuswahl.heft(), heftEintrag.getHeftID())) {
-            gesuchterTreffer = null;
-        } else if (!eintraegeLader.laedt()) {
-            waehleGesuchtenHeftEintrag();
-        }
+        explorerSteuerung.waehleSuchtreffer(heftEintrag.getHeftID(), heftEintrag.getHeftEintragID());
     }
 
-    private void waehleGesuchtenHeftEintrag() {
-        Suchauswahl treffer = gesuchterTreffer;
-        if (treffer == null || !Objects.equals(quellenAuswahl.heft(), treffer.heftId())) return;
-        try {
-            cmbTypFilter.getSelectionModel().selectFirst();
-            waehleHeftEintragInTabelleAus(treffer.heftEintragId());
-        } finally {
-            gesuchterTreffer = null;
-        }
-    }
 
     private boolean waehleGebietUndBandAus(
             String zielGebiet,
@@ -2531,7 +2504,7 @@ public class PostverordnungenApp extends Application {
 
         imageScrollPane.setMinSize(0, 0);
         ocrPane.setMinSize(0, 0);
-        Dokumentansichten bildUndOcrPane = new Dokumentansichten(imageScrollPane, ocrPane);
+        Dokumentansichten bildUndOcrPane = dokumentansichten = new Dokumentansichten(imageScrollPane, ocrPane);
         ansichtsschalter = bildUndOcrPane.schalter();
 
         documentPane.setMinSize(0, 0);
@@ -2600,23 +2573,8 @@ public class PostverordnungenApp extends Application {
         btnHeftErfassen.setDisable(istGesperrt(Schreibeinstieg.HEFT_ANLEGEN));
         btnHeftEintragErfassen.setDisable(istGesperrt(Schreibeinstieg.HEFTEINTRAG_ANLEGEN));
 
-        btnZoomIn.setOnAction(e -> {
-            if (fitToWindow) {
-                zoomFactor = calculateFitZoom();
-                fitToWindow = false;
-            }
-            zoomFactor *= 1.25;
-            updateImageView();
-        });
-
-        btnZoomOut.setOnAction(e -> {
-            if (fitToWindow) {
-                zoomFactor = calculateFitZoom();
-                fitToWindow = false;
-            }
-            zoomFactor /= 1.25;
-            updateImageView();
-        });
+        btnZoomIn.setOnAction(e -> zoome(1.25));
+        btnZoomOut.setOnAction(e -> zoome(0.8));
 
         btnFit.setOnAction(e -> {
             fitToWindow = true;
@@ -2852,12 +2810,12 @@ public class PostverordnungenApp extends Application {
                 () -> scrollPane.getViewportBounds().getHeight(), scrollPane.viewportBoundsProperty()));
         scrollPane.setPannable(true);
 
-        scrollPane.setOnScroll(event -> {
-            if (event.getDeltaY() < 0) {
-                zeigeNaechstesBild();
-            } else if (event.getDeltaY() > 0) {
-                zeigeVorherigesBild();
-            }
+        scrollPane.setFocusTraversable(true);
+        bildflaeche.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_PRESSED, e -> scrollPane.requestFocus());
+        DokumentEingabe.installiereZoom(scrollPane, faktor -> {
+            if (currentImage == null) return false;
+            zoome(faktor);
+            return true;
         });
 
         scrollPane.viewportBoundsProperty().addListener((obs, oldBounds, newBounds) -> updateImageView());
@@ -3174,6 +3132,8 @@ public class PostverordnungenApp extends Application {
             statusLabel.setText("Gebiet wird geladen: " + gebiet);
             gebietsLader.lade(pruefe -> quelleRepository.ladeBandNavigation(gebiet), baende -> {
                 setzeBandauswahl(baende);
+                if (baende.isEmpty()) Listenzustand.setze(heftListView,
+                        Listenzustand.leer("Für dieses Gebiet sind keine Bände vorhanden."));
                 updateStatusLabel(anzahlHauptbaende());
                 if (!bandAuswahl.getItems().isEmpty()) bandAuswahl.getSelectionModel().selectFirst();
             }, fehler -> zeigeBandauswahlFehler(gebiet, fehler));
@@ -3227,22 +3187,9 @@ public class PostverordnungenApp extends Application {
     private void leereBandAnzeige() {
         statusPause.stop();
         quellenAuswahl.waehle(QuellenAuswahl.Ebene.BAND, null, QuellenAuswahl.Ursprung.KOPF);
-        eintraegeLader.verwerfe();
-        inhalteLader.verwerfe();
-        gesuchterTreffer = null;
-        Listenzustand.setze(heftListView, Listenzustand.keineAuswahl("Bitte einen Band wählen."));
-        Listenzustand.setze(tblHeftEintraege, Listenzustand.keineAuswahl("Bitte ein Heft wählen."));
-        Listenzustand.setze(lstInhalteDetail, Listenzustand.keineAuswahl("Bitte einen Hefteintrag wählen."));
+        explorerSteuerung.leere();
         aktuellerBandNavigationEintrag = null;
         aktualisiereKontextpfad();
-
-        heftListView.getSelectionModel().clearSelection();
-        tblHeftEintraege.getSelectionModel().clearSelection();
-        lstInhalteDetail.getSelectionModel().clearSelection();
-        heftListView.getItems().clear();
-        aktuelleHeftEintragListe.clear();
-        tblHeftEintraege.getItems().clear();
-        lstInhalteDetail.getItems().clear();
 
         aktuellesBand = null;
         aktuelleBildliste.clear();
@@ -3402,83 +3349,34 @@ public class PostverordnungenApp extends Application {
             }
         });
 
-        heftListView.getSelectionModel().selectedItemProperty().addListener((obs, alt, neu) -> {
-            Integer id = neu == null ? null : neu.getHeftID();
-            boolean suche = gesuchterTreffer != null && Objects.equals(id, gesuchterTreffer.heftId());
-            if (!suche) gesuchterTreffer = null;
-            var ursprung = suche ? QuellenAuswahl.Ursprung.SUCHE : QuellenAuswahl.Ursprung.EXPLORER;
-            if (!quellenAuswahl.waehle(QuellenAuswahl.Ebene.HEFT, id, ursprung)) return;
-
-            ladeHefteintraege(neu);
-            if (neu != null) springeZuSeite(neu.getSeiteVon());
-            aktualisiereKontextpfad();
-            setzeNavigationsgrenzen();
-            updateOutputButtons();
-        });
-
-        tblHeftEintraege.getSelectionModel().selectedItemProperty().addListener((obs, alt, neu) -> {
-            Integer id = neu == null ? null : neu.getHeftEintragID();
-            var ursprung = gesuchterTreffer != null && Objects.equals(id, gesuchterTreffer.heftEintragId())
-                    ? QuellenAuswahl.Ursprung.SUCHE : QuellenAuswahl.Ursprung.EXPLORER;
-            if (!quellenAuswahl.waehle(QuellenAuswahl.Ebene.HEFTEINTRAG, id, ursprung)) return;
-
-            ladeInhalte(neu);
-            if (neu != null) springeZuSeite(neu.getSeiteVon());
-            String notiz = neu == null ? null : neu.getForschungsnotiz();
-            lblForschungsnotiz.setText(notiz == null || notiz.isBlank() ? "" : "Notiz: " + notiz);
-            lblAktuellerInhalt.setText(neu == null ? "Kein Hefteintrag ausgewählt" : "Hefteintrag: " + neu.getTitel());
-            aktualisiereKontextpfad();
-            setzeNavigationsgrenzen();
-            updateOutputButtons();
-        });
     }
 
-    private void ladeHefteintraege(Heft heft) {
-        eintraegeLader.verwerfe();
-        aktuelleHeftEintragListe.clear();
-        tblHeftEintraege.getItems().clear();
-        ladeInhalte(null);
-        lblForschungsnotiz.setText("");
-        if (heft == null) {
-            gesuchterTreffer = null;
-            Listenzustand.setze(tblHeftEintraege, Listenzustand.keineAuswahl("Bitte ein Heft wählen."));
-            return;
+
+
+
+
+
+
+    private void bildFokussieren() {
+        if (imageScrollPane.getScene() != null) {
+            ((Stage) imageScrollPane.getScene().getWindow()).toFront();
+            imageScrollPane.requestFocus();
         }
-        aktualisiereTypfilter();
-        Listenzustand.setze(tblHeftEintraege, Listenzustand.laedt("Hefteinträge werden geladen …"));
-        eintraegeLader.lade(pruefe -> heftEintragRepository.findByHeft(heft.getHeftID()), liste -> {
-            Listenzustand.setze(tblHeftEintraege, Listenzustand.leer("Keine Hefteinträge vorhanden."));
-            aktuelleHeftEintragListe.clear();
-            aktuelleHeftEintragListe.addAll(liste);
-            aktualisiereTypfilter();
-            wendeTypfilterAn();
-            waehleGesuchtenHeftEintrag();
-        }, fehler -> {
-            gesuchterTreffer = null;
-            Listenzustand.setze(tblHeftEintraege, Listenzustand.fehler("Hefteinträge konnten nicht geladen werden.",
-                    () -> ladeHefteintraege(heft)));
-        });
     }
 
-    private void springeZuSeite(int seite) {
-        if (seite < 1 || seite > aktuelleBildliste.size() || seite == aktuellerBildIndex + 1) return;
-        quellenAuswahl.waehle(QuellenAuswahl.Ebene.SEITE, seite, quellenAuswahl.ursprung());
-        aktuellerBildIndex = seite - 1;
-        ladeAktuellesBild();
-    }
 
     private void wechsleAufBandEbeneFuerFreieNavigation() {
-        quellenAuswahl.waehle(QuellenAuswahl.Ebene.HEFT, null, QuellenAuswahl.Ursprung.DOKUMENT);
-        ladeHefteintraege(null);
-        lstInhalteDetail.getSelectionModel().clearSelection();
-        tblHeftEintraege.getSelectionModel().clearSelection();
-        heftListView.getSelectionModel().clearSelection();
+        explorerSteuerung.waehleBandebene();
+    }
 
-        lstInhalteDetail.getItems().clear();
-        lblForschungsnotiz.setText("");
-        lblAktuellerInhalt.setText("Kein HeftEintrag ausgewählt");
-
+    /** Rückmeldung der Explorersteuerung: Kontext, Navigationsgrenzen, Ausgabeaktionen und Kopfzeilen. */
+    private void aktualisiereAuswahlanzeige() {
+        HeftEintrag eintrag = tblHeftEintraege.getSelectionModel().getSelectedItem();
+        String notiz = eintrag == null ? null : eintrag.getForschungsnotiz();
+        lblForschungsnotiz.setText(notiz == null || notiz.isBlank() ? "" : "Notiz: " + notiz);
+        lblAktuellerInhalt.setText(eintrag == null ? "Kein Hefteintrag ausgewählt" : "Hefteintrag: " + eintrag.getTitel());
         aktualisiereKontextpfad();
+        setzeNavigationsgrenzen();
         updateOutputButtons();
     }
 
@@ -3498,23 +3396,18 @@ public class PostverordnungenApp extends Application {
         return quelleRepository.findBandId(gebiet, band);
     }
 
-    private void configureKeyboardNavigation(BorderPane root) {
-        root.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
-            if (event.getTarget() instanceof TextInputControl
-                    || gebietListView.isFocused() || bandAuswahl.isFocused()
-                    || heftListView.isFocused() || tblHeftEintraege.isFocused()
-                    || lstInhalteDetail.isFocused() || cmbTypFilter.isFocused()) return;
-            switch (event.getCode()) {
-                case LEFT -> {
-                    zeigeVorherigesBild();
-                    event.consume();
-                }
-                case RIGHT -> {
-                    zeigeNaechstesBild();
-                    event.consume();
-                }
-            }
-        });
+    private void configureKeyboardNavigation() {
+        DokumentEingabe.installiereTasten(imageScrollPane, this::zeigeVorherigesBild, this::zeigeNaechstesBild);
+    }
+
+    private void zoome(double faktor) {
+        if (currentImage == null) return;
+        if (fitToWindow) {
+            zoomFactor = calculateFitZoom();
+            fitToWindow = false;
+        }
+        zoomFactor = Math.clamp(zoomFactor * faktor, 0.02, 12);
+        updateImageView();
     }
 
     private void openDocumentWindow() {
@@ -3573,14 +3466,14 @@ public class PostverordnungenApp extends Application {
 
     private void updateOutputButtons() {
 
-        boolean inhaltSelected =
-                lstInhalteDetail.getSelectionModel().getSelectedItem() != null;
+        if (explorerSteuerung == null) return;
+        var ausgaben = explorerSteuerung.ausgaben();
+        boolean inhaltSelected = ausgaben.inhalt();
 
         btnInhaltPrint.setDisable(!inhaltSelected);
         btnInhaltPdf.setDisable(!inhaltSelected);
 
-        boolean heftEintragSelected =
-                tblHeftEintraege.getSelectionModel().getSelectedItem() != null;
+        boolean heftEintragSelected = ausgaben.heftEintrag();
 
         btnHeftEintragDrucken.setDisable(!heftEintragSelected);
         btnHeftEintragPdf.setDisable(!heftEintragSelected);
@@ -3589,8 +3482,7 @@ public class PostverordnungenApp extends Application {
                 || istGesperrt(Schreibeinstieg.HEFTEINTRAG_AENDERN));
         btnInhaltseinheiten.setDisable(!heftEintragSelected);
 
-        boolean heftSelected =
-                heftListView.getSelectionModel().getSelectedItem() != null;
+        boolean heftSelected = ausgaben.heft();
 
         btnHeftDrucken.setDisable(!heftSelected);
         btnHeftPdf.setDisable(!heftSelected);
@@ -3978,8 +3870,9 @@ public class PostverordnungenApp extends Application {
 
     private void updateNavigationState(java.util.function.Supplier<String> logischeSeitenangabe) {
         boolean hatBilder = !aktuelleBildliste.isEmpty();
-        quellenAuswahl.waehle(QuellenAuswahl.Ebene.SEITE, hatBilder && aktuellerBildIndex >= 0
+        boolean seitenwechsel = quellenAuswahl.waehle(QuellenAuswahl.Ebene.SEITE, hatBilder && aktuellerBildIndex >= 0
                 ? aktuellerBildIndex + 1 : null, QuellenAuswahl.Ursprung.DOKUMENT);
+        if (seitenwechsel && explorerSteuerung != null) explorerSteuerung.markiereDokumentseite();
         setzeNavigationsgrenzen();
         if (lblSeitenstand != null) {
             if (hatBilder && aktuellerBildIndex >= 0) {
@@ -4066,7 +3959,9 @@ public class PostverordnungenApp extends Application {
         gebietListView.setDisable(true);
         gebietsOrdnerLader.lade(pruefe -> leseGebietsordner(), liste -> {
             gebieteCache = liste;
-            Listenzustand.setze(heftListView, Listenzustand.keineAuswahl("Bitte einen Band wählen."));
+            Listenzustand.setze(heftListView, liste.isEmpty()
+                    ? Listenzustand.leer("Keine Gebietsordner vorhanden.")
+                    : Listenzustand.keineAuswahl("Bitte oben ein Gebiet wählen."));
             gebietListView.getItems().setAll(liste);
             gebietListView.setDisable(false);
             gebietListView.setPromptText(liste.isEmpty() ? "Keine Gebiete" : "Gebiet wählen");
@@ -5279,7 +5174,7 @@ public class PostverordnungenApp extends Application {
 
             String seiten;
 
-            if (eintrag.getSeiteVon() == eintrag.getSeiteBis()) {
+            if (eintrag.getSeiteBis() == null || eintrag.getSeiteVon() == eintrag.getSeiteBis()) {
                 seiten = "S. " + eintrag.getSeiteVon();
             } else {
                 seiten = "S. " + eintrag.getSeiteVon() + "-" + eintrag.getSeiteBis();
@@ -5466,21 +5361,9 @@ public class PostverordnungenApp extends Application {
             }
 
         try {
-            List<HeftEintrag> liste =
-                    heftEintragRepository.findByHeft(aktuellesHeft.getHeftID());
-
-            aktuelleHeftEintragListe.clear();
-            aktuelleHeftEintragListe.addAll(liste);
-            aktualisiereTypfilter();
-            wendeTypfilterAn();
-
-            for (HeftEintrag h : tblHeftEintraege.getItems()) {
-                if (h.getHeftEintragID() == eintrag.getHeftEintragID()) {
-                    tblHeftEintraege.getSelectionModel().select(h);
-                    tblHeftEintraege.scrollTo(h);
-                    break;
-                }
-            }
+            // ORD-R04b.4 (N1) / ORD-R04b.6: Neuladen über die Explorersteuerung, kein veralteter Zwischenspeicher
+            explorerSteuerung.ladeNachSpeicherung(aktuellesHeft.getHeftID(),
+                    eintrag.getHeftEintragID());
 
             markierteStartSeite = null;
             markierteEndeSeite = null;
@@ -5694,31 +5577,8 @@ public class PostverordnungenApp extends Application {
 
     private void zeigeGeaendertenHeftEintrag(HeftEintrag eintrag){
 
-        try{
-
-            Heft heft =
-                    heftListView.getSelectionModel().getSelectedItem();
-
-            List<HeftEintrag> liste =
-                    heftEintragRepository.findByHeft(heft.getHeftID());
-
-            aktuelleHeftEintragListe.clear();
-            aktuelleHeftEintragListe.addAll(liste);
-            aktualisiereTypfilter();
-            wendeTypfilterAn();
-
-            for(HeftEintrag h : tblHeftEintraege.getItems()){
-
-                if(h.getHeftEintragID() ==
-                        eintrag.getHeftEintragID()){
-
-                    tblHeftEintraege
-                            .getSelectionModel()
-                            .select(h);
-
-                    break;
-                }
-            }
+        try {
+            explorerSteuerung.ladeNachSpeicherung(eintrag.getHeftID(), eintrag.getHeftEintragID());
 
             showAlert("Erfolg",
                     "HeftEintrag wurde geändert.");
@@ -6210,62 +6070,11 @@ public class PostverordnungenApp extends Application {
     }
 
     private int getAktiverBereichVon() {
-
-        InhaltTabellenEintrag inhalt =
-                lstInhalteDetail.getSelectionModel().getSelectedItem();
-
-        if (inhalt != null && inhalt.getSeiteVon() != null && inhalt.getSeiteVon() > 0) {
-            return inhalt.getSeiteVon();
-        }
-
-        HeftEintrag eintrag = tblHeftEintraege.getSelectionModel().getSelectedItem();
-
-        if (eintrag != null && eintrag.getSeiteVon() > 0) {
-            return eintrag.getSeiteVon();
-        }
-
-        Heft heft = heftListView.getSelectionModel().getSelectedItem();
-
-        if (heft != null && heft.getSeiteVon() > 0) {
-            return heft.getSeiteVon();
-        }
-
-        return 1;
+        return quellenAuswahl.navigationsbereich(aktuelleBildliste.size()).von();
     }
 
     private int getAktiverBereichBis() {
-
-        InhaltTabellenEintrag inhalt =
-                lstInhalteDetail.getSelectionModel().getSelectedItem();
-
-        if (inhalt != null && inhalt.getSeiteVon() != null && inhalt.getSeiteVon() > 0) {
-            return inhalt.getSeiteBis() == null || inhalt.getSeiteBis() < inhalt.getSeiteVon()
-                    ? inhalt.getSeiteVon() : inhalt.getSeiteBis();
-        }
-
-        if (inhalt != null && inhalt.getSeiteBis() != null && inhalt.getSeiteBis() > 0) {
-            return inhalt.getSeiteBis();
-        }
-
-        HeftEintrag eintrag = tblHeftEintraege.getSelectionModel().getSelectedItem();
-
-        if (eintrag != null && eintrag.getSeiteVon() > 0) {
-            return eintrag.getSeiteBis() == null || eintrag.getSeiteBis() < eintrag.getSeiteVon()
-                    ? eintrag.getSeiteVon() : eintrag.getSeiteBis();
-        }
-
-        if (eintrag != null && eintrag.getSeiteBis() != null && eintrag.getSeiteBis() > 0) {
-            return eintrag.getSeiteBis();
-        }
-
-        Heft heft = heftListView.getSelectionModel().getSelectedItem();
-
-        if (heft != null && heft.getSeiteBis() > 0) {
-            return heft.getSeiteBis();
-        }
-
-        return aktuelleBildliste.size();
-
+        return quellenAuswahl.navigationsbereich(aktuelleBildliste.size()).bis();
     }
 
     private boolean hatUeberschneidungMitVorhandenemHeft(int bandId, int seiteVon, int seiteBis, Integer aktuelleHeftId) {

@@ -35,6 +35,16 @@ final class Dokumentansichten extends SplitPane {
         ansichten.selectToggle(ansichten.getToggles().get(1));
     }
 
+    QuellenAuswahl.Ansicht ansicht() {
+        return schalter.getChildren().stream().map(ToggleButton.class::cast).filter(ToggleButton::isSelected)
+                .map(taste -> (QuellenAuswahl.Ansicht) taste.getUserData())
+                .findFirst().orElse(QuellenAuswahl.Ansicht.BEIDE);
+    }
+
+    void waehle(QuellenAuswahl.Ansicht ansicht) {
+        ((ToggleButton) schalter.getChildren().get(ansicht.ordinal())).setSelected(true);
+    }
+
     HBox schalter() {
         return schalter;
     }
