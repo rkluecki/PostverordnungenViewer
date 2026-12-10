@@ -68,9 +68,6 @@ import javafx.beans.property.SimpleStringProperty;
 import javafx.scene.layout.GridPane;
 import javafx.scene.control.DatePicker;
 import de.kluecki.db.config.Config;
-import java.sql.Statement;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.function.Consumer;
 import de.kluecki.ocr.OcrDownloadDialog;
 import de.kluecki.ocr.OcrFreigabeAblauf;
@@ -89,7 +86,6 @@ import de.kluecki.ordinata.security.SicherheitsAusnahme;
 import de.kluecki.ordinata.security.SicherheitsKonfiguration;
 import de.kluecki.ordinata.security.SicherheitsKontext;
 import de.kluecki.ordinata.security.SicherheitsStart;
-import javafx.stage.DirectoryChooser;
 import javafx.util.Duration;
 import javafx.stage.FileChooser;
 
@@ -529,17 +525,8 @@ public class PostverordnungenApp extends Application {
         Menu menuSuche = new Menu("Suche");
         Menu menuOcr = new Menu("OCR");
 
-        MenuItem miBackupErstellen = new MenuItem("Backup erstellen");
-        miBackupErstellen.setOnAction(e -> backupErstellen());
-
-        MenuItem miEinstellungen = new MenuItem("Einstellungen...");
-        miEinstellungen.setOnAction(e -> oeffneEinstellungenDialog());
-
-        menuDatei.getItems().addAll(
-                miBackupErstellen,
-                new SeparatorMenuItem(),
-                miEinstellungen
-        );
+        // ORD-REST-05a (Nutzerentscheidung 10.12.2026): interne Backupfunktion entfernt, gesperrter
+        // Einstellungsdialog ausgeblendet; eine reine Konfigurationsanzeige ist fuer das Redesign vorgemerkt.
 
         MenuItem mnuHeftEintraegeSuchen = new MenuItem("HeftEinträge suchen...");
 
@@ -658,9 +645,6 @@ public class PostverordnungenApp extends Application {
         MenuItem mnuGebiet = new MenuItem("Gebiet anlegen");
         mnuGebiet.setOnAction(e -> oeffneGebietDialog());
 
-        MenuItem miGebietUmbenennen = new MenuItem("Gebiet umbenennen");
-        miGebietUmbenennen.setOnAction(e -> oeffneGebietUmbenennenDialog());
-
         MenuItem miGebietLoeschen = new MenuItem("Gebiet löschen");
         miGebietLoeschen.setOnAction(e -> oeffneGebietLoeschenDialog());
 
@@ -674,27 +658,23 @@ public class PostverordnungenApp extends Application {
         menuStammdaten.getItems().add(miBandJahrAnlegen);
         menuStammdaten.getItems().add(miBandJahrLoeschen);
         menuStammdaten.getItems().add(mnuGebiet);
-        menuStammdaten.getItems().add(miGebietUmbenennen);
+        // ORD-REST-05a: "Gebiet umbenennen" fuer 1.0 ausgeblendet (Sperre GEBIET_UMBENENNEN bleibt bestehen)
         menuStammdaten.getItems().add(miGebietLoeschen);
         menuStammdaten.getItems().add(new SeparatorMenuItem());
         menuStammdaten.getItems().add(miSeitenmappingBearbeiten);
 
         // ORD-SEC-01: Schreibende Menüpunkte im aktuellen Betriebsmodus sperren.
-        sperreMenue(miBackupErstellen, Schreibeinstieg.DATENBANK_SICHERUNG);
-        sperreMenue(miEinstellungen, Schreibeinstieg.EINSTELLUNGEN_SPEICHERN);
         sperreMenue(miOcrImport, Schreibeinstieg.OCR_IMPORT);
         sperreMenue(miHilfeBearbeiten, Schreibeinstieg.HILFE_BEARBEITEN);
         sperreMenue(miBandJahrAnlegen, Schreibeinstieg.BAND_ANLEGEN);
         sperreMenue(miBandJahrLoeschen, Schreibeinstieg.BAND_LOESCHEN);
         sperreMenue(mnuGebiet, Schreibeinstieg.GEBIET_ANLEGEN);
-        sperreMenue(miGebietUmbenennen, Schreibeinstieg.GEBIET_UMBENENNEN);
         sperreMenue(miGebietLoeschen, Schreibeinstieg.GEBIET_LOESCHEN);
         sperreMenue(miSeitenmappingBearbeiten, Schreibeinstieg.SEITENMAPPING_BEARBEITEN);
 
         MenuItem miSicherheitsstatus = new MenuItem("Sicherheitsstatus...");
         miSicherheitsstatus.setOnAction(e -> zeigeSicherheitsstatus());
-        menuDatei.getItems().add(0, miSicherheitsstatus);
-        menuDatei.getItems().add(1, new SeparatorMenuItem());
+        menuDatei.getItems().add(miSicherheitsstatus);
 
         menuBar.getMenus().addAll(
                 menuDatei,
@@ -1928,6 +1908,8 @@ public class PostverordnungenApp extends Application {
         dialog.showAndWait();
     }
 
+    /** ORD-REST-05a: fuer 1.0 ausgeblendet (kein Menueeintrag); Sperre GEBIET_UMBENENNEN bleibt bestehen. */
+    @SuppressWarnings("unused")
     private void oeffneGebietUmbenennenDialog() {
         if (!schreibenErlaubt(Schreibeinstieg.GEBIET_UMBENENNEN)) {
             return;
@@ -4067,63 +4049,6 @@ public class PostverordnungenApp extends Application {
     private void logZeitEnde(String name, long start) {
         long dauer = System.currentTimeMillis() - start;
         System.out.println("[ZEIT ENDE ] " + name + " -> " + dauer + " ms");
-    }
-
-    private void backupErstellen() {
-
-        // ORD-SEC-01: App-Backup während der Entwicklungsphase deaktiviert (V3, Entscheidung 5).
-        if (!schreibenErlaubt(Schreibeinstieg.DATENBANK_SICHERUNG)) {
-            return;
-        }
-
-        String datenbankName = SicherheitsKontext.aktuell().konfiguration().datenbankName();
-
-        try {
-
-            Connection conn = DatabaseConnection.getConnection();
-
-            String backupRoot = Config.getBackupPath();
-
-            String zeitstempel =
-                    LocalDateTime.now().format(
-                            DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss")
-                    );
-
-            File backupDir = new File(backupRoot);
-
-            if (!backupDir.exists()) {
-                showAlert("Backup Fehler",
-                        "Backup Ordner existiert nicht:\n" + backupRoot);
-                return;
-            }
-
-            String backupPfad =
-                    backupRoot +
-                            "\\" + datenbankName + "_" +
-                            zeitstempel +
-                            ".bak";
-
-            String sql =
-                    "BACKUP DATABASE " + datenbankName + " TO DISK = '" +
-                            backupPfad +
-                            "' WITH INIT";
-
-            Statement stmt = conn.createStatement();
-            stmt.execute(sql);
-
-            showAlert(
-                    "Backup erfolgreich",
-                    "Datenbank wurde gesichert:\n" + backupPfad
-            );
-
-        } catch (Exception ex) {
-            ex.printStackTrace();
-
-            showAlert(
-                    "Backup Fehler",
-                    "Backup konnte nicht erstellt werden:\n" + ex.getMessage()
-            );
-        }
     }
 
     private void zeigeVorherigesBild() {
@@ -7222,95 +7147,6 @@ public class PostverordnungenApp extends Application {
         return "\n\nDer Datenbankeintrag (QuelleID " + bandId + ") wurde zurückgenommen.";
     }
 
-    private void oeffneEinstellungenDialog() {
-        if (!schreibenErlaubt(Schreibeinstieg.EINSTELLUNGEN_SPEICHERN)) {
-            return;
-        }
-
-        Dialog<Void> dialog = new Dialog<>();
-        dialog.setTitle("Einstellungen");
-        dialog.setHeaderText("Ordinata-Pfade");
-
-        ButtonType speichernButtonType = new ButtonType("Speichern", ButtonBar.ButtonData.OK_DONE);
-        dialog.getDialogPane().getButtonTypes().addAll(speichernButtonType, ButtonType.CANCEL);
-
-        TextField txtVerordnungenRoot = new TextField(Config.getImageRootPath());
-        txtVerordnungenRoot.setPrefColumnCount(45);
-
-        Button btnVerordnungenDurchsuchen = new Button("Durchsuchen...");
-        btnVerordnungenDurchsuchen.setOnAction(e -> {
-            DirectoryChooser chooser = new DirectoryChooser();
-            chooser.setTitle("Verordnungen-Basisordner auswählen");
-
-            File aktuellerOrdner = new File(txtVerordnungenRoot.getText());
-            if (aktuellerOrdner.exists() && aktuellerOrdner.isDirectory()) {
-                chooser.setInitialDirectory(aktuellerOrdner);
-            }
-
-            File selected = chooser.showDialog(dialog.getDialogPane().getScene().getWindow());
-            if (selected != null) {
-                txtVerordnungenRoot.setText(selected.getAbsolutePath());
-            }
-        });
-
-        TextField txtBackupRoot = new TextField(Config.getBackupPath());
-        txtBackupRoot.setPrefColumnCount(45);
-
-        Button btnBackupDurchsuchen = new Button("Durchsuchen...");
-        btnBackupDurchsuchen.setOnAction(e -> {
-            DirectoryChooser chooser = new DirectoryChooser();
-            chooser.setTitle("Backup-Ordner auswählen");
-
-            File aktuellerOrdner = new File(txtBackupRoot.getText());
-            if (aktuellerOrdner.exists() && aktuellerOrdner.isDirectory()) {
-                chooser.setInitialDirectory(aktuellerOrdner);
-            }
-
-            File selected = chooser.showDialog(dialog.getDialogPane().getScene().getWindow());
-            if (selected != null) {
-                txtBackupRoot.setText(selected.getAbsolutePath());
-            }
-        });
-
-        GridPane grid = new GridPane();
-        grid.setHgap(10);
-        grid.setVgap(10);
-        grid.setPadding(new Insets(15));
-
-        grid.add(new Label("Verordnungen-Basisordner:"), 0, 0);
-        grid.add(txtVerordnungenRoot, 1, 0);
-        grid.add(btnVerordnungenDurchsuchen, 2, 0);
-
-        grid.add(new Label("Backup-Ordner:"), 0, 1);
-        grid.add(txtBackupRoot, 1, 1);
-        grid.add(btnBackupDurchsuchen, 2, 1);
-
-        dialog.getDialogPane().setContent(grid);
-
-        dialog.setResultConverter(button -> {
-            if (button == speichernButtonType) {
-                Config.setImageRootPath(txtVerordnungenRoot.getText());
-                Config.setBackupPath(txtBackupRoot.getText());
-
-                gebieteCache = null;
-                gebietListView.getItems().setAll(loadGebiete());
-                if (bandTreeView.getRoot() != null) {
-                    bandTreeView.getRoot().getChildren().clear();
-                }
-
-                bandTreeView.getSelectionModel().clearSelection();
-                aktuellerBandNavigationEintrag = null;
-                heftListView.getItems().clear();
-                aktuelleBildliste.clear();
-
-                statusLabel.setText("Einstellungen gespeichert");
-            }
-
-            return null;
-        });
-
-        dialog.showAndWait();
-    }
     private static boolean zeigeBereichsplan(Alert dialog, de.kluecki.db.repository.Seitenbereichsplan plan) {
         if (!plan.aenderungen().isEmpty()) {
             dialog.setHeaderText(plan.aenderungen().size() + " fachliche Seitenbereiche ändern sich");

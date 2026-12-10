@@ -1,8 +1,5 @@
 package de.kluecki.db.config;
 
-import de.kluecki.ordinata.security.SicherheitsAusnahme;
-import de.kluecki.ordinata.security.Schreibeinstieg;
-import de.kluecki.ordinata.security.Schreibschutz;
 import de.kluecki.ordinata.security.SicherheitsKontext;
 
 /**
@@ -30,22 +27,6 @@ public class Config {
         return SicherheitsKontext.aktuell().konfiguration().exportWurzel().toString();
     }
 
-    /**
-     * Das App-Backup ist waehrend der Entwicklungsphase deaktiviert (ORD-QUAL-02d V3,
-     * Entscheidung 5). Es gibt daher keinen konfigurierten Backup-Pfad.
-     */
-    public static String getBackupPath() {
-        Schreibschutz.pruefe(Schreibeinstieg.DATENBANK_SICHERUNG);
-        throw new SicherheitsAusnahme(SicherheitsAusnahme.Art.KONFIGURATION, "Kein Backup-Pfad konfiguriert.");
-    }
-
-    /** Einstellungen werden ueber die externe Konfiguration verwaltet, nicht mehr in der Anwendung. */
-    public static void setImageRootPath(String path) {
-        Schreibschutz.pruefe(Schreibeinstieg.EINSTELLUNGEN_SPEICHERN);
-    }
-
-    /** Einstellungen werden ueber die externe Konfiguration verwaltet, nicht mehr in der Anwendung. */
-    public static void setBackupPath(String path) {
-        Schreibschutz.pruefe(Schreibeinstieg.EINSTELLUNGEN_SPEICHERN);
-    }
+    // ORD-REST-05a: Backup-Pfad und Einstellungs-Setter entfernt (interne Backupfunktion entfernt,
+    // Einstellungen nur noch ueber die externe Konfiguration).
 }

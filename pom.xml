@@ -145,6 +145,19 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-jar-plugin</artifactId>
                 <version>3.5.0</version>
+                <!-- ORD-REST-05: Das Manifest fuehrt die aufgeloesten Laufzeitabhaengigkeiten als Repository-Pfade
+                     (lib/<gruppe>/<artefakt>/<version>/<datei>). bereitstellung\Ordinata_bereitstellen.ps1 kopiert genau
+                     diese Dateien aus dem lokalen Maven-Repository in den Programmordner (ohne Internet, ohne Zusatz-Plugin). -->
+                <configuration>
+                    <archive>
+                        <manifest>
+                            <mainClass>de.kluecki.db.PostverordnungenApp</mainClass>
+                            <addClasspath>true</addClasspath>
+                            <classpathPrefix>lib/</classpathPrefix>
+                            <classpathLayoutType>repository</classpathLayoutType>
+                        </manifest>
+                    </archive>
+                </configuration>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

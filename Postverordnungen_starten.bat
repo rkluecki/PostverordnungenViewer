@@ -1,6 +1,7 @@
 @echo off
 setlocal EnableExtensions
-rem Ordinata starten (ORD-SEC-01)
+rem Ordinata starten - ENTWICKLUNGSSTART ueber den Maven Wrapper (ORD-SEC-01)
+rem Programmstart ohne Maven/Internet: bereitstellung\Ordinata_bereitstellen.ps1 und <Ordinata>\programm\Ordinata_starten.bat (ORD-REST-05)
 rem - arbeitet relativ zum Ablageort dieser Datei
 rem - verwendet den Maven Wrapper (kein Maven im PATH erforderlich)
 rem - JDK-Erkennung, nur fuer diesen Prozess (keine globale Aenderung von PATH/JAVA_HOME):
