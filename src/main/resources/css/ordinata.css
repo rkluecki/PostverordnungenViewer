@@ -1,0 +1,595 @@
+/*
+ * Ordinata Desktop – zentrales Stylesheet (Designsystem V1.0, ORD-R03)
+ *
+ * Grundlage: ORD-R02 Designhandbuch V1.0. Eingebunden als Autoren-Stylesheet jeder Szene
+ * (de.kluecki.db.UI.gestaltung.Gestaltung). Modena bleibt Benutzer-Agent-Stylesheet und wird
+ * hier nur ueber seine Farbvariablen und gezielte Regeln angepasst.
+ *
+ * Regeln:
+ *  - Farben nur hier (Token -ord-*), Java vergibt Style-Klassen.
+ *  - Groessen in Klassen (JavaFX-CSS kennt Lookups nur fuer Farben).
+ *  - Fensterbezogene Stylesheets (z. B. ordinata-ocr-kontrollliste.css) werden nach diesem
+ *    geladen und duerfen es ergaenzen bzw. ueberschreiben.
+ *  - Keine generischen Abstands-/Groessenregeln auf Layoutcontainern (Code setzt dort Werte).
+ *  - Moduskennzeichnung (ModusHinweis) bleibt sicherheitsbedingt ausserhalb dieses Stylesheets.
+ */
+
+/* ===================================================================== */
+/* 1. Token und Modena-Grundfarben                                        */
+/* ===================================================================== */
+
+.root {
+    /* Farbsystem (Designhandbuch §2) */
+    -ord-dunkelgruen: #104B34;
+    -ord-archivgruen: #205C42;
+    -ord-auswahlgruen: #D4E5C8;
+    -ord-auswahl-inaktiv: #E4EDDD;
+    -ord-creme: #F6F2E7;
+    -ord-creme-dunkel: #E9E4D6;
+    -ord-elfenbein: #FFFDF7;
+    -ord-zeile-alt: #FAF7EE;
+    -ord-dokumentgrau: #D0D0C8;
+    -ord-text: #24352D;
+    -ord-text-gedaempft: #5E6B63;
+    -ord-text-hell: #FFFFFF;
+    -ord-rahmen: #C5C6B9;
+    -ord-markierung: #F4DD76;
+    -ord-erfolg: #287D42;
+    -ord-erfolg-hell: #E3F1E6;
+    -ord-warnung: #B8790B;
+    -ord-warnung-text: #8A5A00;
+    -ord-warnung-hell: #FBF1DC;
+    -ord-fehler: #B32626;
+    -ord-fehler-hell: #F8E1E1;
+    -ord-info: #286F91;
+    -ord-info-hell: #E1EEF4;
+
+    /* Modena-Grundfarben auf das Farbsystem abbilden */
+    -fx-base: #EFECE2;
+    -fx-background: -ord-creme;
+    -fx-control-inner-background: -ord-elfenbein;
+    -fx-control-inner-background-alt: -ord-zeile-alt;
+    -fx-dark-text-color: -ord-text;
+    -fx-mid-text-color: -ord-text;
+    -fx-accent: -ord-archivgruen;
+    -fx-default-button: -ord-dunkelgruen;
+    -fx-focus-color: -ord-archivgruen;
+    -fx-faint-focus-color: #205C4233;
+    -fx-selection-bar: -ord-auswahlgruen;
+    -fx-selection-bar-non-focused: -ord-auswahl-inaktiv;
+    -fx-cell-hover-color: #E8F0E1;
+    -fx-cell-focus-inner-border: #8FB08A;
+
+    /* Typografie (Designhandbuch §3) */
+    -fx-font-family: "Segoe UI";
+    -fx-font-size: 13px;
+}
+
+/* ===================================================================== */
+/* 2. Typografie-Klassen                                                  */
+/* ===================================================================== */
+
+.ord-fenstertitel {
+    -fx-font-size: 18px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -ord-text;
+}
+
+.ord-bereichstitel {
+    -fx-font-size: 15px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -ord-text;
+}
+
+.ord-feldtitel {
+    -fx-font-weight: bold;
+}
+
+.ord-hinweis {
+    -fx-font-size: 12px;
+    -fx-text-fill: -ord-text-gedaempft;
+}
+
+.ord-kursiv {
+    -fx-font-style: italic;
+}
+
+.ord-ocr-text {
+    -fx-font-family: "Consolas";
+    -fx-font-size: 13px;
+    -fx-control-inner-background: -ord-elfenbein;
+    -fx-highlight-fill: -ord-markierung;
+    -fx-highlight-text-fill: -ord-text;
+}
+
+/* ===================================================================== */
+/* 3. Schaltflaechen und Eingabefelder                                    */
+/* ===================================================================== */
+
+.button,
+.toggle-button,
+.menu-button,
+.split-menu-button,
+.combo-box-base,
+.choice-box,
+.text-field {
+    -fx-min-height: 30px;
+}
+
+/* Primaerschaltflaeche: je Dialog hoechstens eine. Default-Schaltflaechen erhalten
+   dieselbe Farbe ueber -fx-default-button. */
+.button.ord-primaer {
+    -fx-base: -ord-dunkelgruen;
+    -fx-font-weight: bold;
+}
+
+.button.ord-primaer:hover,
+.button:default:hover {
+    -fx-base: -ord-archivgruen;
+}
+
+.button:default {
+    -fx-font-weight: bold;
+}
+
+/* Umschaltgruppe (Ersatz fuer SegmentedButton) */
+.toggle-button.ord-segment:selected {
+    -fx-base: -ord-dunkelgruen;
+}
+
+/* ===================================================================== */
+/* 4. Menues, Werkzeugleisten, Kontextmenues                              */
+/* ===================================================================== */
+
+.menu-bar {
+    -fx-background-color: -ord-creme-dunkel;
+    -fx-border-color: -ord-rahmen;
+    -fx-border-width: 0 0 1 0;
+    -fx-padding: 2 6 2 6;
+}
+
+.menu-bar > .container > .menu-button:hover,
+.menu-bar > .container > .menu-button:focused,
+.menu-bar > .container > .menu-button:showing {
+    -fx-background: -ord-auswahlgruen;
+    -fx-background-color: -ord-auswahlgruen;
+}
+
+.context-menu {
+    -fx-background-color: -ord-rahmen, -ord-elfenbein;
+}
+
+.tool-bar,
+.ord-werkzeugleiste {
+    -fx-background-color: -ord-creme-dunkel;
+    -fx-border-color: -ord-rahmen;
+    -fx-border-width: 1;
+}
+
+.ord-werkzeugleiste .separator:vertical .line {
+    -fx-border-color: transparent -ord-rahmen transparent transparent;
+}
+
+/* ===================================================================== */
+/* 5. Tabellen, Listen, Baeume                                            */
+/* ===================================================================== */
+
+/* Rahmen und Fokusring der Tabellen/Listen bleiben Modena (Autorenregeln ohne :focused
+   wuerden den Fokusring sonst verdraengen). */
+.table-view .column-header-background,
+.tree-table-view .column-header-background {
+    -fx-background-color: -ord-creme-dunkel;
+}
+
+.table-view .column-header,
+.table-view .filler,
+.tree-table-view .column-header,
+.tree-table-view .filler {
+    -fx-background-color: -ord-creme-dunkel;
+    -fx-border-color: transparent -ord-rahmen -ord-rahmen transparent;
+    -fx-border-width: 0 1 1 0;
+}
+
+.table-view .column-header .label,
+.tree-table-view .column-header .label {
+    -fx-font-weight: bold;
+    -fx-text-fill: -ord-text;
+}
+
+/* Lesbare Schrift in markierten Zeilen (Kontrast, ORD-R01 C4) */
+.table-row-cell:filled:selected .table-cell,
+.list-cell:filled:selected,
+.tree-cell:filled:selected {
+    -fx-text-fill: -ord-text;
+}
+
+.table-view .placeholder .label,
+.list-view .placeholder .label {
+    -fx-text-fill: -ord-text-gedaempft;
+}
+
+/* Kompakte Zeilenhoehe 28 px (Designhandbuch §4) nur auf ausdruecklich markierten
+   Tabellen; global nicht gesetzt, weil Autorenregeln im Code gesetzte Werte ueberstimmen. */
+.ord-tabelle {
+    -fx-fixed-cell-size: 28px;
+}
+
+/* Zustandszeilen (z. B. Seitenmapping) – Auswahl bleibt sichtbar */
+.table-row-cell.ord-zeile-fehler {
+    -fx-background-color: -ord-fehler-hell;
+}
+
+.table-row-cell.ord-zeile-aktuell {
+    -fx-background-color: -ord-markierung;
+}
+
+.table-row-cell.ord-zeile-fehler:selected,
+.table-row-cell.ord-zeile-aktuell:selected {
+    -fx-background-color: -ord-archivgruen, -ord-auswahlgruen;
+    -fx-background-insets: 0, 0 0 0 4;
+}
+
+/* Fachliche Typfarben der HeftEintraege (Werte aus dem Bestand uebernommen) */
+.table-cell.ord-typ-verordnung {
+    -fx-text-fill: #1F4E79;
+    -fx-font-weight: bold;
+}
+
+.table-cell.ord-typ-bekanntmachung {
+    -fx-text-fill: #666666;
+}
+
+.table-cell.ord-typ-dienstanweisung {
+    -fx-text-fill: #7A3E00;
+}
+
+.table-cell.ord-typ-tarif {
+    -fx-text-fill: #006400;
+}
+
+.table-cell.ord-typ-kursaenderung {
+    -fx-text-fill: #8B0000;
+}
+
+/* ===================================================================== */
+/* 6. Register und Bildlaufleisten                                        */
+/* ===================================================================== */
+
+.tab-pane > .tab-header-area > .headers-region > .tab:selected {
+    -fx-background-color: -ord-dunkelgruen;
+}
+
+.tab-pane > .tab-header-area > .headers-region > .tab:selected .tab-label {
+    -fx-text-fill: -ord-text-hell;
+}
+
+.scroll-bar:vertical,
+.scroll-bar:horizontal {
+    -fx-background-color: -ord-creme;
+}
+
+.scroll-bar > .thumb {
+    -fx-background-color: #B7B9AC;
+    -fx-background-insets: 2;
+    -fx-background-radius: 4;
+}
+
+.scroll-bar > .thumb:hover {
+    -fx-background-color: #9EA195;
+}
+
+.scroll-bar > .thumb:pressed {
+    -fx-background-color: -ord-archivgruen;
+}
+
+.scroll-bar > .increment-button,
+.scroll-bar > .decrement-button {
+    -fx-background-color: transparent;
+}
+
+.scroll-bar > .increment-button > .increment-arrow,
+.scroll-bar > .decrement-button > .decrement-arrow {
+    -fx-background-color: -ord-text-gedaempft;
+}
+
+/* ===================================================================== */
+/* 7. Dialoge und Meldungen                                               */
+/* ===================================================================== */
+
+.dialog-pane {
+    -fx-background-color: -ord-creme;
+}
+
+.dialog-pane > .header-panel {
+    -fx-background-color: -ord-dunkelgruen;
+}
+
+.dialog-pane > .header-panel .label {
+    -fx-text-fill: -ord-text-hell;
+    -fx-font-size: 15px;
+    -fx-font-weight: bold;
+}
+
+.alert.information > .header-panel {
+    -fx-background-color: -ord-info;
+}
+
+.alert.error > .header-panel {
+    -fx-background-color: -ord-fehler;
+}
+
+/* Warnfarbe hat als Hintergrund fuer weisse Schrift zu wenig Kontrast (3,6 : 1):
+   heller Grund, Warnrand, dunkler Warntext. */
+.alert.warning > .header-panel {
+    -fx-background-color: -ord-warnung, -ord-warnung-hell;
+    -fx-background-insets: 0, 0 0 0 6;
+}
+
+.alert.warning > .header-panel .label {
+    -fx-text-fill: -ord-warnung-text;
+}
+
+/* Meldungszeile im Fenster (Klasse Meldungsstil) */
+.ord-meldung {
+    -fx-padding: 4 8 4 8;
+    -fx-background-radius: 4;
+}
+
+.ord-meldung-neutral {
+    -fx-text-fill: -ord-text-gedaempft;
+}
+
+.ord-meldung-info {
+    -fx-text-fill: -ord-info;
+    -fx-background-color: -ord-info, -ord-info-hell;
+    -fx-background-insets: 0, 0 0 0 4;
+}
+
+.ord-meldung-erfolg {
+    -fx-text-fill: -ord-erfolg;
+    -fx-font-weight: bold;
+    -fx-background-color: -ord-erfolg, -ord-erfolg-hell;
+    -fx-background-insets: 0, 0 0 0 4;
+}
+
+.ord-meldung-warnung {
+    -fx-text-fill: -ord-warnung-text;
+    -fx-font-weight: bold;
+    -fx-background-color: -ord-warnung, -ord-warnung-hell;
+    -fx-background-insets: 0, 0 0 0 4;
+}
+
+.ord-meldung-fehler {
+    -fx-text-fill: -ord-fehler;
+    -fx-font-weight: bold;
+    -fx-background-color: -ord-fehler, -ord-fehler-hell;
+    -fx-background-insets: 0, 0 0 0 4;
+}
+
+/* ===================================================================== */
+/* 8. Bausteine: Bereich, Listenzustand, Symbole                          */
+/* ===================================================================== */
+
+.ord-bereich {
+    -fx-background-color: -ord-rahmen, -ord-elfenbein;
+    -fx-background-insets: 0, 1;
+    -fx-background-radius: 6, 5;
+}
+
+.ord-bereich-kopf {
+    -fx-background-color: -ord-dunkelgruen;
+    -fx-background-radius: 6 6 0 0;
+    -fx-min-height: 30px;
+    -fx-padding: 0 10 0 10;
+    -fx-spacing: 8;
+    -fx-alignment: center-left;
+}
+
+.ord-bereich-kopf-rechts {
+    -fx-alignment: center-right;
+}
+
+.ord-bereich-kopf .label {
+    -fx-text-fill: -ord-text-hell;
+}
+
+.ord-bereich-titel {
+    -fx-font-weight: bold;
+}
+
+.ord-bereich-kopf .ord-bereich-anzahl {
+    -fx-text-fill: -ord-auswahlgruen;
+}
+
+.ord-bereich-kopf .ord-symbol {
+    -fx-background-color: -ord-text-hell;
+}
+
+.ord-bereich-inhalt {
+    -fx-padding: 8;
+}
+
+.ord-listenzustand {
+    -fx-spacing: 8;
+    -fx-alignment: center;
+    -fx-padding: 12;
+}
+
+.ord-listenzustand .label {
+    -fx-text-fill: -ord-text-gedaempft;
+}
+
+.ord-listenzustand .progress-indicator {
+    -fx-progress-color: -ord-archivgruen;
+    -fx-pref-width: 24px;
+    -fx-pref-height: 24px;
+}
+
+.ord-listenzustand.ord-listenzustand-fehler .label {
+    -fx-text-fill: -ord-fehler;
+}
+
+.ord-symbol {
+    -fx-min-width: 14px;
+    -fx-pref-width: 14px;
+    -fx-max-width: 14px;
+    -fx-min-height: 14px;
+    -fx-pref-height: 14px;
+    -fx-max-height: 14px;
+    -fx-scale-shape: true;
+    -fx-background-color: -ord-archivgruen;
+}
+
+.ord-symbol-gross {
+    -fx-min-width: 24px;
+    -fx-pref-width: 24px;
+    -fx-max-width: 24px;
+    -fx-min-height: 24px;
+    -fx-pref-height: 24px;
+    -fx-max-height: 24px;
+}
+
+/* Formen 16 x 16; Aussparungen gegenlaeufig gezeichnet (Fuellregel nonzero) */
+.ord-symbol-info {
+    -fx-shape: "M8 0 A8 8 0 1 0 8 16 A8 8 0 1 0 8 0 Z M7 7 H9 V12 H7 Z M7 3.5 H9 V5.5 H7 Z";
+    -fx-background-color: -ord-info;
+}
+
+.ord-symbol-warnung {
+    -fx-shape: "M8 0 L0 15 L16 15 Z M7 5 H9 V10 H7 Z M7 11.5 H9 V13.5 H7 Z";
+    -fx-background-color: -ord-warnung;
+}
+
+.ord-symbol-fehler {
+    -fx-shape: "M8 0 A8 8 0 1 0 8 16 A8 8 0 1 0 8 0 Z M4 7 H12 V9 H4 Z";
+    -fx-background-color: -ord-fehler;
+}
+
+.ord-symbol-erfolg {
+    -fx-shape: "M8 0 A8 8 0 1 0 8 16 A8 8 0 1 0 8 0 Z M4 8 L5.4 6.6 L7 8.2 L10.6 4.6 L12 6 L7 11 Z";
+    -fx-background-color: -ord-erfolg;
+}
+
+.ord-symbol-suche {
+    -fx-shape: "M6.5 0.5 A6 6 0 1 0 6.5 12.5 A6 6 0 1 0 6.5 0.5 Z M6.5 2.5 A4 4 0 1 1 6.5 10.5 A4 4 0 1 1 6.5 2.5 Z M10.5 9.1 L9.1 10.5 L14.1 15.5 L15.5 14.1 Z";
+}
+
+.ord-symbol-filter {
+    -fx-shape: "M1 2 H15 L9.5 8.5 V14 L6.5 12 V8.5 Z";
+}
+
+.ord-symbol-dokument {
+    -fx-shape: "M3 0 H10 L14 4 V16 H3 Z";
+}
+
+/* Geplante, noch nicht umgesetzte Fachfunktion (z. B. Abschnittsebene) */
+.ord-geplant {
+    -fx-font-style: italic;
+    -fx-text-fill: -ord-text-gedaempft;
+}
+
+.label.ord-geplant-etikett {
+    -fx-font-size: 12px;
+    -fx-text-fill: -ord-warnung-text;
+    -fx-background-color: -ord-warnung, -ord-creme;
+    -fx-background-insets: 0, 1;
+    -fx-background-radius: 4, 3;
+    -fx-padding: 1 6 1 6;
+}
+
+/* ===================================================================== */
+/* 9. Hauptfenster (Bestandsstruktur, ORD-R03)                            */
+/* ===================================================================== */
+
+.ord-statusleiste {
+    -fx-background-color: -ord-dunkelgruen;
+    -fx-padding: 4 12 4 12;
+}
+
+.ord-statusleiste > .label {
+    -fx-text-fill: -ord-text-hell;
+}
+
+.ord-statusleiste > .ord-statusleiste-info {
+    -fx-text-fill: -ord-auswahlgruen;
+    -fx-font-size: 12px;
+}
+
+.ord-navigation {
+    -fx-padding: 10;
+    -fx-background-color: -ord-creme;
+    -fx-border-color: -ord-rahmen;
+    -fx-border-width: 0 1 0 0;
+}
+
+.ord-navigation-titel {
+    -fx-font-weight: bold;
+    -fx-font-size: 12px;
+    -fx-text-fill: -ord-text;
+    -fx-padding: 2 0 0 0;
+}
+
+.ord-dokumentbereich {
+    -fx-padding: 10;
+    -fx-background-color: -ord-elfenbein;
+    -fx-border-color: -ord-rahmen;
+    -fx-border-width: 1;
+}
+
+.ord-dokumentkopf {
+    -fx-padding: 8;
+    -fx-background-color: -ord-elfenbein;
+    -fx-border-color: -ord-rahmen;
+    -fx-border-width: 0 0 1 0;
+}
+
+.ord-dokumentkopf-logo {
+    -fx-padding: 0 8 0 16;
+}
+
+.ord-kontextangabe {
+    -fx-padding: 4 0 4 0;
+    -fx-font-style: italic;
+    -fx-text-fill: -ord-text-gedaempft;
+}
+
+.ord-werkzeugleiste {
+    -fx-padding: 6;
+}
+
+.ord-seitennavigation {
+    -fx-alignment: center;
+}
+
+.ord-ocr-bereich {
+    -fx-background-color: -ord-elfenbein;
+    -fx-border-color: -ord-rahmen;
+    -fx-border-width: 0 0 0 1;
+}
+
+.ord-ocr-kopf {
+    -fx-padding: 0 0 4 0;
+    -fx-border-color: -ord-rahmen;
+    -fx-border-width: 0 0 1 0;
+}
+
+.ord-treffer-info {
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -ord-warnung-text;
+}
+
+.ord-formular {
+    -fx-padding: 10;
+}
+
+/* Startbild */
+.ord-startbild {
+    -fx-background-color: -ord-dunkelgruen;
+}
+
+.ord-startbild-flaeche {
+    -fx-background-color: -ord-creme;
+    -fx-border-color: -ord-archivgruen;
+    -fx-border-width: 1;
+}

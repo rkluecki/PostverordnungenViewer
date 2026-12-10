@@ -36,6 +36,9 @@ import de.kluecki.db.UI.InhaltseinheitenWindow;
 import de.kluecki.db.UI.OrdinataOcrKontrolleDialog;
 import de.kluecki.db.UI.SchreibfehlerAnzeige;
 import de.kluecki.db.UI.SpeicherAusgang;
+import de.kluecki.db.UI.gestaltung.Gestaltung;
+import de.kluecki.db.UI.gestaltung.Meldungsstil;
+import de.kluecki.db.UI.gestaltung.Stilklassen;
 import de.kluecki.db.model.*;
 import de.kluecki.db.print.PrintPdfService;
 import de.kluecki.db.repository.*;
@@ -138,7 +141,6 @@ public class PostverordnungenApp extends Application {
     private Label lblAktuellerInhalt;
     private Label lblForschungsnotiz;
     private Label statusLabel;
-    private Label lblOrdinataJahr;
 
     // Aktuelle fachliche Auswahl (Navigation)
     private String aktuellesGebiet;
@@ -210,73 +212,22 @@ public class PostverordnungenApp extends Application {
 
     private NavigationLevel aktuellesLevel = NavigationLevel.HEFT;
 
-    private static final String STYLE_APP_BACKGROUND = """
-        -fx-background-color: #f7f6ef;
-        """;
+    // ORD-R03: Die frueheren STYLE_*-Konstanten sind durch Style-Klassen in /css/ordinata.css
+    // ersetzt (ord-statusleiste, ord-navigation, ord-navigation-titel, ord-dokumentbereich,
+    // ord-dokumentkopf, ord-werkzeugleiste, ord-ocr-bereich; Menueleiste und Fensterhintergrund global).
 
-    private static final String STYLE_MENU_BAR = """
-        -fx-background-color: #d2e2dc;
-        -fx-border-color: #b8ccc4;
-        -fx-border-width: 0 0 1 0;
-        -fx-padding: 2 6 2 6;
-        """;
+    // ORD-R03: Fachliche Typfarben der HeftEintraege als Style-Klassen (Zellen werden wiederverwendet).
+    private static final List<String> TYP_STILKLASSEN = List.of(
+            "ord-typ-verordnung", "ord-typ-bekanntmachung", "ord-typ-dienstanweisung",
+            "ord-typ-tarif", "ord-typ-kursaenderung");
 
-    private static final String STYLE_STATUS_BAR = """
-        -fx-padding: 6 12 6 12;
-        -fx-background-color: #d2e2dc;
-        -fx-border-color: #b8ccc4;
-        -fx-border-width: 1 0 0 0;
-        """;
-
-    private static final String STYLE_NAVIGATION = """
-        -fx-padding: 10;
-        -fx-background-color: #f1f4ec;
-        -fx-border-color: #becdc3;
-        -fx-border-width: 0 1 0 0;
-        """;
-
-    private static final String STYLE_DOCUMENT_PANE = """
-        -fx-padding: 10;
-        -fx-background-color: #fbfaf5;
-        -fx-border-color: #c7d2c9;
-        -fx-border-width: 1;
-        """;
-
-    private static final String STYLE_DOCUMENT_HEADER = """
-        -fx-padding: 6 8 8 8;
-        -fx-background-color: #fbfaf5;
-        -fx-border-color: #d8ddd3;
-        -fx-border-width: 0 0 1 0;
-        """;
-
-    private static final String STYLE_TOOLBAR = """
-        -fx-padding: 6;
-        -fx-background-color: #edf3ef;
-        -fx-border-color: #c5d4cd;
-        -fx-border-width: 1;
-        """;
-
-    private static final String STYLE_OCR_PANE = """
-        -fx-background-color: #fbfaf5;
-        -fx-border-color: #c7d2c9;
-        -fx-border-width: 0 0 0 1;
-        """;
-
-    private static final String STYLE_NAV_LABEL = """
-        -fx-font-weight: bold;
-        -fx-text-fill: #263b2f;
-        -fx-font-size: 12px;
-        -fx-padding: 2 0 0 0;
-        """;
-
-    private static final String STYLE_NAV_LIST = """
-        -fx-background-color: #ffffff;
-        -fx-border-color: #c5cec6;
-        -fx-border-width: 1;
-        """;
+    private static final List<String> MAPPING_ZEILENKLASSEN =
+            List.of(Stilklassen.ZEILE_FEHLER, Stilklassen.ZEILE_AKTUELL);
 
     @Override
     public void start(Stage stage) {
+        // ORD-R03: zentrales Stylesheet fuer alle Fenster und Dialoge (vor dem ersten Fenster)
+        Gestaltung.installiere();
         installiereFehlerbehandlung();
         installiereLesefehlerAnzeige();
 
@@ -319,18 +270,12 @@ public class PostverordnungenApp extends Application {
 
         StackPane bildFlaeche = new StackPane(splashView);
         bildFlaeche.setAlignment(javafx.geometry.Pos.CENTER);
-        bildFlaeche.setStyle("""
-    -fx-background-color: #f8f5ef;
-    -fx-border-color: #8c9c94;
-    -fx-border-width: 1;
-""");
+        bildFlaeche.getStyleClass().add("ord-startbild-flaeche");
 
         StackPane splashRoot = new StackPane(bildFlaeche);
         splashRoot.setAlignment(javafx.geometry.Pos.CENTER);
         splashRoot.setPadding(new Insets(10));
-        splashRoot.setStyle("""
-    -fx-background-color: #3a4842;
-""");
+        splashRoot.getStyleClass().add("ord-startbild");
 
         Scene splashScene = new Scene(splashRoot, 700, 700);
 
@@ -358,7 +303,6 @@ public class PostverordnungenApp extends Application {
         quelleRepository = new QuelleRepository();
 
         BorderPane root = new BorderPane();
-        root.setStyle(STYLE_APP_BACKGROUND);
 
         root.setTop(createMenuBar());
         root.setBottom(createStatusBar());
@@ -380,25 +324,13 @@ public class PostverordnungenApp extends Application {
         lblBandTitel = new Label("Kein Band gewählt");
 
         lblSeitenmarkierung = new Label("Keine Seitenmarkierung");
-        lblSeitenmarkierung.setStyle("""
-            -fx-padding: 4 0 4 0;
-            -fx-font-style: italic;
-            -fx-text-fill: #444444;
-        """);
+        lblSeitenmarkierung.getStyleClass().add("ord-kontextangabe");
 
         lblAktuellerInhalt = new Label("Kein Inhaltseintrag auf dieser Seite");
-        lblAktuellerInhalt.setStyle("""
-            -fx-padding: 4 0 4 0;
-            -fx-font-style: italic;
-            -fx-text-fill: #444444;
-""");
+        lblAktuellerInhalt.getStyleClass().add("ord-kontextangabe");
 
         lblForschungsnotiz = new Label("");
-        lblForschungsnotiz.setStyle("""
-    -fx-padding: 4 0 4 0;
-    -fx-font-style: italic;
-    -fx-text-fill: #666666;
-""");
+        lblForschungsnotiz.getStyleClass().add("ord-kontextangabe");
 
         // Tabellen
         tblHeftEintraege = createHeftEintraegeTable();
@@ -516,7 +448,7 @@ public class PostverordnungenApp extends Application {
 
     private MenuBar createMenuBar() {
         MenuBar menuBar = new MenuBar();
-        menuBar.setStyle(STYLE_MENU_BAR);
+        // ORD-R03: Gestaltung der Menueleiste global ueber .menu-bar in ordinata.css
 
         Menu menuDatei = new Menu("Datei");
         Menu menuBearbeiten = new Menu("Bearbeiten");
@@ -2100,10 +2032,7 @@ public class PostverordnungenApp extends Application {
         statusLabel.setId("statusLabel");
 
         Label appInfoLabel = new Label(AppInfo.COPYRIGHT_KURZ);
-        appInfoLabel.setStyle("""
-        -fx-text-fill: #405040;
-        -fx-font-size: 11px;
-    """);
+        appInfoLabel.getStyleClass().add("ord-statusleiste-info");
 
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
@@ -2122,7 +2051,7 @@ public class PostverordnungenApp extends Application {
         HBox statusBar = new HBox(10, modusLabel, statusLabel, spacer, appInfoLabel);
         statusBar.setAlignment(Pos.CENTER_LEFT);
 
-        statusBar.setStyle(STYLE_STATUS_BAR);
+        statusBar.getStyleClass().add("ord-statusleiste");
 
         return statusBar;
     }
@@ -2134,11 +2063,8 @@ public class PostverordnungenApp extends Application {
         table.setPrefWidth(320);
         table.setPlaceholder(new Label("Keine HeftEinträge vorhanden"));
 
-        table.setStyle("""
-    -fx-font-size:12px;
-    -fx-selection-bar:#2b579a;
-    -fx-selection-bar-non-focused:#2b579a;
-    """);
+        // ORD-R03: frueherer Inline-Stil (12 px, Auswahl Office-Blau) war durch STYLE_NAV_LIST
+        // ueberschrieben und damit unwirksam (ORD-R01 C2); Auswahlfarben jetzt zentral.
 
         table.setFixedCellSize(45);
 
@@ -2197,33 +2123,23 @@ public class PostverordnungenApp extends Application {
                 if(empty || item == null){
 
                     setText(null);
-                    setStyle("");
+                    Stilklassen.wechsle(this, TYP_STILKLASSEN, null);
 
                     return;
                 }
 
                 setText(item);
 
-                switch(item){
-
-                    case "Verordnung" ->
-                            setStyle("-fx-text-fill: #1f4e79; -fx-font-weight: bold;");
-
-                    case "Bekanntmachung" ->
-                            setStyle("-fx-text-fill: #666666;");
-
-                    case "Dienstanweisung" ->
-                            setStyle("-fx-text-fill: #7a3e00;");
-
-                    case "Tarif" ->
-                            setStyle("-fx-text-fill: #006400;");
-
-                    case "Kursänderung" ->
-                            setStyle("-fx-text-fill: #8b0000;");
-
-                    default ->
-                            setStyle("-fx-text-fill: black;");
-                }
+                // ORD-R03: Typfarben als Style-Klassen (Werte unveraendert in ordinata.css)
+                String typKlasse = switch(item){
+                    case "Verordnung" -> "ord-typ-verordnung";
+                    case "Bekanntmachung" -> "ord-typ-bekanntmachung";
+                    case "Dienstanweisung" -> "ord-typ-dienstanweisung";
+                    case "Tarif" -> "ord-typ-tarif";
+                    case "Kursänderung" -> "ord-typ-kursaenderung";
+                    default -> null;
+                };
+                Stilklassen.wechsle(this, TYP_STILKLASSEN, typKlasse);
             }
         });
 
@@ -2412,16 +2328,16 @@ public class PostverordnungenApp extends Application {
 
     private VBox createNavigationPane() {
         Label lblGebiete = new Label("Gebiete");
-        lblGebiete.setStyle(STYLE_NAV_LABEL);
+        lblGebiete.getStyleClass().add("ord-navigation-titel");
 
         Label lblBaende = new Label("Jahr / Band");
-        lblBaende.setStyle(STYLE_NAV_LABEL);
+        lblBaende.getStyleClass().add("ord-navigation-titel");
 
         Label lblHefte = new Label("Hefte");
-        lblHefte.setStyle(STYLE_NAV_LABEL);
+        lblHefte.getStyleClass().add("ord-navigation-titel");
 
         Label lblHeftEintraege = new Label("HeftEinträge");
-        lblHeftEintraege.setStyle(STYLE_NAV_LABEL);
+        lblHeftEintraege.getStyleClass().add("ord-navigation-titel");
 
         cmbTypFilter = new ComboBox<>();
 
@@ -2434,7 +2350,7 @@ public class PostverordnungenApp extends Application {
         cmbTypFilter.getSelectionModel().selectFirst();
 
         Label lblBetreffe = new Label("Inhalte des HeftEintrags");
-        lblBetreffe.setStyle(STYLE_NAV_LABEL);
+        lblBetreffe.getStyleClass().add("ord-navigation-titel");
 
         btnInhaltseinheiten = new Button("Inhaltseinträge");
         btnInhaltseinheiten.setMaxWidth(Double.MAX_VALUE);
@@ -2475,7 +2391,7 @@ public class PostverordnungenApp extends Application {
         navigation.setPrefWidth(360);
         navigation.setMinWidth(320);
         navigation.setMaxWidth(420);
-        navigation.setStyle(STYLE_NAVIGATION);
+        navigation.getStyleClass().add("ord-navigation");
 
         gebietListView.setPrefHeight(130);
 
@@ -2483,11 +2399,8 @@ public class PostverordnungenApp extends Application {
 
         heftListView.setPrefHeight(100);
 
-        gebietListView.setStyle(STYLE_NAV_LIST);
-        bandTreeView.setStyle(STYLE_NAV_LIST);
-        heftListView.setStyle(STYLE_NAV_LIST);
-        tblHeftEintraege.setStyle(STYLE_NAV_LIST);
-        lstInhalteDetail.setStyle(STYLE_NAV_LIST);
+        // ORD-R03: Listen/Tabellen der Navigation ohne Inline-Stil; Hintergrund (Elfenbein),
+        // Rahmen und Auswahlfarben kommen zentral aus ordinata.css/Modena.
 
         heftListView.setOnMouseClicked(e -> {
 
@@ -2663,7 +2576,7 @@ public class PostverordnungenApp extends Application {
 
     private BorderPane createDocumentPane(VBox imageToolbar, HBox bildNavigation) {
         BorderPane documentPane = new BorderPane();
-        documentPane.setStyle(STYLE_DOCUMENT_PANE);
+        documentPane.getStyleClass().add("ord-dokumentbereich");
 
         VBox documentHeader = createDocumentHeader(imageToolbar);
 
@@ -2699,17 +2612,11 @@ public class PostverordnungenApp extends Application {
         logoView.setPreserveRatio(true);
         logoView.setFitWidth(82);
 
-        lblOrdinataJahr = new Label("© " + java.time.Year.now());
-        lblOrdinataJahr.setStyle("""
-    -fx-font-size: 11px;
-    -fx-text-fill: #6b5a3a;
-""");
-
-        VBox logoBox = new VBox(2, logoView, lblOrdinataJahr);
+        // ORD-R03 (ORD-R01 C8): Copyright nur noch in der Statusleiste (AppInfo.COPYRIGHT_KURZ),
+        // nicht mehr zusaetzlich mit laufendem Jahr im Dokumentkopf.
+        VBox logoBox = new VBox(2, logoView);
         logoBox.setAlignment(javafx.geometry.Pos.CENTER);
-        logoBox.setStyle("""
-            -fx-padding: 0 8 0 16;
-            """);
+        logoBox.getStyleClass().add("ord-dokumentkopf-logo");
         logoBox.setAlignment(javafx.geometry.Pos.TOP_RIGHT);
 
         HBox topRow = new HBox(statusInfoBox, logoBox);
@@ -2721,14 +2628,13 @@ public class PostverordnungenApp extends Application {
                 imageToolbar
         );
 
-        documentHeader.setStyle("""
-        -fx-padding: 8;
-        -fx-background-color: #f8f8f8;
-        -fx-border-color: #d0d0d0;
-        -fx-border-width: 0 0 1 0;
-    """);
+        documentHeader.getStyleClass().add("ord-dokumentkopf");
 
         return documentHeader;
+    }
+
+    private static Separator senkrechterTrenner() {
+        return new Separator(javafx.geometry.Orientation.VERTICAL);
     }
 
     private VBox createImageToolbar() {
@@ -2849,26 +2755,27 @@ public class PostverordnungenApp extends Application {
                 btnFit,
                 btnRotateLeft,
                 btnRotateRight,
-                new Separator(),
+                senkrechterTrenner(),
                 btnStartSeitenmarkierung,
                 btnEndeSeitenmarkierung
         );
 
+        // ORD-R03 (ORD-R01 C3): senkrechte Trenner in den waagerechten Leisten
         HBox row2 = new HBox(
                 5,
                 btnHeftErfassen,
                 btnHeftAendern,
                 btnHeftLoeschen,
-                new Separator(),
+                senkrechterTrenner(),
                 btnHeftEintragErfassen,
                 btnHeftEintragAendern,
-                new Separator(),
+                senkrechterTrenner(),
                 btnHeftEintragDrucken,
                 btnHeftEintragPdf,
-                new Separator(),
+                senkrechterTrenner(),
                 btnHeftDrucken,
                 btnHeftPdf,
-                new Separator(),
+                senkrechterTrenner(),
                 btnInhaltPrint,
                 btnInhaltPdf
         );
@@ -2880,7 +2787,7 @@ public class PostverordnungenApp extends Application {
 
         imageToolbar.setPadding(new Insets(5));
 
-        imageToolbar.setStyle(STYLE_TOOLBAR);
+        imageToolbar.getStyleClass().add(Stilklassen.WERKZEUGLEISTE);
 
         return imageToolbar;
     }
@@ -3033,7 +2940,7 @@ public class PostverordnungenApp extends Application {
                 btnWeiter,
                 btnLetzteSeite
         );
-        bildNavigation.setStyle("-fx-alignment: center;");
+        bildNavigation.getStyleClass().add("ord-seitennavigation");
 
         return bildNavigation;
     }
@@ -3073,10 +2980,7 @@ public class PostverordnungenApp extends Application {
     private VBox createOcrPane() {
 
         Label lblOcrTitel = new Label("OCR-Text zur Seite");
-        lblOcrTitel.setStyle("""
-        -fx-font-weight: bold;
-        -fx-font-size: 13px;
-        """);
+        lblOcrTitel.getStyleClass().add(Stilklassen.FELDTITEL);
 
         Button btnOcrKopieren = new Button("OCR kopieren");
         btnOcrKopieren.setTooltip(new Tooltip("OCR-Text der aktuellen Seite in die Zwischenablage kopieren"));
@@ -3208,31 +3112,18 @@ public class PostverordnungenApp extends Application {
         });
 
         lblOcrInfo = new Label("Keine OCR-Daten geladen");
-        lblOcrInfo.setStyle("""
-        -fx-font-size: 11px;
-        -fx-text-fill: #666666;
-        -fx-font-style: italic;
-        """);
+        // ORD-R03: 11 px auf Mindestgroesse 12 px angehoben (Designhandbuch §3)
+        lblOcrInfo.getStyleClass().addAll(Stilklassen.HINWEIS, Stilklassen.KURSIV);
 
         lblOcrTrefferInfo = new Label("");
-        lblOcrTrefferInfo.setStyle("""
-        -fx-font-size: 12px;
-        -fx-text-fill: #7a5a00;
-        -fx-font-weight: bold;
-        """);
+        lblOcrTrefferInfo.getStyleClass().add("ord-treffer-info");
 
         txtOcrText = new TextArea();
         txtOcrText.setEditable(false);
         txtOcrText.setWrapText(true);
         txtOcrText.setPromptText("Für diese Seite ist noch kein OCR-Text vorhanden.");
 
-        txtOcrText.setStyle("""
-        -fx-font-family: 'Consolas';
-        -fx-font-size: 13px;
-        -fx-control-inner-background: #fffef9;
-        -fx-highlight-fill: #fff2a8;
-        -fx-highlight-text-fill: black;
-        """);
+        txtOcrText.getStyleClass().add(Stilklassen.OCR_TEXT);
 
         Region ocrHeaderFill = new Region();
         HBox.setHgrow(ocrHeaderFill, Priority.ALWAYS);
@@ -3250,11 +3141,7 @@ public class PostverordnungenApp extends Application {
 
         ocrHeader.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
 
-        ocrHeader.setStyle("""
-        -fx-padding: 0 0 4 0;
-        -fx-border-color: #d8ddd3;
-        -fx-border-width: 0 0 1 0;
-        """);
+        ocrHeader.getStyleClass().add("ord-ocr-kopf");
 
         VBox ocrPane = new VBox(6, ocrHeader, lblOcrInfo, lblOcrTrefferInfo, txtOcrText);
         ocrPane.setPadding(new Insets(8));
@@ -3263,7 +3150,7 @@ public class PostverordnungenApp extends Application {
 
         VBox.setVgrow(txtOcrText, Priority.ALWAYS);
 
-        ocrPane.setStyle(STYLE_OCR_PANE);
+        ocrPane.getStyleClass().add("ord-ocr-bereich");
 
         return ocrPane;
     }
@@ -3283,19 +3170,16 @@ public class PostverordnungenApp extends Application {
         dialog.initModality(Modality.APPLICATION_MODAL);
 
         Label lblOriginal = new Label("Original-OCR");
-        lblOriginal.setStyle("-fx-font-weight: bold;");
+        lblOriginal.getStyleClass().add(Stilklassen.FELDTITEL);
 
         TextArea txtOriginal = new TextArea();
         txtOriginal.setEditable(false);
         txtOriginal.setWrapText(true);
         txtOriginal.setText(ocr.getOcrText() != null ? ocr.getOcrText() : "");
-        txtOriginal.setStyle("""
-            -fx-font-family: 'Consolas';
-            -fx-font-size: 13px;
-            """);
+        txtOriginal.getStyleClass().add(Stilklassen.OCR_TEXT);
 
         Label lblKorrigiert = new Label("Korrigierte Fassung");
-        lblKorrigiert.setStyle("-fx-font-weight: bold;");
+        lblKorrigiert.getStyleClass().add(Stilklassen.FELDTITEL);
 
         TextArea txtKorrigiert = new TextArea();
         txtKorrigiert.setWrapText(true);
@@ -3304,10 +3188,7 @@ public class PostverordnungenApp extends Application {
                         ? ocr.getOcrTextKorrigiert()
                         : (ocr.getOcrText() != null ? ocr.getOcrText() : "")
         );
-        txtKorrigiert.setStyle("""
-            -fx-font-family: 'Consolas';
-            -fx-font-size: 13px;
-            """);
+        txtKorrigiert.getStyleClass().add(Stilklassen.OCR_TEXT);
 
         VBox originalBox = new VBox(5, lblOriginal, txtOriginal);
         VBox korrigiertBox = new VBox(5, lblKorrigiert, txtKorrigiert);
@@ -5105,10 +4986,10 @@ public class PostverordnungenApp extends Application {
         }
 
         Label lblTitel = new Label("Seitenmapping für das aktuell gewählte Band");
-        lblTitel.setStyle("-fx-font-size: 14px; -fx-font-weight: bold;");
+        lblTitel.getStyleClass().add(Stilklassen.BEREICHSTITEL);
 
         Label lblHinweis = new Label("Bereit");
-        lblHinweis.setStyle("-fx-text-fill: #444444;");
+        Meldungsstil.setze(lblHinweis, Meldungsstil.Art.NEUTRAL);
 
         ImageView previewImageView = new ImageView();
         previewImageView.setPreserveRatio(true);
@@ -5123,17 +5004,13 @@ public class PostverordnungenApp extends Application {
         previewScrollPane.setPrefHeight(600);
 
         Label lblVorschau = new Label("Vorschau");
-        lblVorschau.setStyle("-fx-font-weight: bold;");
+        lblVorschau.getStyleClass().add(Stilklassen.FELDTITEL);
 
-        Consumer<String> zeigeInfo = text -> {
-            lblHinweis.setText(text);
-            lblHinweis.setStyle("-fx-text-fill: #444444;");
-        };
+        Consumer<String> zeigeInfo = text ->
+                Meldungsstil.zeige(lblHinweis, Meldungsstil.Art.NEUTRAL, text);
 
-        Consumer<String> zeigeFehler = text -> {
-            lblHinweis.setText(text);
-            lblHinweis.setStyle("-fx-text-fill: #b00020; -fx-font-weight: bold;");
-        };
+        Consumer<String> zeigeFehler = text ->
+                Meldungsstil.zeige(lblHinweis, Meldungsstil.Art.FEHLER, text);
 
         Runnable setzeHinweisZurueck = () -> {
             PauseTransition pause = new PauseTransition(Duration.seconds(3));
@@ -5149,7 +5026,7 @@ public class PostverordnungenApp extends Application {
                 super.updateItem(item, empty);
 
                 if (empty || item == null) {
-                    setStyle("");
+                    Stilklassen.wechsle(this, MAPPING_ZEILENKLASSEN, null);
                     return;
                 }
 
@@ -5168,14 +5045,16 @@ public class PostverordnungenApp extends Application {
                     }
                 }
 
+                // ORD-R03: Zustandsklassen statt Inline-Stil; markierte Zeilen bleiben so
+                // auch bei verwaisten bzw. aktuellen Eintraegen als Auswahl erkennbar.
                 if (istVerwaist) {
-                    setStyle("-fx-background-color: #ffd6d6; -fx-text-fill: black;");
+                    Stilklassen.wechsle(this, MAPPING_ZEILENKLASSEN, Stilklassen.ZEILE_FEHLER);
                 }
                 else if (item.getBildIndex() == aktuellerBildIndex1basiert) {
-                    setStyle("-fx-background-color: #fff3b0; -fx-text-fill: black;");
+                    Stilklassen.wechsle(this, MAPPING_ZEILENKLASSEN, Stilklassen.ZEILE_AKTUELL);
                 }
                 else {
-                    setStyle("-fx-text-fill: black;");
+                    Stilklassen.wechsle(this, MAPPING_ZEILENKLASSEN, null);
                 }
             }
         });
@@ -5410,12 +5289,7 @@ public class PostverordnungenApp extends Application {
         Button btnMappingBereinigen = new Button("Mapping bereinigen (empfohlen)");
 
         btnMappingBereinigen.setDefaultButton(true);
-        btnMappingBereinigen.setStyle("""
-              -fx-font-weight: bold;
-              -fx-background-color: #dbeafe;
-              -fx-border-color: #5b9bd5;
-              -fx-border-width: 1.5;
-        """);
+        btnMappingBereinigen.getStyleClass().add(Stilklassen.PRIMAER);
 
         btnMappingBereinigen.setTooltip(
                 new Tooltip("Empfohlene Standardaktion: verwaiste Einträge löschen und BildIndex neu aufbauen")
@@ -5480,23 +5354,14 @@ public class PostverordnungenApp extends Application {
             table.getItems().setAll(neueListe);
             table.refresh();
 
-            lblHinweis.setText(
+            Meldungsstil.zeige(lblHinweis, Meldungsstil.Art.ERFOLG,
                     "Bereinigt: " + geloescht +
                             " gelöscht, " + neuIndex + " neu indexiert"
             );
-            lblHinweis.setStyle("""
-                -fx-text-fill: #0f5132;
-                -fx-font-weight: bold;
-                -fx-background-color: #d1e7dd;
-                -fx-padding: 6 8 6 8;
-                -fx-background-radius: 4;
-            """);
 
             PauseTransition pause = new PauseTransition(Duration.seconds(4));
-            pause.setOnFinished(ev -> {
-                lblHinweis.setText("Bereit");
-                lblHinweis.setStyle("-fx-text-fill: #444444;");
-            });
+            pause.setOnFinished(ev ->
+                    Meldungsstil.zeige(lblHinweis, Meldungsstil.Art.NEUTRAL, "Bereit"));
             pause.play();
         });
 
@@ -5674,7 +5539,7 @@ public class PostverordnungenApp extends Application {
         GridPane grid = new GridPane();
         grid.setHgap(10);
         grid.setVgap(10);
-        grid.setStyle("-fx-padding: 10;");
+        grid.getStyleClass().add(Stilklassen.FORMULAR);
 
         TextField txtNro = new TextField();
         TextField txtTitel = new TextField();
@@ -5839,7 +5704,7 @@ public class PostverordnungenApp extends Application {
         GridPane grid = new GridPane();
         grid.setHgap(10);
         grid.setVgap(10);
-        grid.setStyle("-fx-padding: 10;");
+        grid.getStyleClass().add(Stilklassen.FORMULAR);
 
         TextField txtNro = new TextField(eintrag.getNro());
         TextField txtTitel = new TextField(eintrag.getTitel());
