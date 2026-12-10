@@ -43,6 +43,9 @@ final class ExplorerFenster implements AutoCloseable {
 
     ExplorerFenster(Stage haupt, Node dokument, Node explorer) {
         this.haupt = haupt;
+        menue.getStyleClass().add(de.kluecki.db.UI.gestaltung.Stilklassen.PRIMAER);
+        de.kluecki.db.UI.gestaltung.Symbole.beschrifte(menue,
+                de.kluecki.db.UI.gestaltung.Symbole.Linie.FOLDER_OPEN, "Quellenexplorer");
         this.bildschirme = ignoriert -> {
             if (fenster != null && fenster.isShowing()
                     && Screen.getScreensForRectangle(fenster.getX(), fenster.getY(),

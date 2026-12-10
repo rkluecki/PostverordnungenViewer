@@ -40,6 +40,8 @@ import de.kluecki.db.UI.gestaltung.Gestaltung;
 import de.kluecki.db.UI.gestaltung.Listenzustand;
 import de.kluecki.db.UI.gestaltung.Meldungsstil;
 import de.kluecki.db.UI.gestaltung.Stilklassen;
+import de.kluecki.db.UI.gestaltung.Symbole;
+import de.kluecki.db.UI.gestaltung.Symbole.Linie;
 import de.kluecki.db.model.*;
 import de.kluecki.db.print.PrintPdfService;
 import de.kluecki.db.repository.*;
@@ -148,11 +150,9 @@ public class PostverordnungenApp extends Application {
     private Button btnLetzteSeite;
 
     // Statusanzeige / UI-Labels
-    private Label lblSeitenstand;
+    private Button lblSeitenstand;
     private TextField txtSeiteDirekt;
-    private Label lblBandTitel;
     private Label lblSeitenmarkierung;
-    private Label lblAktuellerInhalt;
     private Label lblForschungsnotiz;
     private Label statusLabel;
 
@@ -324,15 +324,11 @@ public class PostverordnungenApp extends Application {
                 Quellenexplorer.spalte("Seiten", 75, heft -> seitenbereich(heft.getSeiteVon(), heft.getSeiteBis())));
 
         VBox imageToolbar = createImageToolbar();
-        HBox bildNavigation = createImageNavigationBar();
 
-        lblBandTitel = new Label("Kein Band gewählt");
 
         lblSeitenmarkierung = new Label("Keine Seitenmarkierung");
         lblSeitenmarkierung.getStyleClass().add("ord-kontextangabe");
 
-        lblAktuellerInhalt = new Label("Kein Inhaltseintrag auf dieser Seite");
-        lblAktuellerInhalt.getStyleClass().add("ord-kontextangabe");
 
         lblForschungsnotiz = new Label("");
         lblForschungsnotiz.getStyleClass().add("ord-kontextangabe");
@@ -349,7 +345,7 @@ public class PostverordnungenApp extends Application {
         currentImage = new Image(getClass().getResourceAsStream("/images/Ordinata_splash.png"));
         imageScrollPane = createImageViewer();
 
-        BorderPane documentPane = createDocumentPane(imageToolbar, bildNavigation);
+        BorderPane documentPane = createDocumentPane(imageToolbar, createImageNavigationBar());
 
         Quellenexplorer explorer = createNavigationPane(() -> explorerFenster.wechsle(ExplorerFenster.Modus.AUSGEBLENDET));
         explorerFenster = new ExplorerFenster(stage, documentPane, explorer);
@@ -384,6 +380,14 @@ public class PostverordnungenApp extends Application {
                     @Override
                     public void auswahlGeaendert() {
                         aktualisiereAuswahlanzeige();
+                    }
+
+                    @Override
+                    public void aktiviereAnsicht() {
+                        if (dokumentansichten.ansicht() == QuellenAuswahl.Ansicht.OCR) {
+                            dokumentansichten.waehle(QuellenAuswahl.Ansicht.BEIDE);
+                        }
+                        bildFokussieren();
                     }
                 });
         root.setTop(new VBox(menue, createQuellenkopf(explorerFenster.menue())));
@@ -492,7 +496,7 @@ public class PostverordnungenApp extends Application {
         Menu menuBearbeiten = new Menu("Bearbeiten");
         Menu menuAnsicht = new Menu("Ansicht");
         Menu menuStammdaten = new Menu("Stammdaten");
-        Menu menuSuche = new Menu("Suche");
+        Menu menuSuche = new Menu("Suche", Symbole.linie(Linie.SEARCH));
         Menu menuOcr = new Menu("OCR");
 
         // ORD-REST-05a (Nutzerentscheidung 10.12.2026): interne Backupfunktion entfernt, gesperrter
@@ -1752,7 +1756,6 @@ public class PostverordnungenApp extends Application {
 
                 if (gebiet.equals(aktuellesGebiet) && band.equals(aktuellesBand)) {
                     aktuellesBand = null;
-                    lblBandTitel.setText("Kein Band gewählt");
                     aktuelleBildliste.clear();
                     aktuellerBildIndex = -1;
                     currentImage = null;
@@ -2101,7 +2104,7 @@ public class PostverordnungenApp extends Application {
     private TableView<HeftEintrag> createHeftEintraegeTable() {
         TableView<HeftEintrag> table = new TableView<>();
 
-        table.setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);
+        table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
         table.setPrefWidth(320);
         table.setPlaceholder(new Label("Keine HeftEinträge vorhanden"));
 
@@ -2208,7 +2211,11 @@ public class PostverordnungenApp extends Application {
                 }
 
                 setText(item);
-                setTooltip(new Tooltip(item));
+                HeftEintrag zeile = getTableRow().getItem();
+                String details = zeile == null ? "" :
+                        (zeile.getTypBezeichnung() == null ? "" : "\nTyp: " + zeile.getTypBezeichnung())
+                        + (zeile.getDatum() == null ? "" : "\nDatum: " + zeile.getDatum());
+                setTooltip(new Tooltip(item + details));
             }
         });
 
@@ -2233,10 +2240,12 @@ public class PostverordnungenApp extends Application {
         colSeite.setPrefWidth(80);
         colSeite.setSortable(false);
 
-        colNro.setPrefWidth(52);
+        Quellenexplorer.kompakt(colNro, 48);
         colTitel.setPrefWidth(150);
-        colSeite.setPrefWidth(62);
+        Quellenexplorer.kompakt(colSeite, 64);
         table.getColumns().addAll(colNro, colTitel, colSeite, colTyp, colDatum);
+        colTitel.setMinWidth(45);
+        Quellenexplorer.zusatzspalten(table, colTyp, colDatum);
 
         table.setRowFactory(tv -> {
             TableRow<HeftEintrag> row = new TableRow<>();
@@ -2315,7 +2324,7 @@ public class PostverordnungenApp extends Application {
 
 
         btnInhaltseinheiten = new Button("Bearbeiten");
-        btnInhaltseinheiten.setTooltip(new Tooltip("Inhaltseinheiten des Hefteintrags bearbeiten"));
+        Symbole.beschrifte(btnInhaltseinheiten, Linie.PENCIL, "Inhaltseinheiten des Hefteintrags bearbeiten");
         btnInhaltseinheiten.setDisable(true);
 
         btnInhaltseinheiten.setOnAction(e -> {
@@ -2336,19 +2345,25 @@ public class PostverordnungenApp extends Application {
         });
 
         heftListView.setFixedCellSize(28);
-        CheckBox synchronisieren = new CheckBox("Mit Dokumentansicht synchronisieren");
+        CheckBox synchronisieren = synchronisierungSchalter();
         synchronisieren.selectedProperty().bindBidirectional(explorerSynchron);
         Button zumDokument = new Button("Zur Dokumentansicht");
-        zumDokument.setOnAction(e -> {
-            explorerSteuerung.zumDokument();
-            if (dokumentansichten.ansicht() == QuellenAuswahl.Ansicht.OCR) dokumentansichten.waehle(QuellenAuswahl.Ansicht.BEIDE);
-            bildFokussieren();
-        });
+        Symbole.beschrifte(zumDokument, Linie.BOOK_OPEN, "Zur Dokumentansicht");
+        zumDokument.setMinWidth(Region.USE_PREF_SIZE);
+        zumDokument.setOnAction(e -> explorerSteuerung.zumDokument());
         return new Quellenexplorer(heftListView, tblHeftEintraege, lstInhalteDetail,
                 cmbTypFilter, btnInhaltseinheiten, schliessen, synchronisieren, zumDokument);
     }
 
 
+
+    static CheckBox synchronisierungSchalter() {
+        CheckBox schalter = new CheckBox("Synchronisieren");
+        schalter.setTooltip(new Tooltip("Mit Dokumentansicht synchronisieren"));
+        schalter.setAccessibleText(schalter.getTooltip().getText());
+        schalter.setMinWidth(Region.USE_PREF_SIZE);
+        return schalter;
+    }
 
     private HBox createQuellenkopf(MenuButton explorerSchalter) {
         gebietListView.setPromptText("Gebiet wählen");
@@ -2494,11 +2509,10 @@ public class PostverordnungenApp extends Application {
         return true;
     }
 
-    private BorderPane createDocumentPane(VBox imageToolbar, HBox bildNavigation) {
+    private BorderPane createDocumentPane(VBox imageToolbar, ToolBar bildNavigation) {
         BorderPane documentPane = new BorderPane();
         documentPane.getStyleClass().add("ord-dokumentbereich");
 
-        VBox documentHeader = createDocumentHeader(imageToolbar);
 
         VBox ocrPane = createOcrPane();
 
@@ -2508,28 +2522,23 @@ public class PostverordnungenApp extends Application {
         ansichtsschalter = bildUndOcrPane.schalter();
 
         documentPane.setMinSize(0, 0);
-        documentPane.setTop(documentHeader);
+        documentPane.setTop(imageToolbar);
         documentPane.setCenter(bildUndOcrPane);
         documentPane.setBottom(bildNavigation);
         return documentPane;
     }
 
-    private VBox createDocumentHeader(VBox imageToolbar) {
-        ToolBar kontext = new ToolBar(lblBandTitel, lblSeitenmarkierung, lblAktuellerInhalt, lblForschungsnotiz);
-        kontext.getStyleClass().add("ord-kontextleiste");
-        return new VBox(imageToolbar, kontext);
-    }
 
     private static Separator senkrechterTrenner() {
         return new Separator(javafx.geometry.Orientation.VERTICAL);
     }
 
     private VBox createImageToolbar() {
-        Button btnZoomIn = new Button("+");
-        Button btnZoomOut = new Button("-");
+        Button btnZoomIn = Symbole.taste(Linie.ZOOM_IN, "Vergrößern");
+        Button btnZoomOut = Symbole.taste(Linie.ZOOM_OUT, "Verkleinern");
         Button btnFit = new Button("Anpassen");
-        Button btnRotateLeft = new Button("⟲");
-        Button btnRotateRight = new Button("⟳");
+        Button btnRotateLeft = Symbole.taste(Linie.ROTATE_CCW, "Nach links drehen");
+        Button btnRotateRight = Symbole.taste(Linie.ROTATE_CW, "Nach rechts drehen");
 
         btnInhaltPdf = new Button("Inhalt PDF");
         btnInhaltPdf.setTooltip(new Tooltip("Ausgewählten Inhalt als PDF speichern"));
@@ -2547,9 +2556,9 @@ public class PostverordnungenApp extends Application {
         btnHeftLoeschen = new Button("Heft löschen");
         btnHeftLoeschen.setOnAction(e -> heftLoeschen());
 
-        Button btnHeftEintragErfassen = new Button("Heft Eintrag erfassen");
+        Button btnHeftEintragErfassen = new Button("Hefteintrag erfassen");
         btnHeftEintragErfassen.setOnAction(e -> oeffneHeftEintragDialog());
-        btnHeftEintragAendern = new Button("Heft Eintrag ändern");
+        btnHeftEintragAendern = new Button("Hefteintrag ändern");
         btnHeftEintragAendern.setOnAction(e -> heftEintragAendern());
 
         btnHeftDrucken = new Button("Heft drucken");
@@ -2576,6 +2585,7 @@ public class PostverordnungenApp extends Application {
         btnZoomIn.setOnAction(e -> zoome(1.25));
         btnZoomOut.setOnAction(e -> zoome(0.8));
 
+        Symbole.beschrifte(btnFit, Linie.MAXIMIZE, "Dokument anpassen");
         btnFit.setOnAction(e -> {
             fitToWindow = true;
             updateImageView();
@@ -2620,22 +2630,28 @@ public class PostverordnungenApp extends Application {
         btnInhaltPdf.setOnAction(e -> exportSelectedInhaltToPdf());
         btnInhaltPrint.setOnAction(e -> printSelectedInhalt());
 
+        btnHeftErfassen.setGraphic(Symbole.linie(Linie.PLUS));
+        btnHeftEintragErfassen.setGraphic(Symbole.linie(Linie.PLUS));
+        btnHeftAendern.setGraphic(Symbole.linie(Linie.PENCIL));
+        btnHeftEintragAendern.setGraphic(Symbole.linie(Linie.PENCIL));
+        btnHeftLoeschen.setGraphic(Symbole.linie(Linie.TRASH_2));
         ToolBar werkzeuge = new ToolBar(btnZoomIn, btnZoomOut, btnFit,
                 senkrechterTrenner(), btnRotateLeft, btnRotateRight, senkrechterTrenner(),
-                aktionsgruppe("Markieren", btnStartSeitenmarkierung, btnEndeSeitenmarkierung),
-                aktionsgruppe("Heft", btnHeftErfassen, btnHeftAendern, btnHeftLoeschen, btnHeftDrucken, btnHeftPdf),
-                aktionsgruppe("Hefteintrag", btnHeftEintragErfassen, btnHeftEintragAendern,
+                aktionsgruppe("Markieren", Linie.BOOKMARK, btnStartSeitenmarkierung, btnEndeSeitenmarkierung),
+                aktionsgruppe("Heft", Linie.BOOK_OPEN, btnHeftErfassen, btnHeftAendern, btnHeftLoeschen, btnHeftDrucken, btnHeftPdf),
+                aktionsgruppe("Hefteintrag", Linie.ALIGN_LEFT, btnHeftEintragErfassen, btnHeftEintragAendern,
                         btnHeftEintragDrucken, btnHeftEintragPdf),
-                aktionsgruppe("Inhalt", btnInhaltPrint, btnInhaltPdf));
+                aktionsgruppe("Inhalt", Linie.ALIGN_LEFT, btnInhaltPrint, btnInhaltPdf));
         werkzeuge.getStyleClass().add(Stilklassen.WERKZEUGLEISTE);
         return new VBox(werkzeuge);
     }
 
-    private static MenuButton aktionsgruppe(String titel, Button... aktionen) {
-        MenuButton gruppe = new MenuButton(titel);
+    private static MenuButton aktionsgruppe(String titel, Linie symbol, Button... aktionen) {
+        MenuButton gruppe = new MenuButton(titel, Symbole.linie(symbol));
         for (Button aktion : aktionen) {
             MenuItem eintrag = new MenuItem();
             eintrag.textProperty().bind(aktion.textProperty());
+            eintrag.setGraphic(aktion.getGraphic());
             eintrag.disableProperty().bind(aktion.disableProperty());
             eintrag.setOnAction(e -> aktion.fire());
             gruppe.getItems().add(eintrag);
@@ -2698,13 +2714,15 @@ public class PostverordnungenApp extends Application {
         }
     }
 
-    private HBox createImageNavigationBar() {
-        btnErsteSeite = new Button("⏮");
-        btnZurueck = new Button("← Zurück");
-        btnWeiter = new Button("Weiter →");
-        btnLetzteSeite = new Button("⏭");
+    private ToolBar createImageNavigationBar() {
+        btnErsteSeite = Symbole.taste(Linie.CHEVRONS_LEFT, "Erste Seite im Bereich");
+        btnZurueck = Symbole.taste(Linie.CHEVRON_LEFT, "Vorherige Seite");
+        btnWeiter = Symbole.taste(Linie.CHEVRON_RIGHT, "Nächste Seite");
+        btnLetzteSeite = Symbole.taste(Linie.CHEVRONS_RIGHT, "Letzte Seite im Bereich");
 
-        lblSeitenstand = new Label("0 / 0");
+        lblSeitenstand = new Button("0 / 0");
+        lblSeitenstand.getStyleClass().add("ord-seitenfeld");
+        lblSeitenstand.setMinWidth(Region.USE_PREF_SIZE);
         lblSeitenstand.setTooltip(new Tooltip("Klicken, um eine logische Seite einzugeben"));
 
         txtSeiteDirekt = new TextField();
@@ -2712,7 +2730,7 @@ public class PostverordnungenApp extends Application {
         txtSeiteDirekt.setVisible(false);
         txtSeiteDirekt.setManaged(false);
 
-        lblSeitenstand.setOnMouseClicked(e -> {
+        lblSeitenstand.setOnAction(e -> {
             if (aktuelleBildliste.isEmpty()) return;
 
             txtSeiteDirekt.setText(angezeigteLogischeSeite);
@@ -2761,15 +2779,34 @@ public class PostverordnungenApp extends Application {
         btnErsteSeite.setOnAction(e -> springeImBereich(Integer.MIN_VALUE));
         btnLetzteSeite.setOnAction(e -> springeImBereich(Integer.MAX_VALUE));
 
-        HBox bildNavigation = new HBox(6, btnErsteSeite, minusZehn, minusFuenf, btnZurueck,
-                lblSeitenstand, txtSeiteDirekt, btnWeiter, plusFuenf, plusZehn, btnLetzteSeite);
+        bindeNavigationshinweis(lblSeitenmarkierung, Linie.BOOKMARK);
+        bindeNavigationshinweis(lblForschungsnotiz, Linie.NOTEBOOK_PEN);
+        for (Button taste : List.of(btnErsteSeite, minusZehn, minusFuenf, btnZurueck, btnWeiter,
+                plusFuenf, plusZehn, btnLetzteSeite)) taste.getStyleClass().add(Stilklassen.PRIMAER);
+        ToolBar bildNavigation = new ToolBar(btnErsteSeite, minusZehn, minusFuenf, btnZurueck,
+                lblSeitenstand, txtSeiteDirekt, btnWeiter, plusFuenf, plusZehn, btnLetzteSeite,
+                lblSeitenmarkierung, lblForschungsnotiz);
         bildNavigation.getStyleClass().add("ord-seitennavigation");
         return bildNavigation;
     }
 
+    private static void bindeNavigationshinweis(Label label, Linie symbol) {
+        label.setGraphic(Symbole.linie(symbol));
+        label.setMaxWidth(240);
+        label.setMinWidth(Region.USE_PREF_SIZE);
+        label.visibleProperty().bind(label.textProperty().isNotEmpty());
+        label.managedProperty().bind(label.visibleProperty());
+        Tooltip tooltip = new Tooltip();
+        tooltip.textProperty().bind(label.textProperty());
+        label.setTooltip(tooltip);
+        label.accessibleTextProperty().bind(label.textProperty());
+    }
+
     private Button sprungTaste(int schritt) {
         Button taste = new Button((schritt < 0 ? "−" : "+") + Math.abs(schritt));
-        taste.setAccessibleText(Math.abs(schritt) + (schritt < 0 ? " Seiten zurück" : " Seiten vor"));
+        String beschreibung = Math.abs(schritt) + (schritt < 0 ? " Seiten zurück" : " Seiten vor");
+        taste.setAccessibleText(beschreibung);
+        taste.setTooltip(new Tooltip(beschreibung));
         taste.setOnAction(e -> springeImBereich(schritt));
         (schritt < 0 ? spruengeZurueck : spruengeWeiter).add(taste);
         return taste;
@@ -2914,8 +2951,8 @@ public class PostverordnungenApp extends Application {
         btnOcrKorrigieren.setTooltip(new Tooltip("Korrigierte OCR-Fassung der aktuellen Seite bearbeiten"));
         btnOcrKorrigieren.setDisable(istGesperrt(Schreibeinstieg.OCR_KORREKTUR_SPEICHERN));
 
-        btnOcrTrefferZurueck = new Button("←");
-        btnOcrTrefferWeiter = new Button("→");
+        btnOcrTrefferZurueck = Symbole.taste(Linie.CHEVRON_LEFT, "Vorheriger OCR-Treffer");
+        btnOcrTrefferWeiter = Symbole.taste(Linie.CHEVRON_RIGHT, "Nächster OCR-Treffer");
 
         btnOcrTrefferZurueck.setMinWidth(34);
         btnOcrTrefferWeiter.setMinWidth(34);
@@ -2972,19 +3009,33 @@ public class PostverordnungenApp extends Application {
         txtOcrText.getStyleClass().add(Stilklassen.OCR_TEXT);
 
 
-        ToolBar ocrHeader = new ToolBar(
-                btnOcrKopieren,
-                btnOcrImportieren,
-                btnOcrKorrigieren,
-                btnOcrTrefferZurueck,
-                btnOcrTrefferWeiter
-        );
+        Symbole.beschrifte(btnOcrKopieren, Linie.COPY, "OCR kopieren");
+        Symbole.beschrifte(btnOcrImportieren, Linie.UPLOAD, "OCR importieren");
+        Symbole.beschrifte(btnOcrKorrigieren, Linie.PENCIL, "Korrigierte Fassung bearbeiten");
+        return gestalteOcrPane(lblOcrTitel, lblOcrInfo, lblOcrTrefferInfo, txtOcrText,
+                btnOcrTrefferZurueck, btnOcrTrefferWeiter, btnOcrKopieren, btnOcrImportieren, btnOcrKorrigieren);
+    }
 
+    static VBox gestalteOcrPane(Label lblOcrTitel, Label lblOcrInfo, Label lblOcrTrefferInfo,
+                              TextArea txtOcrText, Button btnOcrTrefferZurueck, Button btnOcrTrefferWeiter,
+                              Button... ocrAktionen) {
+        lblOcrTitel.setGraphic(Symbole.linie(Linie.ALIGN_LEFT));
+        lblOcrTitel.getStyleClass().add("ord-helles-symbol");
+        lblOcrTitel.setMinWidth(Region.USE_PREF_SIZE);
+        lblOcrTrefferInfo.setMaxWidth(Double.MAX_VALUE);
+        Tooltip trefferhinweis = new Tooltip();
+        trefferhinweis.textProperty().bind(lblOcrTrefferInfo.textProperty());
+        lblOcrTrefferInfo.setTooltip(trefferhinweis);
+        lblOcrTrefferInfo.setMinWidth(0);
+        Region abstand = new Region();
+        HBox.setHgrow(abstand, Priority.ALWAYS);
+        ToolBar ocrKopf = new ToolBar(lblOcrTitel, abstand, lblOcrTrefferInfo,
+                btnOcrTrefferZurueck, btnOcrTrefferWeiter);
+        ocrKopf.getStyleClass().add("ord-ocr-kopf");
 
-
-        ocrHeader.getStyleClass().add("ord-ocr-kopf");
-
-        VBox ocrPane = new VBox(6, lblOcrTitel, lblOcrInfo, lblOcrTrefferInfo, txtOcrText, ocrHeader);
+        ToolBar aktionen = new ToolBar(ocrAktionen);
+        aktionen.getStyleClass().add("ord-ocr-aktionen");
+        VBox ocrPane = new VBox(4, ocrKopf, lblOcrInfo, txtOcrText, aktionen);
         ocrPane.setPadding(new Insets(8));
         ocrPane.setPrefWidth(560);
 
@@ -3047,6 +3098,7 @@ public class PostverordnungenApp extends Application {
         VBox.setVgrow(txtKorrigiert, Priority.ALWAYS);
         VBox.setVgrow(textBereich, Priority.ALWAYS);
         Button btnSpeichern = new Button("Speichern");
+        Symbole.beschrifte(btnSpeichern, Linie.SAVE, "Speichern");
         Button btnAbbrechen = new Button("Abbrechen");
 
         btnSpeichern.setOnAction(e -> {
@@ -3196,8 +3248,6 @@ public class PostverordnungenApp extends Application {
         aktuellerBildIndex = -1;
         currentImage = null;
         imageView.setImage(null);
-        lblBandTitel.setText("Kein Band gewählt");
-        lblAktuellerInhalt.setText("Kein Inhaltseintrag auf dieser Seite");
         lblForschungsnotiz.setText("");
         updateNavigationState();
 
@@ -3229,7 +3279,6 @@ public class PostverordnungenApp extends Application {
         Listenzustand.setze(heftListView, Listenzustand.laedt("Band wird geladen …"));
         String bandTitel = gebiet + " - " + eintrag.getJahr()
                 + (eintrag.istUnterband() ? " - " + eintrag.getTitel() : "");
-        lblBandTitel.setText(bandTitel);
 
         if (navigationSynchron) {
             gebietsLader.verwerfe();
@@ -3259,7 +3308,6 @@ public class PostverordnungenApp extends Application {
     private void setzeBandAnzeige(BandNavigationEintrag eintrag, String anzeige, BandVorschau vorschau) {
         aktuellerBandNavigationEintrag = eintrag;
         aktuellesBand = eintrag.getAnzeigeText();
-        lblAktuellerInhalt.setText("Kein HeftEintrag ausgewählt");
         int bandId = eintrag.getQuelleId();
         List<Heft> hefte = vorschau.hefte();
         Listenzustand.setze(heftListView, Listenzustand.leer("Keine Hefte vorhanden."));
@@ -3374,7 +3422,6 @@ public class PostverordnungenApp extends Application {
         HeftEintrag eintrag = tblHeftEintraege.getSelectionModel().getSelectedItem();
         String notiz = eintrag == null ? null : eintrag.getForschungsnotiz();
         lblForschungsnotiz.setText(notiz == null || notiz.isBlank() ? "" : "Notiz: " + notiz);
-        lblAktuellerInhalt.setText(eintrag == null ? "Kein Hefteintrag ausgewählt" : "Hefteintrag: " + eintrag.getTitel());
         aktualisiereKontextpfad();
         setzeNavigationsgrenzen();
         updateOutputButtons();
@@ -3665,7 +3712,6 @@ public class PostverordnungenApp extends Application {
         imageView.setImage(currentImage);
         updateImageView();
         updateNavigationState(logischeSeite);
-        updateInhaltAnzeige(aktuellerBildIndex + 1);
     }
 
     private void leereOcrAnzeige() {
@@ -5161,40 +5207,6 @@ public class PostverordnungenApp extends Application {
         });
     }
 
-    private void updateInhaltAnzeige(String text) {
-        lblAktuellerInhalt.setText(text);
-    }
-
-    private void updateInhaltAnzeige(int aktuelleSeite) {
-
-        HeftEintrag eintrag =
-                tblHeftEintraege.getSelectionModel().getSelectedItem();
-
-        if (eintrag != null) {
-
-            String seiten;
-
-            if (eintrag.getSeiteBis() == null || eintrag.getSeiteVon() == eintrag.getSeiteBis()) {
-                seiten = "S. " + eintrag.getSeiteVon();
-            } else {
-                seiten = "S. " + eintrag.getSeiteVon() + "-" + eintrag.getSeiteBis();
-            }
-
-            String typText =
-                    eintrag.getTypBezeichnung() != null
-                            ? eintrag.getTypBezeichnung()
-                            : "Eintrag";
-
-            lblAktuellerInhalt.setText(
-                    typText + ": " + eintrag.getTitel() + " (" + seiten + ")"
-            );
-
-        } else {
-
-            lblAktuellerInhalt.setText("Kein HeftEintrag ausgewählt");
-
-        }
-    }
 
     private void updateStatusLabel(int anzahlQuellen) {
         if (statusLabel != null) {
@@ -5921,7 +5933,6 @@ public class PostverordnungenApp extends Application {
             lstInhalteDetail.getSelectionModel().clearSelection();
 
             lblForschungsnotiz.setText("");
-            lblAktuellerInhalt.setText("Kein HeftEintrag ausgewählt");
 
             markierteStartSeite = null;
             markierteEndeSeite = null;

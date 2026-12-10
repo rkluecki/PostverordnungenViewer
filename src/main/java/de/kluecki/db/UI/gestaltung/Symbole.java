@@ -29,6 +29,66 @@ public final class Symbole {
         }
     }
 
+    /** Kuratierte Lucide-Symbole. Geometrie und Lizenz liegen als lokale JAR-Ressourcen vor. */
+    public enum Linie {
+        FOLDER_OPEN, SEARCH, PENCIL, SAVE, TRASH_2, ZOOM_IN, ZOOM_OUT, MAXIMIZE, ROTATE_CW,
+        ROTATE_CCW, REFRESH_CW, BOOK_OPEN, COLUMNS_2, ALIGN_LEFT, FILTER, SETTINGS, BOOKMARK,
+        NOTEBOOK_PEN, PLUS, X, CHEVRON_LEFT, CHEVRON_RIGHT, CHEVRONS_LEFT, CHEVRONS_RIGHT, COPY, UPLOAD;
+
+        public String bezeichnung() {
+            return name().toLowerCase(java.util.Locale.ROOT).replace('_', '-');
+        }
+    }
+
+    private static final class Lucide {
+        private static final java.util.Properties PFADE = lade();
+
+        private static java.util.Properties lade() {
+            try (var eingabe = Symbole.class.getResourceAsStream("/lucide/pfade.properties")) {
+                var pfade = new java.util.Properties();
+                pfade.load(java.util.Objects.requireNonNull(eingabe, "Lucide-Pfade fehlen"));
+                return pfade;
+            } catch (java.io.IOException fehler) {
+                throw new java.io.UncheckedIOException(fehler);
+            }
+        }
+    }
+
+    /** 24er-Lucide-Zeichenfläche im 16-Pixel-Raster, mit skalierter Strichstärke. */
+    public static Region linie(Linie symbol) {
+        String teile = java.util.Objects.requireNonNull(Lucide.PFADE.getProperty(symbol.bezeichnung()),
+                symbol.bezeichnung());
+        var zeichenflaeche = new javafx.scene.shape.Rectangle(24, 24, javafx.scene.paint.Color.TRANSPARENT);
+        var gruppe = new javafx.scene.Group(zeichenflaeche);
+        for (String teil : teile.split("\\|")) {
+            var pfad = new javafx.scene.shape.SVGPath();
+            pfad.setContent(teil);
+            pfad.getStyleClass().add("ord-lucide-strich");
+            gruppe.getChildren().add(pfad);
+        }
+        double faktor = 16.0 / 24;
+        gruppe.getTransforms().add(new javafx.scene.transform.Scale(faktor, faktor));
+        var symbolflaeche = new javafx.scene.layout.StackPane(new javafx.scene.Group(gruppe));
+        symbolflaeche.setMinSize(16, 16);
+        symbolflaeche.setPrefSize(16, 16);
+        symbolflaeche.setMaxSize(16, 16);
+        symbolflaeche.setMouseTransparent(true);
+        return symbolflaeche;
+    }
+
+    /** Ein Symbol mit der Beschriftung koppeln, auch wenn nur das Symbol sichtbar ist. */
+    public static void beschrifte(javafx.scene.control.Labeled taste, Linie symbol, String beschreibung) {
+        taste.setGraphic(linie(symbol));
+        taste.setTooltip(new javafx.scene.control.Tooltip(beschreibung));
+        taste.setAccessibleText(beschreibung);
+    }
+
+    public static javafx.scene.control.Button taste(Linie symbol, String beschreibung) {
+        var taste = new javafx.scene.control.Button();
+        beschrifte(taste, symbol, beschreibung);
+        return taste;
+    }
+
     private Symbole() {
     }
 

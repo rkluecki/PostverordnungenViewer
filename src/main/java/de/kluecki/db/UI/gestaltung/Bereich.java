@@ -17,7 +17,7 @@ public class Bereich extends VBox {
     private final Label titel = new Label();
     private final Label anzahl = new Label();
     private final Region fueller = new Region();
-    private final HBox rechts = new HBox(6);
+    private final HBox rechts = new HBox(8);
 
     public Bereich(String titelText, Node inhalt) {
         getStyleClass().add("ord-bereich");
@@ -71,6 +71,20 @@ public class Bereich extends VBox {
     /** Elemente am rechten Rand des Kopfbands (z. B. Filter- oder Menueschaltflaeche). */
     public void kopfRechts(Node... elemente) {
         rechts.getChildren().setAll(elemente);
+    }
+
+    public void kopfMitUeberlauf(Node... elemente) {
+        titel.setMinWidth(USE_PREF_SIZE);
+        kopf.getChildren().remove(fueller);
+        var abstand = new Region();
+        HBox.setHgrow(abstand, Priority.ALWAYS);
+        var werkzeuge = new javafx.scene.control.ToolBar(abstand);
+        werkzeuge.getItems().addAll(elemente);
+        werkzeuge.getStyleClass().add("ord-kopfaktionen");
+        HBox.setHgrow(werkzeuge, Priority.ALWAYS);
+        HBox.setHgrow(rechts, Priority.ALWAYS);
+        rechts.setMinWidth(0);
+        rechts.getChildren().setAll(werkzeuge);
     }
 
     public HBox getKopf() {

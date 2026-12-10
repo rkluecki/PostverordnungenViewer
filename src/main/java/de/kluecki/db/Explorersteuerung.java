@@ -43,6 +43,8 @@ final class Explorersteuerung implements AutoCloseable {
 
         /** Kontextpfad, Navigationsgrenzen und Ausgabeaktionen nachführen. */
         void auswahlGeaendert();
+
+        void aktiviereAnsicht();
     }
 
     record Ausgaben(boolean heft, boolean heftEintrag, boolean inhalt) {
@@ -160,6 +162,12 @@ final class Explorersteuerung implements AutoCloseable {
 
         bestaetigeBeiKlick(eintraege, QuellenAuswahl.Ebene.HEFTEINTRAG);
         bestaetigeBeiKlick(inhalte, QuellenAuswahl.Ebene.INHALT);
+        navigiereBeiDoppelklick(hefte, QuellenAuswahl.Ebene.HEFT,
+                heft -> QuellenAuswahl.Bereich.aus(heft.getSeiteVon(), heft.getSeiteBis()));
+        navigiereBeiDoppelklick(eintraege, QuellenAuswahl.Ebene.HEFTEINTRAG,
+                eintrag -> QuellenAuswahl.Bereich.aus(eintrag.getSeiteVon(), eintrag.getSeiteBis()));
+        navigiereBeiDoppelklick(inhalte, QuellenAuswahl.Ebene.INHALT,
+                inhalt -> QuellenAuswahl.Bereich.aus(inhalt.getSeiteVon(), inhalt.getSeiteBis()));
     }
 
     private QuellenAuswahl.Ursprung ursprung(boolean suche) {
@@ -205,6 +213,34 @@ final class Explorersteuerung implements AutoCloseable {
                  knoten = knoten.getParent()) {
                 if (knoten instanceof TableRow<?> zeile) {
                     if (!zeile.isEmpty() && zeile.isSelected()) auswahl.bestaetige(ebene);
+                    return;
+                }
+            }
+        });
+    }
+
+    /** Ausdrücklicher Sprung auf der angeklickten Ebene, auch bei entkoppelter Dokumentansicht. */
+    private <T> void navigiereBeiDoppelklick(TableView<T> tabelle, QuellenAuswahl.Ebene ebene,
+                                           java.util.function.Function<T, QuellenAuswahl.Bereich> seitenbereich) {
+        tabelle.addEventFilter(MouseEvent.MOUSE_CLICKED, e -> {
+            if (geschlossen || vorgang != Vorgang.NUTZER || e.getButton() != MouseButton.PRIMARY
+                    || e.getClickCount() != 2 || !e.isStillSincePress()
+                    || e.isControlDown() || e.isShiftDown() || e.isAltDown() || e.isMetaDown()) return;
+            T gewaehlt = tabelle.getSelectionModel().getSelectedItem();
+            if (gewaehlt == null) return;
+            for (Node knoten = e.getPickResult().getIntersectedNode(); knoten != null && knoten != tabelle;
+                 knoten = knoten.getParent()) {
+                if (knoten instanceof TableRow<?> zeile) {
+                    if (zeile.getTableView() == tabelle && zeile.getItem() == gewaehlt) {
+                        var bereich = seitenbereich.apply(gewaehlt);
+                        if (bereich == null || bereich.von() > dokument.seitenzahl()) return;
+                        if (ebene == QuellenAuswahl.Ebene.HEFT) eintraege.getSelectionModel().clearSelection();
+                        if (ebene != QuellenAuswahl.Ebene.INHALT) inhalte.getSelectionModel().clearSelection();
+                        springeZurAuswahl(ebene, bereich);
+                        dokument.auswahlGeaendert();
+                        dokument.aktiviereAnsicht();
+                        e.consume();
+                    }
                     return;
                 }
             }
@@ -427,32 +463,30 @@ final class Explorersteuerung implements AutoCloseable {
 
     /** „Zur Dokumentansicht“: ausdrücklicher Sprung zur gewählten tiefsten Ebene. */
     void zumDokument() {
-        auswahl.begrenze(QuellenAuswahl.Ebene.HEFT, null);
-        int seite = ausgewaehlterSeitenanfang();
-        if (seite > 0) springeZuSeite(seite);
+        var inhalt = inhalte.getSelectionModel().getSelectedItem();
+        var eintrag = eintraege.getSelectionModel().getSelectedItem();
+        var heft = hefte.getSelectionModel().getSelectedItem();
+        if (inhalt != null && inhalt.getSeiteVon() != null && inhalt.getSeiteVon() > 0) {
+            springeZurAuswahl(QuellenAuswahl.Ebene.INHALT,
+                    QuellenAuswahl.Bereich.aus(inhalt.getSeiteVon(), inhalt.getSeiteBis()));
+        } else if (eintrag != null && eintrag.getSeiteVon() > 0) {
+            springeZurAuswahl(QuellenAuswahl.Ebene.HEFTEINTRAG,
+                    QuellenAuswahl.Bereich.aus(eintrag.getSeiteVon(), eintrag.getSeiteBis()));
+        } else if (heft != null) {
+            springeZurAuswahl(QuellenAuswahl.Ebene.HEFT,
+                    QuellenAuswahl.Bereich.aus(heft.getSeiteVon(), heft.getSeiteBis()));
+        } else {
+            auswahl.begrenze(QuellenAuswahl.Ebene.HEFT, null);
+        }
         dokument.auswahlGeaendert();
+        dokument.aktiviereAnsicht();
     }
 
-    private int ausgewaehlterSeitenanfang() {
-        var inhalt = inhalte.getSelectionModel().getSelectedItem();
-        if (inhalt != null && inhalt.getSeiteVon() != null && inhalt.getSeiteVon() > 0) {
-            auswahl.begrenze(QuellenAuswahl.Ebene.INHALT,
-                    QuellenAuswahl.Bereich.aus(inhalt.getSeiteVon(), inhalt.getSeiteBis()));
-            auswahl.bestaetige(QuellenAuswahl.Ebene.INHALT);
-            return inhalt.getSeiteVon();
-        }
-        var eintrag = eintraege.getSelectionModel().getSelectedItem();
-        if (eintrag != null && eintrag.getSeiteVon() > 0) {
-            auswahl.begrenze(QuellenAuswahl.Ebene.HEFTEINTRAG,
-                    QuellenAuswahl.Bereich.aus(eintrag.getSeiteVon(), eintrag.getSeiteBis()));
-            auswahl.bestaetige(QuellenAuswahl.Ebene.HEFTEINTRAG);
-            return eintrag.getSeiteVon();
-        }
-        var heft = hefte.getSelectionModel().getSelectedItem();
-        if (heft == null) return 0;
-        auswahl.bestaetige(QuellenAuswahl.Ebene.HEFT);
-        auswahl.begrenze(QuellenAuswahl.Ebene.HEFT, QuellenAuswahl.Bereich.aus(heft.getSeiteVon(), heft.getSeiteBis()));
-        return heft.getSeiteVon();
+    private void springeZurAuswahl(QuellenAuswahl.Ebene ebene, QuellenAuswahl.Bereich bereich) {
+        auswahl.begrenze(QuellenAuswahl.Ebene.HEFT, null);
+        auswahl.begrenze(ebene, bereich);
+        auswahl.bestaetige(ebene);
+        if (bereich != null) springeZuSeite(bereich.von());
     }
 
     /** Suchtreffer: Heft wählen und den Hefteintrag nach dem Laden auswählen. */

@@ -42,6 +42,9 @@ class ExplorersteuerungFxTest {
     private ComboBox<String> typfilter;
     private Explorersteuerung steuerung;
     private int seite;
+    private int seitenspruenge;
+    private int aktivierungen;
+    private javafx.scene.layout.HBox explorerInhalt;
     private List<HeftEintrag> eintragsbestand;
     private final java.util.concurrent.atomic.AtomicReference<Runnable> vorRueckgabe =
             new java.util.concurrent.atomic.AtomicReference<>();
@@ -104,15 +107,21 @@ class ExplorersteuerungFxTest {
 
                         @Override
                         public void zeigeSeite(int ziel) {
+                            seitenspruenge++;
                             blaettern(ziel);
                         }
 
                         @Override
                         public void auswahlGeaendert() {
                         }
+
+                        @Override
+                        public void aktiviereAnsicht() {
+                            aktivierungen++;
+                        }
                     });
             // wie im Hauptfenster: Controls in einer Szene mit Skins
-            var wurzel = new javafx.scene.layout.HBox(hefte, eintraege, inhalte, typfilter);
+            var wurzel = explorerInhalt = new javafx.scene.layout.HBox(hefte, eintraege, inhalte, typfilter);
             new javafx.scene.Scene(wurzel, 900, 400);
             wurzel.applyCss();
             wurzel.layout();
@@ -323,7 +332,10 @@ class ExplorersteuerungFxTest {
                     .filter(knoten -> knoten instanceof javafx.scene.control.TableRow<?> r
                             && r.getItem() == inhalte.getSelectionModel().getSelectedItem())
                     .findFirst().orElseThrow();
-            var pick = new javafx.scene.input.PickResult(zeile, 5, 5);
+            var zelle = zeile.lookup(".table-cell");
+        assertNotNull(zelle);
+        var position = zelle.localToScene(5, 5);
+        var pick = new javafx.scene.input.PickResult(zelle, position.getX(), position.getY());
             zeile.fireEvent(new javafx.scene.input.MouseEvent(javafx.scene.input.MouseEvent.MOUSE_PRESSED,
                     5, 5, 5, 5, javafx.scene.input.MouseButton.PRIMARY, 1,
                     false, false, false, false, true, false, false, false, false, true, pick));
@@ -332,6 +344,102 @@ class ExplorersteuerungFxTest {
             assertEquals(101, auswahl.inhalt());
             assertEquals(List.of("Heft 1", "Verordnung A", "I1"), steuerung.kontextteile());
         });
+    }
+
+    @Test
+    void doppelklickSpringtAufAllenEbenenAuchBeiBereitsGewaehlt() throws Throwable {
+        waehleHeftUndWarte();
+        aufFx(() -> pruefeDoppelklick(hefte, 6, 1, new QuellenAuswahl.Bereich(1, 20)));
+        aufFx(() -> waehle(eintraege, 11));
+        warteBis(() -> !steuerung.laedt());
+        aufFx(() -> pruefeDoppelklick(eintraege, 4, 2, new QuellenAuswahl.Bereich(2, 5)));
+        aufFx(() -> {
+            waehle(inhalte, 102);
+            pruefeDoppelklick(inhalte, 4, 3, new QuellenAuswahl.Bereich(3, 5));
+        });
+    }
+
+    @Test
+    void eigenstaendigerExplorerSpringtExplizitAuchOhneSynchronisierung() throws Throwable {
+        waehleHeftUndWarte();
+        aufFx(() -> {
+            synchron.set(false);
+            waehle(eintraege, 11);
+        });
+        warteBis(() -> !steuerung.laedt());
+        aufFx(() -> {
+            var haupt = new javafx.stage.Stage();
+            explorerInhalt.getScene().setRoot(new javafx.scene.layout.StackPane());
+            try (var fenster = new ExplorerFenster(haupt, new javafx.scene.layout.Region(), explorerInhalt)) {
+                fenster.wechsle(ExplorerFenster.Modus.FENSTER);
+                int aktivVorher = aktivierungen;
+                waehle(inhalte, 102);
+                pruefeDoppelklick(inhalte, 18, 3, new QuellenAuswahl.Bereich(3, 5));
+                pruefeDoppelklick(eintraege, 18, 2, new QuellenAuswahl.Bereich(2, 5));
+                assertNull(auswahl.inhalt(), "Der Sprung zum Hefteintrag löst seine Unterauswahl");
+                pruefeDoppelklick(hefte, 18, 1, new QuellenAuswahl.Bereich(1, 20));
+                assertNull(auswahl.heftEintrag(), "Erneuter Heftklick kehrt zur Heftebene zurück");
+                assertEquals(aktivVorher + 3, aktivierungen);
+                assertFalse(synchron.get());
+            } finally {
+                haupt.close();
+            }
+        });
+    }
+
+    @Test
+    void ersterKlickAufNeueZeileUndDoppelklickLoesenZusammenNurEinenSprungAus() throws Throwable {
+        waehleHeftUndWarte();
+        aufFx(() -> {
+            typfilter.getSelectionModel().select("Verordnung");
+            var eintrag = eintraege.getItems().get(1);
+            var zeile = zeileFuer(eintraege, eintrag);
+            int vorher = seitenspruenge;
+            klicke(zeile, 1);
+            assertEquals(5, seite);
+            klicke(zeile, 2);
+            assertEquals(1, seitenspruenge - vorher);
+            assertEquals(12, auswahl.heftEintrag());
+            assertEquals("Verordnung", typfilter.getValue());
+        });
+    }
+
+    private void pruefeDoppelklick(TableView<?> tabelle, int start, int ziel, QuellenAuswahl.Bereich grenze) {
+        blaettern(start);
+        var zeile = zeileFuerAuswahl(tabelle);
+        int vorher = seitenspruenge;
+        klicke(zeile, 1);
+        assertEquals(start, seite, "Erneuter Einfachklick springt nicht");
+        klicke(zeile, 2);
+        assertEquals(ziel, seite);
+        assertEquals(1, seitenspruenge - vorher, "Genau ein Dokumentwechsel");
+        assertEquals(grenze, auswahl.navigationsbereich(20));
+    }
+
+    private static javafx.scene.Node zeileFuerAuswahl(TableView<?> tabelle) {
+        return zeileFuer(tabelle, tabelle.getSelectionModel().getSelectedItem());
+    }
+
+    private static javafx.scene.Node zeileFuer(TableView<?> tabelle, Object eintrag) {
+        tabelle.getScene().getRoot().applyCss();
+        tabelle.getScene().getRoot().layout();
+        return tabelle.lookupAll(".table-row-cell").stream()
+                .filter(knoten -> knoten instanceof javafx.scene.control.TableRow<?> r
+                        && !r.isEmpty() && r.getItem() == eintrag)
+                .findFirst().orElseThrow();
+    }
+
+    private static void klicke(javafx.scene.Node zeile, int anzahl) {
+        var zelle = zeile.lookup(".table-cell");
+        assertNotNull(zelle);
+        var position = zelle.localToScene(5, 5);
+        var pick = new javafx.scene.input.PickResult(zelle, position.getX(), position.getY());
+        for (var typ : List.of(javafx.scene.input.MouseEvent.MOUSE_PRESSED,
+                javafx.scene.input.MouseEvent.MOUSE_RELEASED, javafx.scene.input.MouseEvent.MOUSE_CLICKED)) {
+            zelle.fireEvent(new javafx.scene.input.MouseEvent(typ, position.getX(), position.getY(), 5, 5,
+                    javafx.scene.input.MouseButton.PRIMARY, anzahl, false, false, false, false,
+                    typ == javafx.scene.input.MouseEvent.MOUSE_PRESSED, false, false, false, false, true, pick));
+        }
     }
 
     // ---------------------------------------------------------------- Hilfen

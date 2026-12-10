@@ -1,6 +1,7 @@
 package de.kluecki.db;
 
 import de.kluecki.db.UI.gestaltung.Stilklassen;
+import de.kluecki.db.UI.gestaltung.Symbole;
 import javafx.scene.Node;
 import javafx.scene.control.SplitPane;
 import javafx.scene.control.ToggleButton;
@@ -9,14 +10,20 @@ import javafx.scene.layout.HBox;
 
 /** Ansichtsschalter und verstellbarer Teiler teilen dieselben Dokument- und OCR-Knoten. */
 final class Dokumentansichten extends SplitPane {
-    private final HBox schalter = new HBox(2);
+    private final HBox schalter = new HBox(4);
     private double teilerposition = 0.55;
 
     Dokumentansichten(Node dokument, Node ocr) {
         getStyleClass().add("ord-dokumentteiler");
         ToggleGroup ansichten = new ToggleGroup();
         for (QuellenAuswahl.Ansicht ansicht : QuellenAuswahl.Ansicht.values()) {
-            ToggleButton taste = new ToggleButton(ansicht.text());
+            ToggleButton taste = new ToggleButton();
+            var symbol = switch (ansicht) {
+                case DOKUMENT -> Symbole.Linie.BOOK_OPEN;
+                case BEIDE -> Symbole.Linie.COLUMNS_2;
+                case OCR -> Symbole.Linie.ALIGN_LEFT;
+            };
+            Symbole.beschrifte(taste, symbol, ansicht.text());
             taste.getStyleClass().add(Stilklassen.SEGMENT);
             taste.setToggleGroup(ansichten);
             taste.setUserData(ansicht);

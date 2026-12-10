@@ -118,12 +118,14 @@
 
 /* Primaerschaltflaeche: je Dialog hoechstens eine. Default-Schaltflaechen erhalten
    dieselbe Farbe ueber -fx-default-button. */
-.button.ord-primaer {
+.button.ord-primaer,
+.menu-button.ord-primaer {
     -fx-base: -ord-dunkelgruen;
     -fx-font-weight: bold;
 }
 
 .button.ord-primaer:hover,
+.menu-button.ord-primaer:hover,
 .button:default:hover {
     -fx-base: -ord-archivgruen;
 }
@@ -156,11 +158,27 @@
 }
 
 .context-menu {
+    /* Das helle Popup erhält eine eigene Basis, auch an einem dunkelgrünen Menüknopf. */
+    -fx-base: -ord-creme;
+    -fx-background: -ord-elfenbein;
     -fx-background-color: -ord-rahmen, -ord-elfenbein;
+    -fx-mark-color: -ord-dunkelgruen;
+    -fx-focused-mark-color: -ord-dunkelgruen;
+    -fx-focused-text-base-color: -ord-text;
+}
+
+.context-menu .menu-item:hover,
+.context-menu .menu-item:focused {
+    -fx-background-color: -ord-auswahlgruen;
+}
+
+.context-menu .menu-item > .label {
+    -fx-text-fill: -ord-text;
 }
 
 .tool-bar,
 .ord-werkzeugleiste {
+    -fx-padding: 4;
     -fx-background-color: -ord-creme-dunkel;
     -fx-border-color: -ord-rahmen;
     -fx-border-width: 1;
@@ -530,7 +548,7 @@
 }
 
 .ord-dokumentbereich {
-    -fx-padding: 10;
+    -fx-padding: 8;
     -fx-background-color: -ord-elfenbein;
     -fx-border-color: -ord-rahmen;
     -fx-border-width: 1;
@@ -553,14 +571,6 @@
     -fx-text-fill: -ord-text-gedaempft;
 }
 
-.ord-werkzeugleiste {
-    -fx-padding: 6;
-}
-
-.ord-seitennavigation {
-    -fx-alignment: center;
-}
-
 .ord-ocr-bereich {
     -fx-background-color: -ord-elfenbein;
     -fx-border-color: -ord-rahmen;
@@ -568,7 +578,10 @@
 }
 
 .ord-ocr-kopf {
-    -fx-padding: 0 0 4 0;
+    -fx-focus-color: -ord-text-hell;
+    -fx-faint-focus-color: rgba(255,255,255,0.25);
+    -fx-background-color: -ord-dunkelgruen;
+    -fx-padding: 4 8;
     -fx-border-color: -ord-rahmen;
     -fx-border-width: 0 0 1 0;
 }
@@ -598,16 +611,58 @@
 .ord-quellenkopf {
     -fx-alignment: center-left;
     -fx-background-color: -ord-creme;
-    -fx-padding: 5 10;
-}
-.ord-quellenkopf .ord-primaer,
-.ord-seitennavigation .button {
-    -fx-background-color: -ord-dunkelgruen;
-    -fx-text-fill: -ord-text-hell;
+    -fx-padding: 4 8;
 }
 .ord-seitennavigation {
     -fx-alignment: center-left;
-    -fx-padding: 5 2;
+    -fx-padding: 4;
+    -fx-spacing: 4;
+}
+.ord-seitennavigation .button.ord-primaer {
+    -fx-focus-color: -ord-archivgruen;
+    -fx-faint-focus-color: derive(-ord-auswahlgruen, 25%);
+}
+.button.ord-seitenfeld {
+    -fx-base: -ord-elfenbein;
+    -fx-cursor: text;
+}
+.ord-lucide-strich {
+    -fx-fill: transparent;
+    -fx-stroke: -ord-dunkelgruen;
+    -fx-stroke-width: 2;
+    -fx-stroke-line-cap: round;
+    -fx-stroke-line-join: round;
+}
+.ord-primaer .ord-lucide-strich,
+.ord-segment:selected .ord-lucide-strich,
+.ord-helles-symbol .ord-lucide-strich {
+    -fx-stroke: -ord-text-hell;
+}
+.ord-explorer-kopf .ord-bereich-kopf {
+    -fx-focus-color: -ord-text-hell;
+    -fx-faint-focus-color: rgba(255,255,255,0.25);
+}
+.ord-explorer-kopf .ord-bereich-kopf .check-box,
+.ord-ocr-kopf .label {
+    -fx-text-fill: -ord-text-hell;
+}
+.ord-explorer-kopf .ord-kopfaktionen {
+    -fx-background-color: transparent;
+    -fx-border-width: 0;
+    -fx-padding: 4 0;
+}
+.ord-explorer-kopf .ord-kopfaktionen > .tool-bar-overflow-button > .arrow {
+    -fx-background-color: -ord-text-hell;
+}
+.ord-geplant:disabled, .ord-geplant .label:disabled {
+    -fx-opacity: 1;
+}
+.ord-geplant .ord-bereich-titel {
+    -fx-font-style: italic;
+}
+.ord-ocr-aktionen {
+    -fx-border-width: 1 0 0 0;
+    -fx-padding: 4 0;
 }
 .ord-bildflaeche, .ord-dokumentteiler > .scroll-pane > .viewport {
     -fx-background-color: -ord-dokumentgrau;
@@ -618,11 +673,7 @@
     -fx-background-color: -ord-elfenbein;
 }
 .ord-explorertabelle.ord-bereich-inhalt {
-    -fx-padding: 2;
-}
-.ord-kontextleiste {
-    -fx-background-color: -ord-elfenbein;
-    -fx-padding: 1 4;
+    -fx-padding: 4;
 }
 .ord-dokumentteiler {
     -fx-padding: 0;

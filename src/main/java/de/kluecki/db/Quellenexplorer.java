@@ -30,7 +30,7 @@ final class Quellenexplorer extends VBox {
                     Button bearbeiten, Runnable schliessen, Node... kopfaktionen) {
         getStyleClass().add("ord-quellenexplorer");
         setMinHeight(0);
-        Button ausblenden = new Button("Schließen");
+        Button ausblenden = Symbole.taste(Symbole.Linie.X, "Quellenexplorer schließen");
         ausblenden.setOnAction(e -> schliessen.run());
         Label geplant = new Label("Geplant");
         geplant.getStyleClass().add(Stilklassen.GEPLANT_ETIKETT);
@@ -39,7 +39,7 @@ final class Quellenexplorer extends VBox {
         abschnitte.setDisable(true);
 
         GridPane spalten = new GridPane();
-        spalten.setHgap(6);
+        spalten.setHgap(8);
         for (int i = 0; i < 4; i++) {
             ColumnConstraints breite = new ColumnConstraints();
             breite.setPercentWidth(25);
@@ -48,10 +48,14 @@ final class Quellenexplorer extends VBox {
         spalten.addRow(0, spalte("Hefte", hefte, null),
                 spalte("Hefteinträge", eintraege, filter), spalte("Inhaltseinheiten", inhalte, bearbeiten), abschnitte);
         for (var spalte : spalten.getChildren()) GridPane.setVgrow(spalte, Priority.ALWAYS);
-        Bereich explorer = new Bereich("Quellenexplorer", Symbole.Symbol.DOKUMENT, spalten);
+        Bereich explorer = new Bereich("Quellenexplorer", spalten);
+        explorer.getStyleClass().add("ord-explorer-kopf");
+        var ordner = Symbole.linie(Symbole.Linie.FOLDER_OPEN);
+        ordner.getStyleClass().add("ord-helles-symbol");
+        explorer.getKopf().getChildren().addFirst(ordner);
         var aktionen = new java.util.ArrayList<>(java.util.List.of(kopfaktionen));
         aktionen.add(ausblenden);
-        explorer.kopfRechts(aktionen.toArray(Node[]::new));
+        explorer.kopfMitUeberlauf(aktionen.toArray(Node[]::new));
         explorer.setMinHeight(0);
         VBox.setVgrow(explorer, Priority.ALWAYS);
         getChildren().add(explorer);
@@ -61,7 +65,7 @@ final class Quellenexplorer extends VBox {
     private static Bereich spalte(String text, TableView<?> liste, Control aktion) {
         liste.getStyleClass().add(Stilklassen.TABELLE);
         liste.setMinSize(0, 0);
-        VBox inhalt = new VBox(3, liste);
+        VBox inhalt = new VBox(4, liste);
         inhalt.getStyleClass().add("ord-explorertabelle");
         VBox.setVgrow(liste, Priority.ALWAYS);
         if (aktion != null) inhalt.getChildren().add(new ToolBar(aktion));
@@ -78,8 +82,29 @@ final class Quellenexplorer extends VBox {
         TableView<T> tabelle = new TableView<>();
         tabelle.setFixedCellSize(28);
         tabelle.getColumns().addAll(spalten);
-        tabelle.setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);
+        tabelle.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
+        for (TableColumn<T, String> spalte : spalten) {
+            if ("Seiten".equals(spalte.getText()) || "Nr.".equals(spalte.getText())) {
+                kompakt(spalte, spalte.getPrefWidth());
+            } else {
+                spalte.setMinWidth(45);
+            }
+        }
         return tabelle;
+    }
+
+    static void kompakt(TableColumn<?, ?> spalte, double breite) {
+        spalte.setMinWidth(breite);
+        spalte.setPrefWidth(breite);
+        spalte.setMaxWidth(breite);
+        spalte.setResizable(false);
+    }
+
+    static void zusatzspalten(TableView<?> tabelle, TableColumn<?, ?> typ, TableColumn<?, ?> datum) {
+        kompakt(typ, 94);
+        kompakt(datum, 88);
+        typ.visibleProperty().bind(tabelle.widthProperty().greaterThanOrEqualTo(345));
+        datum.visibleProperty().bind(tabelle.widthProperty().greaterThanOrEqualTo(430));
     }
 
     static <T> TableColumn<T, String> spalte(String titel, double breite, Function<T, String> text) {
