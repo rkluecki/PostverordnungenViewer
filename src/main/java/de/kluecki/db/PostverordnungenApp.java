@@ -1728,42 +1728,21 @@ public class PostverordnungenApp extends Application {
                 return;
             }
 
-            File rootDir = new File(Config.getImageRootPath());
-            File gebietDir = new File(rootDir, gebiet);
-
             File bandDir;
-
-            if (bandEintrag.istUnterband()) {
-
-                String bandOrdner = bandEintrag.getBandOrdner();
-
-                if (bandOrdner == null || bandOrdner.isBlank()) {
-                    showAlert(
-                            "Fehler",
-                            "Für den Unterband ist kein Bandordner eingetragen."
-                    );
-                    event.consume();
-                    return;
-                }
-
-                File hauptbandDir =
-                        new File(
-                                gebietDir,
-                                String.valueOf(bandEintrag.getJahr())
-                        );
-
-                bandDir = new File(hauptbandDir, bandOrdner);
-
-            } else {
-
-                bandDir =
-                        new File(
-                                gebietDir,
-                                String.valueOf(bandEintrag.getJahr())
-                        );
+            try {
+                bandDir = bildordner(gebiet, bandEintrag).ordner().toFile();
+            } catch (java.io.IOException e) {
+                showAlert("Bildordner", e.getMessage());
+                event.consume();
+                return;
             }
 
             File[] inhalt = bandDir.listFiles();
+            if (inhalt == null && !java.nio.file.Files.notExists(bandDir.toPath())) {
+                showAlert("Bildordner", "Bandordner kann nicht sicher gelesen werden: " + bandDir);
+                event.consume();
+                return;
+            }
 
             if (inhalt != null && inhalt.length > 0) {
                 showAlert("Fehler", "Band kann nur gelöscht werden, wenn der Ordner leer ist.");
@@ -3558,14 +3537,18 @@ public class PostverordnungenApp extends Application {
             setzeBandAnzeige(eintrag, bandTitel, bandVorschau);
         } else if (navigationSynchron) {
             gebietsLader.verwerfe();
-            setzeBandAnzeige(eintrag, bandTitel, null);
+            try {
+                setzeBandAnzeige(eintrag, bandTitel, ladeBandVorschau(gebiet, eintrag, () -> {}));
+            } catch (java.io.IOException | java.sql.SQLException e) {
+                statusLabel.setText("Band konnte nicht geladen werden: " + e.getMessage());
+            }
         } else {
             statusLabel.setText("Jahr/Band wird geladen: " + bandTitel);
             gebietsLader.lade(pruefe -> ladeBandVorschau(gebiet, eintrag, pruefe),
                     vorschau -> setzeBandAnzeige(eintrag, bandTitel, vorschau),
                     fehler -> {
                         fehler.printStackTrace();
-                        statusLabel.setText("Jahr/Band konnte nicht geladen werden: " + bandTitel);
+                        statusLabel.setText("Jahr/Band konnte nicht geladen werden: " + fehler.getMessage());
                     });
         }
     }
@@ -3575,10 +3558,10 @@ public class PostverordnungenApp extends Application {
         aktuellesBand = eintrag.getAnzeigeText();
         lblAktuellerInhalt.setText("Kein HeftEintrag ausgewählt");
         int bandId = eintrag.getQuelleId();
-        List<Heft> hefte = vorschau == null ? heftRepository.findByBand(bandId) : vorschau.hefte();
+        List<Heft> hefte = vorschau.hefte();
         heftListView.getItems().setAll(hefte);
 
-        List<File> bilder = vorschau == null ? loadBilder(aktuellesGebiet, eintrag) : vorschau.bilder();
+        List<File> bilder = vorschau.bilder();
 
         if (!bilder.isEmpty()) {
 
@@ -3587,16 +3570,10 @@ public class PostverordnungenApp extends Application {
             }
 
             aktuellerBildIndex = 0;
-            MappingStatus mappingStatus;
-            if (vorschau == null) {
-                ladeAktuellesBild();
-                mappingStatus = pruefeMappingStatusFuerAktuellesBand();
-            } else {
-                zeigeBild(vorschau.bild(), vorschau.mapping()::logischeSeite);
-                leereOcrAnzeige();
-                zeigeOcrSeite(bilder.getFirst().getName(), vorschau.ocr(), vorschau.ocrMehrdeutig());
-                mappingStatus = mappingStatus(bilder.size(), vorschau.mapping().anzahl());
-            }
+            zeigeBild(vorschau.bild(), vorschau.mapping()::logischeSeite);
+            leereOcrAnzeige();
+            zeigeOcrSeite(bilder.getFirst().getName(), vorschau.ocr(), vorschau.ocrMehrdeutig());
+            MappingStatus mappingStatus = mappingStatus(bilder.size(), vorschau.mapping().anzahl());
 
             if (mappingStatus == MappingStatus.NICHT_VORHANDEN
                     && istGesperrt(Schreibeinstieg.GRUNDMAPPING)) {
@@ -3613,6 +3590,8 @@ public class PostverordnungenApp extends Application {
                                 + " nicht erstellt)"
                 );
 
+            } else if (mappingStatus == MappingStatus.NICHT_VORHANDEN && hatMehrjahreszeitraum(eintrag)) {
+                zeigeStatusKurz("Grundmapping fehlt. Bitte die Ergaenzung im Seitenmapping-Dialog bestaetigen.");
             } else if (mappingStatus == MappingStatus.NICHT_VORHANDEN) {
 
                 // ORD-DATA-01b.3: Band und Dateiliste gemeinsam beim Ausloesen erfassen
@@ -4470,155 +4449,48 @@ public class PostverordnungenApp extends Application {
         return quelleRepository.findBandTitelByGebiet(gebiet);
     }
 
-    private List<File> loadBilder(String gebiet, String band) {
-        File gebietDir = new File(Config.getImageRootPath(), gebiet);
+    private static boolean hatMehrjahreszeitraum(BandNavigationEintrag band) {
+        return band != null && !band.istUnterband() && band.getJahrVon() != null
+                && !band.getJahrVon().equals(band.getJahrBis());
+    }
 
-        if (!gebietDir.exists() || !gebietDir.isDirectory()) {
-            return List.of();
+    private BildordnerAufloesung.Ergebnis bildordner(String gebiet, BandNavigationEintrag band)
+            throws java.io.IOException {
+        if (band == null) {
+            throw new java.io.IOException("Kein eindeutig ausgewaehlter Band.");
         }
-
-        File bandDir = new File(gebietDir, band);
-
-        File[] files = null;
-
-        if (bandDir.exists() && bandDir.isDirectory()) {
-
-            files = bandDir.listFiles(file ->
-                    file.isFile() && (
-                            file.getName().toLowerCase().endsWith(".jpg") ||
-                                    file.getName().toLowerCase().endsWith(".jpeg") ||
-                                    file.getName().toLowerCase().endsWith(".png") ||
-                                    file.getName().toLowerCase().endsWith(".gif")
-                    )
-            );
-
-            if (files != null && files.length > 0) {
-                return Arrays.stream(files)
-                        .sorted(Comparator.comparing(File::getName))
-                        .toList();
+        BandNavigationEintrag hauptband = null;
+        if (band.istUnterband()) {
+            try {
+                hauptband = quelleRepository.ladeBandNavigation(gebiet).stream()
+                        .filter(e -> e.getQuelleId() == band.getParentQuelleId()).findFirst().orElse(null);
+            } catch (java.sql.SQLException e) {
+                throw new java.io.IOException("Hauptband konnte nicht gelesen werden.", e);
             }
         }
+        return BildordnerAufloesung.ermittle(Path.of(Config.getImageRootPath()), gebiet, band, hauptband);
+    }
 
+    private List<File> loadBilder(String gebiet, BandNavigationEintrag band) throws java.io.IOException {
+        return bildordner(gebiet, band).bilder();
+    }
+
+    private BildordnerAufloesung.Ergebnis pruefeMappingOrdner(String gebiet, BandNavigationEintrag band) {
         try {
-            int jahr = Integer.parseInt(band);
-
-            File[] unterordner = gebietDir.listFiles(File::isDirectory);
-
-            if (unterordner != null) {
-                for (File ordner : unterordner) {
-
-                    String name = ordner.getName().trim();
-
-                    if (name.matches("\\d{4}-\\d{4}")) {
-
-                        String[] teile = name.split("-");
-
-                        int jahrVon = Integer.parseInt(teile[0]);
-                        int jahrBis = Integer.parseInt(teile[1]);
-
-                        if (jahr >= jahrVon && jahr <= jahrBis) {
-
-                            File[] zeitraumFiles = ordner.listFiles(file ->
-                                    file.isFile() && (
-                                            file.getName().toLowerCase().endsWith(".jpg") ||
-                                                    file.getName().toLowerCase().endsWith(".jpeg") ||
-                                                    file.getName().toLowerCase().endsWith(".png") ||
-                                                    file.getName().toLowerCase().endsWith(".gif")
-                                    )
-                            );
-
-                            if (zeitraumFiles != null && zeitraumFiles.length > 0) {
-                                return Arrays.stream(zeitraumFiles)
-                                        .sorted(Comparator.comparing(File::getName))
-                                        .toList();
-                            }
-                        }
-                    }
-                }
+            var aufloesung = bildordner(gebiet, band);
+            if (!java.nio.file.Files.isDirectory(aufloesung.ordner())) {
+                throw new java.io.IOException("Bildordner fehlt: " + aufloesung.ordner());
             }
-
-        } catch (NumberFormatException ex) {
-            // Band ist kein Jahr → nichts tun
+            return aufloesung;
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e.getMessage(), e);
         }
-
-        return List.of();
-    }
-
-    private List<File> loadBilder(
-            String gebiet,
-            BandNavigationEintrag eintrag) {
-
-        if (gebiet == null || gebiet.isBlank() || eintrag == null) {
-            return List.of();
-        }
-
-        File gebietDir =
-                new File(Config.getImageRootPath(), gebiet);
-
-        if (!gebietDir.exists() || !gebietDir.isDirectory()) {
-            return List.of();
-        }
-
-        File bandDir;
-
-        if (eintrag.istUnterband()) {
-
-            File jahresOrdner =
-                    new File(gebietDir, String.valueOf(eintrag.getJahr()));
-
-            String bandOrdner = eintrag.getBandOrdner();
-
-            if (bandOrdner == null || bandOrdner.isBlank()) {
-                return List.of();
-            }
-
-            bandDir = new File(jahresOrdner, bandOrdner);
-
-        } else {
-
-            bandDir =
-                    new File(gebietDir, String.valueOf(eintrag.getJahr()));
-        }
-
-        if (!bandDir.exists() || !bandDir.isDirectory()) {
-            return List.of();
-        }
-
-        File[] files = bandDir.listFiles(file ->
-                file.isFile() && (
-                        file.getName().toLowerCase().endsWith(".jpg")
-                                || file.getName().toLowerCase().endsWith(".jpeg")
-                                || file.getName().toLowerCase().endsWith(".png")
-                                || file.getName().toLowerCase().endsWith(".gif")
-                )
-        );
-
-        if (files == null || files.length == 0) {
-            return List.of();
-        }
-
-        return Arrays.stream(files)
-                .sorted(Comparator.comparing(File::getName))
-                .toList();
-    }
-
-    private Image loadImageForPage(String gebiet, String bandJahr, int seite) {
-
-        List<File> bilder = loadBilder(gebiet, bandJahr);
-
-        if (seite < 1 || seite > bilder.size()) {
-            return null;
-        }
-
-        File bildDatei = bilder.get(seite - 1);
-        return new Image(bildDatei.toURI().toString());
     }
 
     private PrintPdfService createPrintPdfService() {
-        return new PrintPdfService(
-                Config.getImageRootPath(),
-                this::loadImageForPage
-        );
+        List<Path> seiten = List.copyOf(aktuelleBildliste);
+        return new PrintPdfService(Config.getImageRootPath(), (gebiet, band, seite) ->
+                seite < 1 || seite > seiten.size() ? null : new Image(seiten.get(seite - 1).toUri().toString()));
     }
 
     /**
@@ -5122,7 +4994,7 @@ public class PostverordnungenApp extends Application {
     /** ORD-DATA-01b.4: nach Abschluss eines Auftrags die dann aktuelle Auswahl neu bewerten. */
     private void bewerteGrundmappingNeu() {
         int bandId = ausgewaehlteBandId();
-        if (bandId <= 0 || aktuelleBildliste.isEmpty() || istGesperrt(Schreibeinstieg.GRUNDMAPPING)
+        if (hatMehrjahreszeitraum(aktuellerBandNavigationEintrag) || bandId <= 0 || aktuelleBildliste.isEmpty() || istGesperrt(Schreibeinstieg.GRUNDMAPPING)
                 || pruefeMappingStatusFuerAktuellesBand() != MappingStatus.NICHT_VORHANDEN) {
             return;
         }
@@ -5198,34 +5070,27 @@ public class PostverordnungenApp extends Application {
             return;
         }
 
-        List<File> bilderNeuGeladen;
-
-        if (aktuellerBandNavigationEintrag != null) {
-
-            bilderNeuGeladen = loadBilder(
-                    aktuellesGebiet,
-                    aktuellerBandNavigationEintrag
-            );
-
-        } else {
-
-            bilderNeuGeladen = loadBilder(
-                    aktuellesGebiet,
-                    aktuellesBand
-            );
-        }
-
-        List<String> dateinamen = bilderNeuGeladen.stream()
-                .map(File::getName)
-                .toList();
-
-        // ORD-SEC-02b.1 (W5): dieselbe Dateiquelle fuer Anzeige, Bereinigung und Neuindizierung
         final BandNavigationEintrag dialogBand = aktuellerBandNavigationEintrag;
         final String dialogGebiet = aktuellesGebiet;
-        final String dialogBandName = aktuellesBand;
-        java.util.function.Supplier<List<String>> aktuelleDateinamen = () ->
-                (dialogBand != null ? loadBilder(dialogGebiet, dialogBand) : loadBilder(dialogGebiet, dialogBandName))
-                        .stream().map(File::getName).toList();
+        if (dialogBand == null || dialogBand.getQuelleId() != bandId) {
+            showAlert("Bildordner", "Bitte den Band erneut auswaehlen.");
+            return;
+        }
+        BildordnerAufloesung.Ergebnis dialogOrdner;
+        try {
+            dialogOrdner = pruefeMappingOrdner(dialogGebiet, dialogBand);
+        } catch (java.io.UncheckedIOException e) {
+            showAlert("Bildordner", e.getMessage());
+            return;
+        }
+        List<String> dateinamen = dialogOrdner.bilder().stream().map(File::getName).toList();
+        java.util.function.Supplier<List<String>> aktuelleDateinamen = () -> {
+            var stand = pruefeMappingOrdner(dialogGebiet, dialogBand);
+            if (!stand.ordner().equals(dialogOrdner.ordner())) {
+                throw new IllegalStateException("Der Bildordner hat sich geaendert. Bitte den Dialog neu oeffnen.");
+            }
+            return stand.bilder().stream().map(File::getName).toList();
+        };
 
         final List<String> verwaisteDateinamen;
         try {
@@ -5504,8 +5369,9 @@ public class PostverordnungenApp extends Application {
             }
 
             // ORD-SEC-02b.1 (K3): alle verwaisten Eintraege in einer Transaktion, tatsaechliche Zeilenzahl
-            List<String> dateinamenAktuell = aktuelleDateinamen.get();
+            List<String> dateinamenAktuell;
             try {
+                dateinamenAktuell = aktuelleDateinamen.get();
                 var plan = seitenMappingRepository.vorschau(bandId, dateinamenAktuell, verwaisteDateinamen, false, false);
                 if (!plan.aenderungen().isEmpty()
                         && !zeigeBereichsplan(new Alert(Alert.AlertType.CONFIRMATION, "Verwaiste Einträge löschen?"), plan)) {
@@ -5519,6 +5385,7 @@ public class PostverordnungenApp extends Application {
                 zeigeInfo.accept(erg.geloescht() + " Einträge gelöscht");
             } catch (RuntimeException ex) {
                 SchreibfehlerAnzeige.zeige(null, "Verwaiste löschen", ex);
+                return;
             }
 
             verwaisteDateinamen.clear();
@@ -5541,10 +5408,10 @@ public class PostverordnungenApp extends Application {
 
         btnBildIndexNeuAufbauen.setOnAction(e -> {
 
-            List<String> dateinamenAktuell = aktuelleDateinamen.get();
-
             int anzahl;
+            List<String> dateinamenAktuell;
             try {
+                dateinamenAktuell = aktuelleDateinamen.get();
                 var plan = seitenMappingRepository.vorschau(bandId, dateinamenAktuell, List.of(), true, false);
                 if (!plan.aenderungen().isEmpty()
                         && !zeigeBereichsplan(new Alert(Alert.AlertType.CONFIRMATION, "Bildindex neu aufbauen?"), plan)) {
@@ -5616,11 +5483,11 @@ public class PostverordnungenApp extends Application {
             table.refresh();
 
             // ORD-SEC-02b.1 (K3): Loeschen und Neuindizierung in einer Transaktion, Freigaben vorab geprueft
-            List<String> dateinamenAktuell = aktuelleDateinamen.get();
-
             int geloescht;
             int neuIndex;
+            List<String> dateinamenAktuell;
             try {
+                dateinamenAktuell = aktuelleDateinamen.get();
                 var plan = seitenMappingRepository.vorschau(bandId, dateinamenAktuell, verwaisteDateinamen, true, false);
                 if (!plan.aenderungen().isEmpty()
                         && !zeigeBereichsplan(new Alert(Alert.AlertType.CONFIRMATION, "Bereinigung mit Neuaufbau durchführen?"), plan)) {
@@ -6373,8 +6240,14 @@ public class PostverordnungenApp extends Application {
                     return;
                 }
 
-                List<File> bilder = loadBilder(aktuellesGebiet, aktuellesBand);
-                int maxSeiten = bilder.size();
+                int maxSeiten;
+                try {
+                    maxSeiten = loadBilder(aktuellesGebiet, aktuellerBandNavigationEintrag).size();
+                } catch (java.io.IOException e) {
+                    showAlert("Bildordner", e.getMessage());
+                    event.consume();
+                    return;
+                }
 
                 if (seiteVon < 1 || seiteBis > maxSeiten) {
                     showAlert("Fehler",
@@ -6998,14 +6871,16 @@ public class PostverordnungenApp extends Application {
                             return;
                         }
 
-                        File rootDir =
-                                new File(Config.getImageRootPath());
-
-                        File gebietDir =
-                                new File(rootDir, gebiet);
-
-                        File hauptbandDir =
-                                new File(gebietDir, hauptband);
+                        File hauptbandDir;
+                        try {
+                            var elternband = quelleRepository.ladeBandNavigation(gebiet).stream()
+                                    .filter(e -> e.getQuelleId() == parentQuelleId && !e.istUnterband())
+                                    .findFirst().orElse(null);
+                            hauptbandDir = bildordner(gebiet, elternband).ordner().toFile();
+                        } catch (java.io.IOException | java.sql.SQLException ex) {
+                            showAlert("Bildordner", ex.getMessage());
+                            return;
+                        }
 
                         File unterbandDir =
                                 new File(

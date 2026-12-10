@@ -7,19 +7,23 @@ public class BandNavigationEintrag {
     private final int jahr;
     private final String titel;
     private final String bandOrdner;
+    private final Integer jahrVon;
+    private final Integer jahrBis;
 
     public BandNavigationEintrag(
             int quelleId,
             Integer parentQuelleId,
             int jahr,
             String titel,
-            String bandOrdner) {
+            String bandOrdner, Integer jahrVon, Integer jahrBis) {
 
         this.quelleId = quelleId;
         this.parentQuelleId = parentQuelleId;
         this.jahr = jahr;
         this.titel = titel;
         this.bandOrdner = bandOrdner;
+        this.jahrVon = jahrVon;
+        this.jahrBis = jahrBis;
     }
 
     public int getQuelleId() {
@@ -40,6 +44,14 @@ public class BandNavigationEintrag {
 
     public String getBandOrdner() {
         return bandOrdner;
+    }
+
+    public Integer getJahrVon() {
+        return jahrVon;
+    }
+
+    public Integer getJahrBis() {
+        return jahrBis;
     }
 
     public boolean istUnterband() {

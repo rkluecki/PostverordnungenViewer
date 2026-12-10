@@ -374,7 +374,7 @@ public enum LeseAbfrage {
             ParentQuelleID,
             Jahr,
             Titel,
-            BandOrdner
+            BandOrdner, JahrVon, JahrBis
         FROM Quelle
         WHERE EbeneTyp = 'BAND'
           AND Land = ?
@@ -396,7 +396,7 @@ public enum LeseAbfrage {
                 ParentQuelleID,
                 Jahr,
                 Titel,
-                BandOrdner
+                BandOrdner, JahrVon, JahrBis
             FROM Quelle
             WHERE EbeneTyp = 'BAND'
               AND ParentQuelleID IS NULL
@@ -412,7 +412,7 @@ public enum LeseAbfrage {
             ParentQuelleID,
             Jahr,
             Titel,
-            BandOrdner
+            BandOrdner, JahrVon, JahrBis
         FROM Quelle
         WHERE EbeneTyp = 'BAND'
           AND ParentQuelleID = ?

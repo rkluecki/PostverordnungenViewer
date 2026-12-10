@@ -162,6 +162,11 @@ public class QuelleRepository {
         return liste;
     }
 
+    private static Integer jahrgrenze(ResultSet rs, String spalte) throws java.sql.SQLException {
+        int wert = rs.getInt(spalte);
+        return rs.wasNull() ? null : wert;
+    }
+
     public List<BandNavigationEintrag> findBandNavigationByGebiet(String gebiet) {
         try {
             return ladeBandNavigation(gebiet);
@@ -200,7 +205,7 @@ public class QuelleRepository {
                                     parentQuelleId,
                                     jahr,
                                     titel,
-                                    bandOrdner
+                                    bandOrdner, jahrgrenze(rs, "JahrVon"), jahrgrenze(rs, "JahrBis")
                             );
 
                     liste.add(eintrag);
@@ -239,7 +244,7 @@ public class QuelleRepository {
                                     parentQuelleId,
                                     jahr,
                                     titel,
-                                    bandOrdner
+                                    bandOrdner, jahrgrenze(rs, "JahrVon"), jahrgrenze(rs, "JahrBis")
                             );
 
                     liste.add(eintrag);
@@ -280,7 +285,7 @@ public class QuelleRepository {
                                     parentQuelleIdWert,
                                     jahr,
                                     titel,
-                                    bandOrdner
+                                    bandOrdner, jahrgrenze(rs, "JahrVon"), jahrgrenze(rs, "JahrBis")
                             );
 
                     liste.add(eintrag);
