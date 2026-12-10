@@ -489,6 +489,9 @@ public class PostverordnungenApp extends Application {
             if (de.kluecki.db.print.PrintPdfService.exportLaeuft()) {
                 laufend.add("PDF-Export");
             }
+            if (de.kluecki.db.print.Druckablauf.laeuft()) {
+                laufend.add("Druck");
+            }
             if (!laufend.isEmpty()) {
                 ereignis.consume();
                 Alert hinweis = new Alert(Alert.AlertType.WARNING);
@@ -4489,8 +4492,10 @@ public class PostverordnungenApp extends Application {
 
     private PrintPdfService createPrintPdfService() {
         List<Path> seiten = List.copyOf(aktuelleBildliste);
+        // ORD-REST-02: Der Druck erhaelt dieselbe Seitenliste (Vorpruefung, eigenes Laden mit Fehlererkennung).
         return new PrintPdfService(Config.getImageRootPath(), (gebiet, band, seite) ->
-                seite < 1 || seite > seiten.size() ? null : new Image(seiten.get(seite - 1).toUri().toString()));
+                seite < 1 || seite > seiten.size() ? null : new Image(seiten.get(seite - 1).toUri().toString()),
+                seiten);
     }
 
     /**

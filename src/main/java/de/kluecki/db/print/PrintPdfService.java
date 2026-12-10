@@ -31,48 +31,27 @@ public class PrintPdfService {
 
     private final String rootPath;
     private final PageImageProvider pageImageProvider;
+    /** ORD-REST-02: Seitendateien des angezeigten Bandes (zentrale Bildordnerauflösung) für den Bereichsdruck. */
+    private final java.util.List<java.nio.file.Path> seitenDateien;
 
     public PrintPdfService(String rootPath, PageImageProvider pageImageProvider) {
-        this.rootPath = rootPath;
-        this.pageImageProvider = pageImageProvider;
+        this(rootPath, pageImageProvider, null);
     }
 
+    public PrintPdfService(String rootPath, PageImageProvider pageImageProvider,
+                           java.util.List<java.nio.file.Path> seitenDateien) {
+        this.rootPath = rootPath;
+        this.pageImageProvider = pageImageProvider;
+        this.seitenDateien = seitenDateien == null ? null : java.util.List.copyOf(seitenDateien);
+    }
+
+    /** Druckt das bereits angezeigte Einzelbild (Dokumentbetrachter). */
     public void printSinglePage(Image image, boolean sparmodus) {
-        PrinterJob job = PrinterJob.createPrinterJob();
-
-        if (job == null) {
-            System.out.println("Kein Drucker gefunden");
-            return;
-        }
-
-        boolean proceed = job.showPrintDialog(null);
-        if (!proceed) {
-            return;
-        }
-
-        Image printImage = image;
-
-        if (sparmodus) {
-            printImage = convertToGrayLight(image);
-        }
-
-        ImageView imageView = new ImageView(printImage);
-        imageView.setPreserveRatio(true);
-
-        double printableWidth = job.getJobSettings().getPageLayout().getPrintableWidth();
-        double printableHeight = job.getJobSettings().getPageLayout().getPrintableHeight();
-
-        imageView.setFitWidth(printableWidth);
-        imageView.setFitHeight(printableHeight);
-
-        StackPane pane = new StackPane(imageView);
-        pane.setPrefSize(printableWidth, printableHeight);
-
-        boolean success = job.printPage(pane);
-
-        if (success) {
-            job.endJob();
-        }
+        starteDruck("Seite", 1,
+                () -> image == null || image.isError() || image.getWidth() <= 0
+                        ? java.util.List.of("Das Seitenbild ist nicht geladen oder nicht lesbar.")
+                        : java.util.List.of(),
+                i -> image, sparmodus);
     }
 
     public void exportSinglePageToPdf(Image image, String titel) {
@@ -507,112 +486,214 @@ public class PrintPdfService {
                            String titel,
                            boolean sparmodus) {
 
-        if (gebiet == null || gebiet.isBlank() || bandJahr == null || bandJahr.isBlank()) {
-            System.out.println("Gebiet oder BandJahr fehlt");
+        // ORD-REST-02: Seiten aus der Bildliste des angezeigten Bandes (zentrale Bildordnerauflösung,
+        // gleiche Reihenfolge wie Anzeige und PDF); Bildpositionen 1-basiert wie SeiteVon/SeiteBis.
+        java.util.List<java.nio.file.Path> seiten = seitenDateien;
+        int gesamt = seiteBis - seiteVon + 1;
+        String auftrag = titel == null || titel.isBlank() ? "Inhalt" : titel;
+        starteDruck(auftrag, gesamt,
+                () -> Druckablauf.pruefeVerfuegbarkeit(seiten, seiteVon, seiteBis),
+                i -> ladeDruckbild(seiten.get(seiteVon - 1 + i)), sparmodus);
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // ORD-REST-02 (ORD-120): zuverlässiger Druckbetrieb
+    // ------------------------------------------------------------------------------------------
+
+    /** Lädt ein Seitenbild vollständig (synchron, im Druck-Thread) und weist nicht lesbare Bilder ab. */
+    private static Image ladeDruckbild(java.nio.file.Path datei) throws IOException {
+        Image bild = new Image(datei.toUri().toString(), false);
+        if (bild.isError() || bild.getWidth() <= 0 || bild.getHeight() <= 0) {
+            Throwable ursache = bild.getException();
+            throw new IOException("Bild nicht lesbar: " + datei.getFileName()
+                    + (ursache == null || ursache.getMessage() == null ? "" : " (" + ursache.getMessage() + ")"),
+                    ursache);
+        }
+        return bild;
+    }
+
+    /**
+     * Ablauf: Sperre belegen → Vorprüfung im Hintergrund → (FX-Thread) Drucker und Druckdialog →
+     * Seitendruck im Hintergrund mit Fortschritt und Abbruch → Ergebnis. Die Sperre wird auf jedem
+     * Weg genau einmal freigegeben, beim Druck erst nach Abschluss bzw. Abbruch des Auftrags.
+     */
+    private void starteDruck(String auftrag, int gesamt,
+                             java.util.function.Supplier<java.util.List<String>> vorpruefung,
+                             Druckablauf.Seitenquelle<Image> bilder, boolean sparmodus) {
+        if (!Druckablauf.belege()) {
+            zeigeDruckmeldung(Alert.AlertType.INFORMATION, "Druck läuft bereits",
+                    "Bitte warten, bis der laufende Druck beendet ist.");
             return;
         }
-
-        PrinterJob job = PrinterJob.createPrinterJob();
-
-        if (job == null) {
-            System.out.println("Kein Drucker gefunden");
-            return;
-        }
-
-        String jobName = titel;
-
-        if (jobName == null || jobName.isBlank()) {
-            jobName = "Inhalt";
-        }
-
-        job.getJobSettings().setJobName(jobName);
-
-        boolean proceed = job.showPrintDialog(null);
-
-        if (!proceed) {
-            return;
-        }
-
-        Alert progressAlert = new Alert(Alert.AlertType.INFORMATION);
-        progressAlert.initStyle(StageStyle.UTILITY);
-        progressAlert.initModality(Modality.NONE);
-        progressAlert.setTitle("Druck läuft");
-        progressAlert.setHeaderText("Inhalt wird gedruckt");
-        progressAlert.setContentText("Bereite Druck vor...");
-
-        Label progressLabel = new Label("Bereite Druck vor...");
-        progressAlert.getDialogPane().setContent(progressLabel);
-
-        progressAlert.show();
-
-        boolean success = true;
-
-        for (int seite = seiteVon; seite <= seiteBis; seite++) {
-            int gesamtSeiten = seiteBis - seiteVon + 1;
-            int aktuellePosition = seite - seiteVon + 1;
-
-            progressLabel.setText("Drucke Seite " + aktuellePosition + " von " + gesamtSeiten + " ...");
-
-            Image image = pageImageProvider.loadPageImage(gebiet, bandJahr, seite);
-
-            if (image == null) {
-                System.out.println("Kein Bild für Seite " + seite);
-                continue;
+        Label text = new Label("Seiten werden geprüft …");
+        javafx.stage.Stage pruefdialog = druckdialog("Druck wird vorbereitet", auftrag, text, null);
+        Thread pruefung = new Thread(() -> {
+            java.util.List<String> befunde;
+            try {
+                befunde = vorpruefung.get();
+            } catch (RuntimeException e) {
+                befunde = java.util.List.of("Vorprüfung fehlgeschlagen: " + e.getMessage());
             }
-
-            Image printImage = image;
-
-            if (sparmodus) {
-                printImage = convertToGrayLight(image);
-            }
-
-            ImageView imageView = new ImageView(printImage);
-            imageView.setPreserveRatio(true);
-
-            double printableWidth = job.getJobSettings().getPageLayout().getPrintableWidth();
-            double printableHeight = job.getJobSettings().getPageLayout().getPrintableHeight();
-
-            imageView.setFitWidth(printableWidth);
-            imageView.setFitHeight(printableHeight);
-
-            StackPane pane = new StackPane(imageView);
-            pane.setPrefSize(printableWidth, printableHeight);
-
-            boolean pageSuccess = job.printPage(pane);
-
-            if (!pageSuccess) {
-                int fehlerSeite = seite;
-
-                Platform.runLater(() -> {
-                    Alert alert = new Alert(Alert.AlertType.ERROR);
-                    alert.setTitle("Druckfehler");
-                    alert.setHeaderText("Druck konnte nicht abgeschlossen werden");
-                    alert.setContentText("Fehler beim Drucken von Seite " + fehlerSeite);
-                    alert.showAndWait();
-                });
-
-                success = false;
-                break;
-            }
-
-            System.out.println("Seite gedruckt: " + seite);
-        }
-
-        if (success) {
-            job.endJob();
-        }
-
-        progressAlert.close();
-
-        if (success) {
+            java.util.List<String> ergebnis = befunde;
             Platform.runLater(() -> {
-                Alert alert = new Alert(Alert.AlertType.INFORMATION);
-                alert.setTitle("Druck fertig");
-                alert.setHeaderText(null);
-                alert.setContentText("Inhalt wurde erfolgreich gedruckt.");
-                alert.show();
+                pruefdialog.close();
+                try {
+                    if (!ergebnis.isEmpty()) {
+                        Druckablauf.gibFrei();
+                        zeigeDruckmeldung(Alert.AlertType.ERROR, "Druck nicht möglich",
+                                "Nicht alle Seiten sind verfügbar. Es wurde kein Druckauftrag erstellt.\n\n"
+                                        + String.join("\n", ergebnis));
+                        return;
+                    }
+                    oeffneDruckauftrag(auftrag, gesamt, bilder, sparmodus);
+                } catch (RuntimeException e) {
+                    Druckablauf.gibFrei();
+                    zeigeDruckmeldung(Alert.AlertType.ERROR, "Druck fehlgeschlagen", e.getMessage());
+                }
             });
+        }, "Druck-Vorpruefung");
+        pruefung.setDaemon(true);
+        try {
+            pruefdialog.show();
+            pruefung.start();
+        } catch (RuntimeException e) {
+            pruefdialog.close();
+            Druckablauf.gibFrei();
+            throw e;
         }
+    }
+
+    /** FX-Thread, Sperre belegt: übergibt die Sperre an den Druck-Thread oder gibt sie selbst frei. */
+    private void oeffneDruckauftrag(String auftrag, int gesamt, Druckablauf.Seitenquelle<Image> bilder,
+                                    boolean sparmodus) {
+        PrinterJob job = PrinterJob.createPrinterJob();
+        if (job == null) {
+            Druckablauf.gibFrei();
+            zeigeDruckmeldung(Alert.AlertType.ERROR, "Kein Drucker gefunden",
+                    "Es ist kein Drucker verfügbar. Es wurde kein Druckauftrag erstellt.");
+            return;
+        }
+        job.getJobSettings().setJobName(auftrag);
+        if (!job.showPrintDialog(null)) {
+            job.cancelJob();
+            Druckablauf.gibFrei();
+            return;
+        }
+
+        java.util.concurrent.atomic.AtomicBoolean abbruch = new java.util.concurrent.atomic.AtomicBoolean();
+        Label text = new Label("Seite 0 von " + gesamt);
+        javafx.scene.control.Button abbrechen = new javafx.scene.control.Button("Abbrechen");
+        abbrechen.setOnAction(e -> {
+            abbruch.set(true);
+            abbrechen.setDisable(true);
+            abbrechen.setText("Abbruch nach der aktuellen Seite …");
+        });
+        javafx.stage.Stage dialog = druckdialog("Druck läuft", auftrag, text, abbrechen);
+        dialog.setOnCloseRequest(e -> {
+            abbrechen.fire();
+            e.consume();
+        });
+
+        double breite = job.getJobSettings().getPageLayout().getPrintableWidth();
+        double hoehe = job.getJobSettings().getPageLayout().getPrintableHeight();
+        Druckablauf.Seitenquelle<javafx.scene.Node> seiten = i -> {
+            Image bild = bilder.lade(i);
+            if (bild == null) {
+                return null;
+            }
+            // Knoten ausserhalb einer Szene duerfen im Druck-Thread erzeugt werden.
+            ImageView ansicht = new ImageView(sparmodus ? convertToGrayLight(bild) : bild);
+            ansicht.setPreserveRatio(true);
+            ansicht.setFitWidth(breite);
+            ansicht.setFitHeight(hoehe);
+            StackPane seite = new StackPane(ansicht);
+            seite.setPrefSize(breite, hoehe);
+            return seite;
+        };
+        Druckablauf.Druckziel<javafx.scene.Node> ziel = new Druckablauf.Druckziel<>() {
+            @Override
+            public boolean druckeSeite(javafx.scene.Node seite) {
+                return job.printPage(seite);
+            }
+
+            @Override
+            public boolean beende() {
+                return job.endJob();
+            }
+
+            @Override
+            public void breche() {
+                job.cancelJob();
+            }
+        };
+
+        Thread druck = new Thread(() -> {
+            Druckablauf.Ergebnis ergebnis;
+            try {
+                ergebnis = Druckablauf.fuehreAus(gesamt, seiten, ziel, abbruch::get,
+                        (erledigt, alle) -> Platform.runLater(() -> text.setText("Seite " + erledigt + " von " + alle)));
+            } catch (RuntimeException | Error e) {
+                ergebnis = new Druckablauf.Ergebnis(Druckablauf.Status.FEHLER, gesamt, -1,
+                        "Unerwarteter Fehler: " + e);
+            } finally {
+                Druckablauf.gibFrei();
+            }
+            Druckablauf.Ergebnis r = ergebnis;
+            Platform.runLater(() -> {
+                dialog.setOnCloseRequest(null);
+                dialog.close();
+                zeigeDruckergebnis(auftrag, r);
+            });
+        }, "Druck");
+        druck.setDaemon(true);
+        try {
+            dialog.show();
+            druck.start();
+        } catch (RuntimeException e) {
+            dialog.close();
+            job.cancelJob();
+            Druckablauf.gibFrei();
+            throw e;
+        }
+    }
+
+    private static void zeigeDruckergebnis(String auftrag, Druckablauf.Ergebnis r) {
+        switch (r.status()) {
+            case ERFOLG -> zeigeDruckmeldung(Alert.AlertType.INFORMATION, "Druckauftrag übergeben",
+                    auftrag + ": " + r.gesamt() + " Seite(n) vollständig an das Drucksystem übergeben.");
+            case ABGEBROCHEN -> zeigeDruckmeldung(Alert.AlertType.INFORMATION, "Druck abgebrochen",
+                    Druckablauf.fehlertext(r));
+            case FEHLER -> zeigeDruckmeldung(Alert.AlertType.ERROR, "Druck fehlgeschlagen",
+                    r.uebergeben() < 0
+                            ? r.meldung() + "\n\nDer Druckauftrag ist in einem unklaren Zustand."
+                            : Druckablauf.fehlertext(r));
+        }
+    }
+
+    private static javafx.stage.Stage druckdialog(String titel, String auftrag, Label text,
+                                                  javafx.scene.control.Button abbrechen) {
+        javafx.scene.layout.VBox inhalt = new javafx.scene.layout.VBox(10, new Label("Auftrag: " + auftrag), text);
+        if (abbrechen != null) {
+            inhalt.getChildren().add(abbrechen);
+        }
+        inhalt.setPadding(new javafx.geometry.Insets(15));
+        inhalt.setMinWidth(320);
+        javafx.stage.Stage dialog = new javafx.stage.Stage(StageStyle.UTILITY);
+        dialog.initModality(Modality.APPLICATION_MODAL);
+        dialog.setTitle(titel);
+        dialog.setScene(new javafx.scene.Scene(inhalt));
+        if (abbrechen == null) {
+            dialog.setOnCloseRequest(javafx.event.Event::consume);
+        }
+        return dialog;
+    }
+
+    private static void zeigeDruckmeldung(Alert.AlertType typ, String kopf, String text) {
+        Alert alert = new Alert(typ);
+        alert.setTitle("Drucken");
+        alert.setHeaderText(kopf);
+        alert.setContentText(text);
+        alert.showAndWait();
     }
 
     private Image convertToGrayLight(Image image) {
