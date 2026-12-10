@@ -313,7 +313,8 @@ public class PostverordnungenApp extends Application {
         BorderPane root = new BorderPane();
 
         MenuBar menue = createMenuBar();
-        root.setBottom(createStatusBar());
+        HBox statusleiste = createStatusBar();
+        root.setBottom(statusleiste);
 
         gebietListView = new ComboBox<>();
 
@@ -419,6 +420,7 @@ public class PostverordnungenApp extends Application {
         });
 
         stage.show();
+        WindowsTitelleiste.installiere(stage, statusleiste, statusLabel);
 
         List<String> sicherheitsWarnungen = SicherheitsKontext.aktuell().warnungen();
         if (!sicherheitsWarnungen.isEmpty()) {
