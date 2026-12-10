@@ -282,6 +282,7 @@ public class PostverordnungenApp extends Application {
     @Override
     public void start(Stage stage) {
         installiereFehlerbehandlung();
+        installiereLesefehlerAnzeige();
 
         // ORD-SEC-01: Gepruefter Start. Ohne gueltige Konfiguration, Zugangsdaten,
         // bestaetigtes Datenbankziel und passende Rechte startet Ordinata nicht.
@@ -2569,7 +2570,10 @@ public class PostverordnungenApp extends Application {
             lstInhalteDetail.getItems().addAll(liste);
 
         } catch (Exception ex) {
-            ex.printStackTrace();
+            // ORD-REST-04 (ORD-085): Lesefehler sichtbar, nicht als "keine Inhalte"
+            lstInhalteDetail.getItems().clear();
+            statusLabel.setText("Inhalte konnten nicht geladen werden (Datenbankfehler).");
+            Lesefehler.melde("Inhaltseinträge", ex);
         }
     }
 
@@ -3973,6 +3977,32 @@ public class PostverordnungenApp extends Application {
         alert.setContentText(text);
         alert.getDialogPane().setMinWidth(620);
         alert.showAndWait();
+    }
+
+    /** ORD-REST-04 (ORD-085): sichtbare Anzeige zentral gemeldeter Lesefehler; hoechstens ein Hinweis zugleich. */
+    private static final java.util.concurrent.atomic.AtomicBoolean LESEFEHLER_OFFEN =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    private static void installiereLesefehlerAnzeige() {
+        Lesefehler.setzeAnzeige(text -> {
+            if (!LESEFEHLER_OFFEN.compareAndSet(false, true)) {
+                return;   // weitere Folgefehler waehrend eines offenen Hinweises nur protokollieren
+            }
+            Runnable anzeigen = () -> {
+                Alert alert = new Alert(Alert.AlertType.ERROR);
+                alert.setTitle("Ordinata – Lesefehler");
+                alert.setHeaderText("Daten konnten nicht vollständig gelesen werden");
+                alert.setContentText(text);
+                alert.getDialogPane().setMinWidth(560);
+                alert.setOnHidden(e -> LESEFEHLER_OFFEN.set(false));
+                alert.show();
+            };
+            if (Platform.isFxApplicationThread()) {
+                anzeigen.run();
+            } else {
+                Platform.runLater(anzeigen);
+            }
+        });
     }
 
     /**

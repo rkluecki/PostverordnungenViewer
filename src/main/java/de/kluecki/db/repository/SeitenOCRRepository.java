@@ -5,6 +5,7 @@ import de.kluecki.ordinata.security.OcrGebietssuche;
 import de.kluecki.ordinata.security.Schreibeinstieg;
 import de.kluecki.ordinata.security.Schreibvorgang;
 import de.kluecki.db.DatabaseConnection;
+import de.kluecki.db.Lesefehler;
 import de.kluecki.db.model.SeitenOCR;
 import de.kluecki.db.model.SeitenOCRSuchtreffer;
 
@@ -53,7 +54,7 @@ public class SeitenOCRRepository {
         } catch (MehrdeutigeZuordnung e) {
             throw e;
         } catch (Exception e) {
-            e.printStackTrace();
+            de.kluecki.db.Lesefehler.melde(e);   // ORD-REST-04 (ORD-085): sichtbar melden
             return null;
         }
     }
@@ -203,413 +204,279 @@ public class SeitenOCRRepository {
                 + ") und bleibt unveraendert - bitte fachlich pruefen (OCR-Pruefung).";
     }
 
+    // ------------------------------------------------------------------ OCR-Suche (ORD-REST-04)
+
+    /**
+     * ORD-REST-04 (ORD-008): Block gefilterter Treffer. Die SQL-Abfrage liefert eine Obermenge (LIKE-Vorfilter),
+     * der Java-Nachfilter entscheidet ueber jeden Treffer. Geblaettert wird deshalb ueber gefilterte Treffer:
+     * {@code position} und {@code naechstePosition} sind SQL-Zeilenpositionen fuer die Fortsetzung,
+     * {@code weitere} ist nur wahr, wenn tatsaechlich ein weiterer Treffer existiert.
+     */
+    public record Trefferblock(List<SeitenOCRSuchtreffer> treffer, int position, int naechstePosition, boolean weitere) {
+        public Trefferblock {
+            treffer = List.copyOf(treffer);
+        }
+    }
+
+    /** Bindet alle Parameter einer Ausfuehrung neu (K01) einschliesslich Offset und Limit. */
+    @FunctionalInterface
+    interface Parametrierung {
+        void binde(PreparedStatement stmt, int sqlOffset, int sqlLimit) throws SQLException;
+    }
+
+    /** Liest ab sqlOffset hoechstens sqlLimit Zeilen; je Zeile der Treffer oder null (vom Nachfilter verworfen). */
+    @FunctionalInterface
+    interface ZeilenLeser {
+        List<SeitenOCRSuchtreffer> lese(int sqlOffset, int sqlLimit) throws SQLException;
+    }
+
+    /** Sammelt ab {@code position} bis zu {@code limit} gefilterte Treffer, SQL-seitig in Bloecken zu {@code limit} Zeilen. */
+    static Trefferblock blaettere(int position, int limit, OcrSuchabbruch abbruch, ZeilenLeser leser) throws SQLException {
+        int start = Math.max(0, position);
+        int pos = start;
+        List<SeitenOCRSuchtreffer> treffer = new ArrayList<>();
+        while (true) {
+            abbruch.pruefe();
+            List<SeitenOCRSuchtreffer> zeilen = leser.lese(pos, limit);
+            for (int i = 0; i < zeilen.size(); i++) {
+                SeitenOCRSuchtreffer t = zeilen.get(i);
+                if (t == null) {
+                    continue;
+                }
+                if (treffer.size() == limit) {
+                    return new Trefferblock(treffer, start, pos + i, true);
+                }
+                treffer.add(t);
+            }
+            pos += zeilen.size();
+            if (zeilen.size() < limit) {
+                return new Trefferblock(treffer, start, pos, false);
+            }
+        }
+    }
+
     public List<SeitenOCRSuchtreffer> sucheOcrText(int bandId, String suchbegriff, String suchart) {
         return sucheOcrText(bandId, suchbegriff, suchart, 0, STANDARD_SUCH_LIMIT);
     }
 
-    public List<SeitenOCRSuchtreffer> sucheOcrText(
-            int bandId,
-            String suchbegriff,
-            String suchart,
-            int offset,
-            int limit
-    ) {
+    /** {@code offset}/{@code limit} zaehlen gefilterte Treffer (ORD-REST-04). */
+    public List<SeitenOCRSuchtreffer> sucheOcrText(int bandId, String suchbegriff, String suchart, int offset, int limit) {
         return sucheOcrText(bandId, suchbegriff, suchart, offset, limit, new OcrSuchabbruch());
     }
 
-    public List<SeitenOCRSuchtreffer> sucheOcrText(
-            int bandId,
-            String suchbegriff,
-            String suchart,
-            int offset,
-            int limit,
-            OcrSuchabbruch abbruch
-    ) {
+    public List<SeitenOCRSuchtreffer> sucheOcrText(int bandId, String suchbegriff, String suchart, int offset, int limit,
+                                                   OcrSuchabbruch abbruch) {
+        int o = bereinigeOffset(offset);
+        return ab(o, sucheOcrTextBlock(bandId, suchbegriff, suchart, 0, o + bereinigeLimit(limit), abbruch));
+    }
 
-        List<SeitenOCRSuchtreffer> treffer = new ArrayList<>();
-
+    public Trefferblock sucheOcrTextBlock(int bandId, String suchbegriff, String suchart, int position, int limit,
+                                          OcrSuchabbruch abbruch) {
         if (suchbegriff == null || suchbegriff.trim().isBlank()) {
-            return treffer;
+            return leer(position);
         }
-
-        int offsetBereinigt = bereinigeOffset(offset);
-        int limitBereinigt = bereinigeLimit(limit);
-
-        String sql = LeseAbfrage.OCRSUCHE_BAND.sql();
-
-        abbruch.pruefe();
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql);
-             var registrierung = abbruch.registriere(stmt)) {
-
-            String suchbegriffBereinigt = suchbegriff.trim();
-            String muster = baueLikeMuster(suchbegriffBereinigt, suchart);
-
-            stmt.setInt(1, bandId);
-            stmt.setString(2, muster);
-            stmt.setString(3, muster);
-            stmt.setInt(4, offsetBereinigt);
-            stmt.setInt(5, limitBereinigt);
-
-            abbruch.pruefe();
-            try (ResultSet rs = stmt.executeQuery()) {
-
-                while (rs.next()) {
-                    abbruch.pruefe();
-                    SeitenOCRSuchtreffer suchtreffer = new SeitenOCRSuchtreffer();
-
-                    String ocrText = rs.getString("OCRText");
-                    String ocrTextKorrigiert = rs.getString("OCRTextKorrigiert");
-
-                    boolean trefferOriginal =
-                            passtSuchbegriff(ocrText, suchbegriffBereinigt, suchart);
-
-                    boolean trefferKorrigiert =
-                            passtSuchbegriff(ocrTextKorrigiert, suchbegriffBereinigt, suchart);
-
-                    if (!trefferOriginal && !trefferKorrigiert) {
-                        continue;
-                    }
-
-                    String trefferArt;
-                    String textFuerAusschnitt;
-
-                    if (trefferOriginal && trefferKorrigiert) {
-                        trefferArt = "Original + korrigiert";
-                        textFuerAusschnitt = ocrTextKorrigiert;
-                    } else if (trefferKorrigiert) {
-                        trefferArt = "Korrigierte Fassung";
-                        textFuerAusschnitt = ocrTextKorrigiert;
-                    } else {
-                        trefferArt = "Original-OCR";
-                        textFuerAusschnitt = ocrText;
-                    }
-
-                    suchtreffer.setSeitenOCRID(rs.getInt("SeitenOCRID"));
-                    suchtreffer.setBandID(rs.getInt("BandID"));
-                    suchtreffer.setBildIndex(rs.getInt("BildIndex"));
-                    suchtreffer.setDateiname(rs.getString("Dateiname"));
-                    suchtreffer.setLogischeSeite(rs.getString("LogischeSeite"));
-                    suchtreffer.setOcrQuelle(rs.getString("OCRQuelle"));
-                    suchtreffer.setOcrFormat(rs.getString("OCRFormat"));
-
-                    suchtreffer.setTrefferArt(trefferArt);
-                    suchtreffer.setSuchbegriff(suchbegriffBereinigt);
-                    suchtreffer.setSuchart(suchart);
-                    suchtreffer.setTextAusschnitt(
-                            erstelleTextAusschnitt(textFuerAusschnitt, suchbegriffBereinigt, suchart)
-                    );
-
-                    treffer.add(suchtreffer);
-                }
-            }
-
-        } catch (Exception e) {
-            abbruch.pruefe();
-            // ORD-SEC-02b (ORD-028/085): Fehler nicht als leere Trefferliste darstellen
-            throw new IllegalStateException("OCR-Suche fehlgeschlagen: " + e.getMessage(), e);
-        }
-
-        abbruch.pruefe();
-        return treffer;
+        String begriff = suchbegriff.trim();
+        String muster = sqlMuster(begriff, suchart);
+        return suche(LeseAbfrage.OCRSUCHE_BAND.sql(), position, limit, abbruch, begriff, suchart, false,
+                (stmt, off, lim) -> {
+                    stmt.setInt(1, bandId);
+                    stmt.setString(2, muster);
+                    stmt.setString(3, muster);
+                    stmt.setInt(4, off);
+                    stmt.setInt(5, lim);
+                });
     }
 
     public List<SeitenOCRSuchtreffer> sucheOcrTextImGebiet(String gebiet, String suchbegriff, String suchart) {
         return sucheOcrTextImGebiet(gebiet, suchbegriff, suchart, 0, STANDARD_SUCH_LIMIT);
     }
 
-    public List<SeitenOCRSuchtreffer> sucheOcrTextImGebiet(
-            String gebiet,
-            String suchbegriff,
-            String suchart,
-            int offset,
-            int limit
-    ) {
-        return sucheOcrTextImGebiet(
-                gebiet,
-                suchbegriff,
-                suchart,
-                null,
-                null,
-                offset,
-                limit
-        );
+    public List<SeitenOCRSuchtreffer> sucheOcrTextImGebiet(String gebiet, String suchbegriff, String suchart,
+                                                           int offset, int limit) {
+        return sucheOcrTextImGebiet(gebiet, suchbegriff, suchart, null, null, offset, limit);
     }
 
-    public List<SeitenOCRSuchtreffer> sucheOcrTextImGebiet(
-            String gebiet,
-            String suchbegriff,
-            String suchart,
-            Integer jahrVon,
-            Integer jahrBis,
-            int offset,
-            int limit
-    ) {
+    public List<SeitenOCRSuchtreffer> sucheOcrTextImGebiet(String gebiet, String suchbegriff, String suchart,
+                                                           Integer jahrVon, Integer jahrBis, int offset, int limit) {
         return sucheOcrTextImGebiet(gebiet, suchbegriff, suchart, jahrVon, jahrBis, offset, limit, new OcrSuchabbruch());
     }
 
-    public List<SeitenOCRSuchtreffer> sucheOcrTextImGebiet(
-            String gebiet,
-            String suchbegriff,
-            String suchart,
-            Integer jahrVon,
-            Integer jahrBis,
-            int offset,
-            int limit,
-            OcrSuchabbruch abbruch
-    ) {
+    /** {@code offset}/{@code limit} zaehlen gefilterte Treffer (ORD-REST-04). */
+    public List<SeitenOCRSuchtreffer> sucheOcrTextImGebiet(String gebiet, String suchbegriff, String suchart,
+                                                           Integer jahrVon, Integer jahrBis, int offset, int limit,
+                                                           OcrSuchabbruch abbruch) {
+        int o = bereinigeOffset(offset);
+        return ab(o, sucheOcrTextImGebietBlock(gebiet, suchbegriff, suchart, jahrVon, jahrBis, 0,
+                o + bereinigeLimit(limit), abbruch));
+    }
 
-        List<SeitenOCRSuchtreffer> treffer = new ArrayList<>();
-
-        if (gebiet == null || gebiet.trim().isBlank()) {
-            return treffer;
+    public Trefferblock sucheOcrTextImGebietBlock(String gebiet, String suchbegriff, String suchart,
+                                                  Integer jahrVon, Integer jahrBis, int position, int limit,
+                                                  OcrSuchabbruch abbruch) {
+        if (gebiet == null || gebiet.trim().isBlank() || suchbegriff == null || suchbegriff.trim().isBlank()) {
+            return leer(position);
         }
-
-        if (suchbegriff == null || suchbegriff.trim().isBlank()) {
-            return treffer;
-        }
-
-        int offsetBereinigt = bereinigeOffset(offset);
-        int limitBereinigt = bereinigeLimit(limit);
-
-        boolean enthaeltAlleWoerter =
-                "enthält alle Wörter".equals(suchart);
-
-        String[] suchwoerter = enthaeltAlleWoerter
-                ? suchbegriff.trim().split("\\s+")
-                : new String[0];
-
+        String begriff = suchbegriff.trim();
+        String land = gebiet.trim();
+        boolean alleWoerter = ALLE_WOERTER.equals(suchart);
+        // ORD-REST-04 (ORD-007/014): je Wort eine eigene, maskierte Bedingung
+        List<String> wortmuster = alleWoerter
+                ? woerter(begriff).stream().map(LikeMuster::enthaeltLiteral).toList()
+                : List.of(sqlMuster(begriff, suchart));
         // ORD-SEC-01a.2: SQL-Text ausschliesslich aus der registrierten dynamischen Form des Abfragekatalogs
-        String sql = enthaeltAlleWoerter
-                ? OcrGebietssuche.alleWoerter(suchwoerter.length).sql()
+        String sql = alleWoerter
+                ? OcrGebietssuche.alleWoerter(wortmuster.size()).sql()
                 : OcrGebietssuche.einzelmuster().sql();
-
-        abbruch.pruefe();
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql);
-             var registrierung = abbruch.registriere(stmt)) {
-
-            String suchbegriffBereinigt = suchbegriff.trim();
-            String muster = baueLikeMuster(suchbegriffBereinigt, suchart);
-
-            int parameterIndex = 1;
-
-            stmt.setString(parameterIndex++, gebiet.trim());
-
-            stmt.setObject(parameterIndex++, jahrVon);
-            stmt.setObject(parameterIndex++, jahrVon);
-
-            stmt.setObject(parameterIndex++, jahrBis);
-            stmt.setObject(parameterIndex++, jahrBis);
-
-            if (enthaeltAlleWoerter) {
-
-                for (String wort : suchwoerter) {
-                    stmt.setString(parameterIndex++, "%" + wort + "%");
-                }
-
-                for (String wort : suchwoerter) {
-                    stmt.setString(parameterIndex++, "%" + wort + "%");
-                }
-
-            } else {
-
-                stmt.setString(parameterIndex++, muster);
-                stmt.setString(parameterIndex++, muster);
+        return suche(sql, position, limit, abbruch, begriff, suchart, true, (stmt, off, lim) -> {
+            int i = 1;
+            stmt.setString(i++, land);
+            stmt.setObject(i++, jahrVon);
+            stmt.setObject(i++, jahrVon);
+            stmt.setObject(i++, jahrBis);
+            stmt.setObject(i++, jahrBis);
+            for (String m : wortmuster) {
+                stmt.setString(i++, m);
             }
-
-            stmt.setInt(parameterIndex++, offsetBereinigt);
-            stmt.setInt(parameterIndex, limitBereinigt);
-
-            abbruch.pruefe();
-            try (ResultSet rs = stmt.executeQuery()) {
-
-                while (rs.next()) {
-                    abbruch.pruefe();
-                    SeitenOCRSuchtreffer suchtreffer = new SeitenOCRSuchtreffer();
-
-                    String ocrText = rs.getString("OCRText");
-                    String ocrTextKorrigiert = rs.getString("OCRTextKorrigiert");
-
-                    boolean trefferOriginal =
-                            passtSuchbegriff(ocrText, suchbegriffBereinigt, suchart);
-
-                    boolean trefferKorrigiert =
-                            passtSuchbegriff(ocrTextKorrigiert, suchbegriffBereinigt, suchart);
-
-                    if (!trefferOriginal && !trefferKorrigiert) {
-                        continue;
-                    }
-
-                    String trefferArt;
-                    String textFuerAusschnitt;
-
-                    if (trefferOriginal && trefferKorrigiert) {
-                        trefferArt = "Original + korrigiert";
-                        textFuerAusschnitt = ocrTextKorrigiert;
-                    } else if (trefferKorrigiert) {
-                        trefferArt = "Korrigierte Fassung";
-                        textFuerAusschnitt = ocrTextKorrigiert;
-                    } else {
-                        trefferArt = "Original-OCR";
-                        textFuerAusschnitt = ocrText;
-                    }
-
-                    Integer bandJahr = (Integer) rs.getObject("Jahr");
-                    Integer bandJahrVon = (Integer) rs.getObject("JahrVon");
-                    Integer bandJahrBis = (Integer) rs.getObject("JahrBis");
-
-                    suchtreffer.setSeitenOCRID(rs.getInt("SeitenOCRID"));
-                    suchtreffer.setBandID(rs.getInt("BandID"));
-                    suchtreffer.setBildIndex(rs.getInt("BildIndex"));
-                    suchtreffer.setDateiname(rs.getString("Dateiname"));
-                    suchtreffer.setLogischeSeite(rs.getString("LogischeSeite"));
-                    suchtreffer.setOcrQuelle(rs.getString("OCRQuelle"));
-                    suchtreffer.setOcrFormat(rs.getString("OCRFormat"));
-
-                    suchtreffer.setGebiet(rs.getString("Land"));
-                    suchtreffer.setBandAnzeige(
-                            baueBandAnzeige(bandJahr, bandJahrVon, bandJahrBis)
-                    );
-
-                    suchtreffer.setTrefferArt(trefferArt);
-                    suchtreffer.setSuchbegriff(suchbegriffBereinigt);
-                    suchtreffer.setSuchart(suchart);
-                    suchtreffer.setTextAusschnitt(
-                            erstelleTextAusschnitt(
-                                    textFuerAusschnitt,
-                                    suchbegriffBereinigt,
-                                    suchart
-                            )
-                    );
-
-                    treffer.add(suchtreffer);
-                }
+            for (String m : wortmuster) {
+                stmt.setString(i++, m);
             }
-
-        } catch (Exception e) {
-            abbruch.pruefe();
-            // ORD-SEC-02b (ORD-028/085): Fehler nicht als leere Trefferliste darstellen
-            throw new IllegalStateException("OCR-Suche fehlgeschlagen: " + e.getMessage(), e);
-        }
-
-        abbruch.pruefe();
-        return treffer;
+            stmt.setInt(i++, off);
+            stmt.setInt(i, lim);
+        });
     }
 
     public List<SeitenOCRSuchtreffer> sucheOcrTextAlleGebiete(String suchbegriff, String suchart) {
         return sucheOcrTextAlleGebiete(suchbegriff, suchart, 0, STANDARD_SUCH_LIMIT);
     }
 
-    public List<SeitenOCRSuchtreffer> sucheOcrTextAlleGebiete(
-            String suchbegriff,
-            String suchart,
-            int offset,
-            int limit
-    ) {
+    public List<SeitenOCRSuchtreffer> sucheOcrTextAlleGebiete(String suchbegriff, String suchart, int offset, int limit) {
         return sucheOcrTextAlleGebiete(suchbegriff, suchart, offset, limit, new OcrSuchabbruch());
     }
 
-    public List<SeitenOCRSuchtreffer> sucheOcrTextAlleGebiete(
-            String suchbegriff,
-            String suchart,
-            int offset,
-            int limit,
-            OcrSuchabbruch abbruch
-    ) {
+    /** {@code offset}/{@code limit} zaehlen gefilterte Treffer (ORD-REST-04). */
+    public List<SeitenOCRSuchtreffer> sucheOcrTextAlleGebiete(String suchbegriff, String suchart, int offset, int limit,
+                                                              OcrSuchabbruch abbruch) {
+        int o = bereinigeOffset(offset);
+        return ab(o, sucheOcrTextAlleGebieteBlock(suchbegriff, suchart, 0, o + bereinigeLimit(limit), abbruch));
+    }
 
-        List<SeitenOCRSuchtreffer> treffer = new ArrayList<>();
-
+    public Trefferblock sucheOcrTextAlleGebieteBlock(String suchbegriff, String suchart, int position, int limit,
+                                                     OcrSuchabbruch abbruch) {
         if (suchbegriff == null || suchbegriff.trim().isBlank()) {
-            return treffer;
+            return leer(position);
         }
+        String begriff = suchbegriff.trim();
+        String muster = sqlMuster(begriff, suchart);
+        return suche(LeseAbfrage.OCRSUCHE_ALLE_GEBIETE.sql(), position, limit, abbruch, begriff, suchart, true,
+                (stmt, off, lim) -> {
+                    stmt.setString(1, muster);
+                    stmt.setString(2, muster);
+                    stmt.setInt(3, off);
+                    stmt.setInt(4, lim);
+                });
+    }
 
-        int offsetBereinigt = bereinigeOffset(offset);
-        int limitBereinigt = bereinigeLimit(limit);
+    private static final String ALLE_WOERTER = "enthält alle Wörter";
 
-        String sql = LeseAbfrage.OCRSUCHE_ALLE_GEBIETE.sql();
+    private static Trefferblock leer(int position) {
+        int p = Math.max(0, position);
+        return new Trefferblock(List.of(), p, p, false);
+    }
 
+    private static List<SeitenOCRSuchtreffer> ab(int offset, Trefferblock block) {
+        List<SeitenOCRSuchtreffer> t = block.treffer();
+        return offset >= t.size() ? new ArrayList<>() : new ArrayList<>(t.subList(offset, t.size()));
+    }
+
+    static List<String> woerter(String begriff) {
+        return List.of(begriff.trim().split("\\s+"));
+    }
+
+    /**
+     * ORD-REST-04 (ORD-014/007): LIKE-Vorfilter als Obermenge der fachlichen Suchart. %, _ und [ gelten als Text,
+     * ausser bei Wildcard (% und _ bleiben Platzhalter). "enthält alle Wörter" filtert ueber das laengste Wort vor;
+     * alle Woerter prueft der Nachfilter.
+     */
+    static String sqlMuster(String begriff, String suchart) {
+        String wert = begriff.trim();
+        if ("Wildcard".equals(suchart)) {
+            return "%" + LikeMuster.mitPlatzhaltern(wert) + "%";
+        }
+        if (ALLE_WOERTER.equals(suchart)) {
+            String laengstes = woerter(wert).stream().max(java.util.Comparator.comparingInt(String::length)).orElse(wert);
+            return LikeMuster.enthaeltLiteral(laengstes);
+        }
+        return LikeMuster.enthaeltLiteral(wert);
+    }
+
+    private Trefferblock suche(String sql, int position, int limit, OcrSuchabbruch abbruch, String begriff,
+                               String suchart, boolean mitGebiet, Parametrierung parameter) {
+        int lim = bereinigeLimit(limit);
         abbruch.pruefe();
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql);
              var registrierung = abbruch.registriere(stmt)) {
-
-            String suchbegriffBereinigt = suchbegriff.trim();
-            String muster = baueLikeMuster(suchbegriffBereinigt, suchart);
-
-            stmt.setString(1, muster);
-            stmt.setString(2, muster);
-            stmt.setInt(3, offsetBereinigt);
-            stmt.setInt(4, limitBereinigt);
-
-            abbruch.pruefe();
-            try (ResultSet rs = stmt.executeQuery()) {
-
-                while (rs.next()) {
-                    abbruch.pruefe();
-                    SeitenOCRSuchtreffer suchtreffer = new SeitenOCRSuchtreffer();
-
-                    String ocrText = rs.getString("OCRText");
-                    String ocrTextKorrigiert = rs.getString("OCRTextKorrigiert");
-
-                    boolean trefferOriginal =
-                            passtSuchbegriff(ocrText, suchbegriffBereinigt, suchart);
-
-                    boolean trefferKorrigiert =
-                            passtSuchbegriff(ocrTextKorrigiert, suchbegriffBereinigt, suchart);
-
-                    if (!trefferOriginal && !trefferKorrigiert) {
-                        continue;
+            Trefferblock block = blaettere(position, lim, abbruch, (off, l) -> {
+                parameter.binde(stmt, off, l);
+                abbruch.pruefe();
+                List<SeitenOCRSuchtreffer> zeilen = new ArrayList<>();
+                try (ResultSet rs = stmt.executeQuery()) {
+                    while (rs.next()) {
+                        abbruch.pruefe();
+                        zeilen.add(treffer(rs, begriff, suchart, mitGebiet));
                     }
-
-                    String trefferArt;
-                    String textFuerAusschnitt;
-
-                    if (trefferOriginal && trefferKorrigiert) {
-                        trefferArt = "Original + korrigiert";
-                        textFuerAusschnitt = ocrTextKorrigiert;
-                    } else if (trefferKorrigiert) {
-                        trefferArt = "Korrigierte Fassung";
-                        textFuerAusschnitt = ocrTextKorrigiert;
-                    } else {
-                        trefferArt = "Original-OCR";
-                        textFuerAusschnitt = ocrText;
-                    }
-
-                    Integer jahr = (Integer) rs.getObject("Jahr");
-                    Integer jahrVon = (Integer) rs.getObject("JahrVon");
-                    Integer jahrBis = (Integer) rs.getObject("JahrBis");
-
-                    suchtreffer.setSeitenOCRID(rs.getInt("SeitenOCRID"));
-                    suchtreffer.setBandID(rs.getInt("BandID"));
-                    suchtreffer.setBildIndex(rs.getInt("BildIndex"));
-                    suchtreffer.setDateiname(rs.getString("Dateiname"));
-                    suchtreffer.setLogischeSeite(rs.getString("LogischeSeite"));
-                    suchtreffer.setOcrQuelle(rs.getString("OCRQuelle"));
-                    suchtreffer.setOcrFormat(rs.getString("OCRFormat"));
-
-                    suchtreffer.setGebiet(rs.getString("Land"));
-                    suchtreffer.setBandAnzeige(baueBandAnzeige(jahr, jahrVon, jahrBis));
-
-                    suchtreffer.setTrefferArt(trefferArt);
-                    suchtreffer.setSuchbegriff(suchbegriffBereinigt);
-                    suchtreffer.setSuchart(suchart);
-                    suchtreffer.setTextAusschnitt(
-                            erstelleTextAusschnitt(textFuerAusschnitt, suchbegriffBereinigt, suchart)
-                    );
-
-                    treffer.add(suchtreffer);
                 }
-            }
-
+                return zeilen;
+            });
+            abbruch.pruefe();
+            return block;
         } catch (Exception e) {
             abbruch.pruefe();
-            // ORD-SEC-02b (ORD-028/085): Fehler nicht als leere Trefferliste darstellen
-            throw new IllegalStateException("OCR-Suche fehlgeschlagen: " + e.getMessage(), e);
+            // ORD-085: Fehler nie als leere Trefferliste; Zeitueberschreitung erkennbar
+            throw Lesefehler.alsAusnahme("OCR-Suche", e);
         }
+    }
 
-        abbruch.pruefe();
-        return treffer;
+    /** Nachfilter einer Zeile; null, wenn weder Original- noch korrigierter Text fachlich passt. */
+    private SeitenOCRSuchtreffer treffer(ResultSet rs, String begriff, String suchart, boolean mitGebiet)
+            throws SQLException {
+        String ocrText = rs.getString("OCRText");
+        String ocrTextKorrigiert = rs.getString("OCRTextKorrigiert");
+        boolean trefferOriginal = passtSuchbegriff(ocrText, begriff, suchart);
+        boolean trefferKorrigiert = passtSuchbegriff(ocrTextKorrigiert, begriff, suchart);
+        if (!trefferOriginal && !trefferKorrigiert) {
+            return null;
+        }
+        String trefferArt;
+        String textFuerAusschnitt;
+        if (trefferOriginal && trefferKorrigiert) {
+            trefferArt = "Original + korrigiert";
+            textFuerAusschnitt = ocrTextKorrigiert;
+        } else if (trefferKorrigiert) {
+            trefferArt = "Korrigierte Fassung";
+            textFuerAusschnitt = ocrTextKorrigiert;
+        } else {
+            trefferArt = "Original-OCR";
+            textFuerAusschnitt = ocrText;
+        }
+        SeitenOCRSuchtreffer t = new SeitenOCRSuchtreffer();
+        t.setSeitenOCRID(rs.getInt("SeitenOCRID"));
+        t.setBandID(rs.getInt("BandID"));
+        t.setBildIndex(rs.getInt("BildIndex"));
+        t.setDateiname(rs.getString("Dateiname"));
+        t.setLogischeSeite(rs.getString("LogischeSeite"));
+        t.setOcrQuelle(rs.getString("OCRQuelle"));
+        t.setOcrFormat(rs.getString("OCRFormat"));
+        if (mitGebiet) {
+            t.setGebiet(rs.getString("Land"));
+            t.setBandAnzeige(baueBandAnzeige((Integer) rs.getObject("Jahr"), (Integer) rs.getObject("JahrVon"),
+                    (Integer) rs.getObject("JahrBis")));
+        }
+        t.setTrefferArt(trefferArt);
+        t.setSuchbegriff(begriff);
+        t.setSuchart(suchart);
+        t.setTextAusschnitt(erstelleTextAusschnitt(textFuerAusschnitt, begriff, suchart));
+        return t;
     }
 
     private String baueBandAnzeige(Integer jahr, Integer jahrVon, Integer jahrBis) {
@@ -631,28 +498,6 @@ public class SeitenOCRRepository {
         }
 
         return "";
-    }
-
-    private String baueLikeMuster(String suchbegriff, String suchart) {
-
-        if (suchbegriff == null) {
-            return "";
-        }
-
-        String wert = suchbegriff.trim();
-
-        if (suchart == null || suchart.isBlank()) {
-            return "%" + wert + "%";
-        }
-
-        return switch (suchart) {
-            case "exakt" -> "%" + wert + "%";
-            case "beginnt mit" -> "%" + wert + "%";
-            case "endet mit" -> "%" + wert + "%";
-            case "Wildcard" -> "%" + wert + "%";
-            case "enthält" -> "%" + wert + "%";
-            default -> "%" + wert + "%";
-        };
     }
 
     private boolean passtSuchbegriff(String text, String suchbegriff, String suchart) {

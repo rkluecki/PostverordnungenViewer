@@ -63,6 +63,20 @@ class InhaltseinheitenAuswahlTest {
     }
 
     @Test
+    void fehlgeschlagenesNeuladenLeertDieListeStattVeralteteEintraegeZuZeigen() {
+        var daten = javafx.collections.FXCollections.observableArrayList(eintrag("1", 10), eintrag("2", 11));
+        RuntimeException fehler = InhaltseinheitenWindow.ersetze(daten, () -> {
+            throw new IllegalStateException(new java.sql.SQLException("Verbindung unterbrochen"));
+        });
+        assertTrue(fehler instanceof de.kluecki.db.Lesefehler.Ausnahme);
+        assertTrue(daten.isEmpty(), "keine veralteten Eintraege nach fehlgeschlagenem Neuladen");
+
+        InhaltTabellenEintrag neu = eintrag("3", 12);
+        assertEquals(null, InhaltseinheitenWindow.ersetze(daten, () -> List.of(neu)));
+        assertEquals(List.of(neu), daten);
+    }
+
+    @Test
     void eintraegeOhneNummerStehenAmEnde() {
         InhaltTabellenEintrag ohne = eintrag(null, 5);
         InhaltTabellenEintrag eins = eintrag("1", 9);

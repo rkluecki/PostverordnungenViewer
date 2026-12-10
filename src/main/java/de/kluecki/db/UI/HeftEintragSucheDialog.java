@@ -304,14 +304,17 @@ public class HeftEintragSucheDialog {
                     table.requestFocus();
                 }
 
-            } catch (SQLException ex) {
+            } catch (SQLException | RuntimeException ex) {
+                // ORD-REST-04 (ORD-085): keine alte Trefferzahl und keine leere Liste als Ergebnis ausgeben
+                table.getItems().clear();
+                RuntimeException fehler = de.kluecki.db.Lesefehler.alsAusnahme("Titelsuche", ex);
+                lblTreffer.setText(fehler instanceof java.util.concurrent.CancellationException
+                        ? "Suche abgebrochen" : "Suche fehlgeschlagen");
                 Alert alert = new Alert(Alert.AlertType.ERROR);
                 alert.setTitle("Datenbankfehler");
-                alert.setHeaderText(null);
-                alert.setContentText("Die Suche konnte nicht ausgeführt werden.");
+                alert.setHeaderText("Die Suche konnte nicht ausgeführt werden.");
+                alert.setContentText(fehler.getMessage());
                 alert.showAndWait();
-
-                ex.printStackTrace();
             }
         });
 

@@ -44,7 +44,7 @@ public class QuelleRepository {
             }
 
         } catch (Exception ex) {
-            ex.printStackTrace();
+            de.kluecki.db.Lesefehler.melde(ex);   // ORD-REST-04 (ORD-085): sichtbar melden
         }
 
         return quellen;
@@ -81,7 +81,7 @@ public class QuelleRepository {
             }
 
         } catch (Exception ex) {
-            ex.printStackTrace();
+            de.kluecki.db.Lesefehler.melde(ex);   // ORD-REST-04 (ORD-085): sichtbar melden
         }
 
         return 0;
@@ -120,7 +120,7 @@ public class QuelleRepository {
             }
 
         } catch (Exception ex) {
-            ex.printStackTrace();
+            de.kluecki.db.Lesefehler.melde(ex);   // ORD-REST-04 (ORD-085): sichtbar melden
         }
 
         return 0;
@@ -156,7 +156,7 @@ public class QuelleRepository {
             }
 
         } catch (Exception e) {
-            e.printStackTrace();
+            de.kluecki.db.Lesefehler.melde(e);   // ORD-REST-04 (ORD-085): sichtbar melden
         }
 
         return liste;
@@ -171,7 +171,7 @@ public class QuelleRepository {
         try {
             return ladeBandNavigation(gebiet);
         } catch (Exception e) {
-            e.printStackTrace();
+            de.kluecki.db.Lesefehler.melde(e);   // ORD-REST-04 (ORD-085): sichtbar melden
             return List.of();
         }
     }
@@ -252,7 +252,7 @@ public class QuelleRepository {
             }
 
         } catch (Exception e) {
-            e.printStackTrace();
+            de.kluecki.db.Lesefehler.melde(e);   // ORD-REST-04 (ORD-085): sichtbar melden
         }
 
         return liste;
@@ -293,7 +293,7 @@ public class QuelleRepository {
             }
 
         } catch (Exception e) {
-            e.printStackTrace();
+            de.kluecki.db.Lesefehler.melde(e);   // ORD-REST-04 (ORD-085): sichtbar melden
         }
 
         return liste;
@@ -317,7 +317,7 @@ public class QuelleRepository {
             }
 
         } catch (Exception e) {
-            e.printStackTrace();
+            de.kluecki.db.Lesefehler.melde(e);   // ORD-REST-04 (ORD-085): sichtbar melden
         }
 
         return liste;
@@ -339,7 +339,7 @@ public class QuelleRepository {
             }
 
         } catch (Exception e) {
-            e.printStackTrace();
+            de.kluecki.db.Lesefehler.melde(e);   // ORD-REST-04 (ORD-085): sichtbar melden
 
             throw new RuntimeException(
                     "Unterbände konnten nicht geprüft werden.",
@@ -369,7 +369,7 @@ public class QuelleRepository {
             }
 
         } catch (Exception e) {
-            e.printStackTrace();
+            de.kluecki.db.Lesefehler.melde(e);   // ORD-REST-04 (ORD-085): sichtbar melden
 
             throw new RuntimeException(
                     "Unterband konnte nicht auf Dubletten geprüft werden.",

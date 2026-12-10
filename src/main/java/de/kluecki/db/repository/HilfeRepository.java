@@ -36,7 +36,7 @@ public class HilfeRepository {
             }
 
         } catch (Exception e) {
-            e.printStackTrace();
+            de.kluecki.db.Lesefehler.melde(e);   // ORD-REST-04 (ORD-085): sichtbar melden
         }
 
         return liste;
@@ -65,7 +65,7 @@ public class HilfeRepository {
             }
 
         } catch (Exception e) {
-            e.printStackTrace();
+            de.kluecki.db.Lesefehler.melde(e);   // ORD-REST-04 (ORD-085): sichtbar melden
         }
 
         return liste;
@@ -94,7 +94,7 @@ public class HilfeRepository {
             }
 
         } catch (Exception e) {
-            e.printStackTrace();
+            de.kluecki.db.Lesefehler.melde(e);   // ORD-REST-04 (ORD-085): sichtbar melden
         }
 
         return liste;
@@ -119,7 +119,7 @@ public class HilfeRepository {
             }
 
         } catch (Exception e) {
-            e.printStackTrace();
+            de.kluecki.db.Lesefehler.melde(e);   // ORD-REST-04 (ORD-085): sichtbar melden
         }
 
         return liste;
@@ -148,7 +148,7 @@ public class HilfeRepository {
             }
 
         } catch (Exception e) {
-            e.printStackTrace();
+            de.kluecki.db.Lesefehler.melde(e);   // ORD-REST-04 (ORD-085): sichtbar melden
         }
 
         return liste;

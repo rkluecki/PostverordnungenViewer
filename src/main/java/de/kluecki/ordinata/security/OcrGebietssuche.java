@@ -43,7 +43,7 @@ public final class OcrGebietssuche implements DynamischeAbfrageForm {
 
     private static final String BEDINGUNG_EINZELMUSTER = "s.OCRText LIKE ? OR s.OCRTextKorrigiert LIKE ?";
 
-    /** Unveraendert aus SeitenOCRRepository#sucheOcrTextImGebiet uebernommen; %s = Suchbedingung. */
+    /** Aus SeitenOCRRepository#sucheOcrTextImGebiet; %s = Suchbedingung. ORD-REST-04: SeitenOCRID als eindeutige Folge fuer OFFSET. */
     private static final String VORLAGE = """
         SELECT
             s.SeitenOCRID,
@@ -78,7 +78,8 @@ public final class OcrGebietssuche implements DynamischeAbfrageForm {
         ORDER BY
             q.Jahr,
             q.JahrVon,
-            s.BildIndex
+            s.BildIndex,
+            s.SeitenOCRID
         OFFSET ? ROWS
         FETCH NEXT ? ROWS ONLY
         """;

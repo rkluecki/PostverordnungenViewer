@@ -82,7 +82,7 @@ public class HeftEintragRepository {
             }
 
         } catch (SQLException e) {
-            e.printStackTrace();
+            de.kluecki.db.Lesefehler.melde(e);   // ORD-REST-04 (ORD-085): sichtbar melden
         }
 
         return liste;
@@ -219,10 +219,10 @@ public class HeftEintragRepository {
 
         try (Connection connection = DatabaseConnection.getConnection();
              PreparedStatement stmt = connection.prepareStatement(sql)) {
-            stmt.setString(1, "%" + suchtext + "%");
-            stmt.setString(2, "%" + suchtext + "%");
+            stmt.setString(1, LikeMuster.enthaeltLiteral(suchtext));   // ORD-REST-04a: %, _ und [ als Text (Nutzerentscheidung 10.12.2026)
+            stmt.setString(2, LikeMuster.enthaeltLiteral(suchtext));   // ORD-REST-04a: %, _ und [ als Text (Nutzerentscheidung 10.12.2026)
             stmt.setString(3, suchtext);
-            stmt.setString(4, "%" + suchtext + "%");
+            stmt.setString(4, LikeMuster.enthaeltLiteral(suchtext));   // ORD-REST-04a: %, _ und [ als Text (Nutzerentscheidung 10.12.2026)
 
             try (ResultSet rs = stmt.executeQuery()) {
                 while (rs.next()) {
@@ -268,8 +268,8 @@ public class HeftEintragRepository {
 
         try (Connection connection = DatabaseConnection.getConnection();
              PreparedStatement stmt = connection.prepareStatement(sql)) {
-            stmt.setString(1, "%" + suchtext + "%");
-            stmt.setString(2, "%" + suchtext + "%");
+            stmt.setString(1, LikeMuster.enthaeltLiteral(suchtext));   // ORD-REST-04a: %, _ und [ als Text (Nutzerentscheidung 10.12.2026)
+            stmt.setString(2, LikeMuster.enthaeltLiteral(suchtext));   // ORD-REST-04a: %, _ und [ als Text (Nutzerentscheidung 10.12.2026)
             stmt.setInt(3, bandId);
 
             try (ResultSet rs = stmt.executeQuery()) {
@@ -316,8 +316,8 @@ public class HeftEintragRepository {
 
         try (Connection connection = DatabaseConnection.getConnection();
              PreparedStatement stmt = connection.prepareStatement(sql)) {
-            stmt.setString(1, "%" + suchtext + "%");
-            stmt.setString(2, "%" + suchtext + "%");
+            stmt.setString(1, LikeMuster.enthaeltLiteral(suchtext));   // ORD-REST-04a: %, _ und [ als Text (Nutzerentscheidung 10.12.2026)
+            stmt.setString(2, LikeMuster.enthaeltLiteral(suchtext));   // ORD-REST-04a: %, _ und [ als Text (Nutzerentscheidung 10.12.2026)
             stmt.setString(3, gebiet);
 
             try (ResultSet rs = stmt.executeQuery()) {
@@ -389,7 +389,7 @@ public class HeftEintragRepository {
             }
 
         }catch(SQLException ex){
-            ex.printStackTrace();
+            de.kluecki.db.Lesefehler.melde(ex);   // ORD-REST-04 (ORD-085): sichtbar melden
         }
 
         return liste;

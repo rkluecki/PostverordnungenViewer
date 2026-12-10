@@ -353,14 +353,15 @@ public class OcrSucheDialog {
             laufendeSuche[0] = abbruch;
 
             leseauftraege.lade(pruefe -> suche(repository, anfrage, bandId, gebiet, bandAnzeige, abbruch),
-                    treffer -> {
+                    block -> {
                         laufendeSuche[0] = null;
-                        angezeigteSuche[0] = anfrage;
+                        // ORD-REST-04 (ORD-008): Fortsetzung ueber gefilterte Treffer, nicht ueber SQL-Zeilen
+                        angezeigteSuche[0] = anfrage.mitErgebnis(block.naechstePosition());
                         btnAbbrechen.setDisable(true);
-                        tblTreffer.setItems(FXCollections.observableArrayList(treffer));
-                        btnVorherigeTreffer.setDisable(anfrage.offset() == 0);
-                        btnWeitereTreffer.setDisable(treffer.size() < TREFFER_PRO_SEITE);
-                        lblStatus.setText(anfrage.status(treffer.size()));
+                        tblTreffer.setItems(FXCollections.observableArrayList(block.treffer()));
+                        btnVorherigeTreffer.setDisable(anfrage.vorherige().isEmpty());
+                        btnWeitereTreffer.setDisable(!block.weitere());
+                        lblStatus.setText(anfrage.status(block.treffer().size()));
                     },
                     fehler -> {
                         laufendeSuche[0] = null;
@@ -455,20 +456,20 @@ public class OcrSucheDialog {
                 return;
             }
 
-            suche.accept(new Suchanfrage(suchbegriff, suchart, suchbereich, jahrVon, jahrBis, 0));
+            suche.accept(Suchanfrage.erste(suchbegriff, suchart, suchbereich, jahrVon, jahrBis));
         });
 
         btnWeitereTreffer.setOnAction(e -> {
             var anfrage = angezeigteSuche[0];
             if (anfrage != null) {
-                suche.accept(anfrage.mitOffset(anfrage.offset() + TREFFER_PRO_SEITE));
+                suche.accept(anfrage.weiter(TREFFER_PRO_SEITE));
             }
         });
 
         btnVorherigeTreffer.setOnAction(e -> {
             var anfrage = angezeigteSuche[0];
-            if (anfrage != null) {
-                suche.accept(anfrage.mitOffset(Math.max(0, anfrage.offset() - TREFFER_PRO_SEITE)));
+            if (anfrage != null && !anfrage.vorherige().isEmpty()) {
+                suche.accept(anfrage.zurueck(TREFFER_PRO_SEITE));
             }
         });
 
@@ -629,29 +630,54 @@ public class OcrSucheDialog {
         dialog.show();
     }
 
-    private static List<SeitenOCRSuchtreffer> suche(SeitenOCRRepository repository, Suchanfrage anfrage,
-                                                   int bandId, String gebiet, String bandAnzeige,
-                                                   OcrSuchabbruch abbruch) {
+    private static SeitenOCRRepository.Trefferblock suche(SeitenOCRRepository repository, Suchanfrage anfrage,
+                                                          int bandId, String gebiet, String bandAnzeige,
+                                                          OcrSuchabbruch abbruch) {
         return switch (anfrage.bereich()) {
-            case "aktuelles Gebiet" -> repository.sucheOcrTextImGebiet(gebiet, anfrage.begriff(), anfrage.art(),
-                    anfrage.jahrVon(), anfrage.jahrBis(), anfrage.offset(), TREFFER_PRO_SEITE, abbruch);
-            case "alle Gebiete" -> repository.sucheOcrTextAlleGebiete(anfrage.begriff(), anfrage.art(),
-                    anfrage.offset(), TREFFER_PRO_SEITE, abbruch);
+            case "aktuelles Gebiet" -> repository.sucheOcrTextImGebietBlock(gebiet, anfrage.begriff(), anfrage.art(),
+                    anfrage.jahrVon(), anfrage.jahrBis(), anfrage.position(), TREFFER_PRO_SEITE, abbruch);
+            case "alle Gebiete" -> repository.sucheOcrTextAlleGebieteBlock(anfrage.begriff(), anfrage.art(),
+                    anfrage.position(), TREFFER_PRO_SEITE, abbruch);
             default -> {
-                var treffer = repository.sucheOcrText(bandId, anfrage.begriff(), anfrage.art(),
-                        anfrage.offset(), TREFFER_PRO_SEITE, abbruch);
-                for (var t : treffer) {
+                var block = repository.sucheOcrTextBlock(bandId, anfrage.begriff(), anfrage.art(),
+                        anfrage.position(), TREFFER_PRO_SEITE, abbruch);
+                for (var t : block.treffer()) {
                     t.setGebiet(gebiet);
                     t.setBandAnzeige(bandAnzeige);
                 }
-                yield treffer;
+                yield block;
             }
         };
     }
 
-    private record Suchanfrage(String begriff, String art, String bereich, Integer jahrVon, Integer jahrBis, int offset) {
-        Suchanfrage mitOffset(int neuerOffset) {
-            return new Suchanfrage(begriff, art, bereich, jahrVon, jahrBis, neuerOffset);
+    /**
+     * ORD-REST-04 (ORD-008): {@code position} ist die SQL-Fortsetzungsposition des angezeigten Blocks,
+     * {@code offset} die Zahl der gefilterten Treffer davor (Anzeige "Treffer x-y"), {@code vorherige} die
+     * Startpositionen der vorherigen Bloecke; {@code naechste} die Fortsetzung nach dem angezeigten Block.
+     */
+    record Suchanfrage(String begriff, String art, String bereich, Integer jahrVon, Integer jahrBis,
+                       int position, int offset, List<Integer> vorherige, int naechste) {
+
+        static Suchanfrage erste(String begriff, String art, String bereich, Integer jahrVon, Integer jahrBis) {
+            return new Suchanfrage(begriff, art, bereich, jahrVon, jahrBis, 0, 0, List.of(), 0);
+        }
+
+        Suchanfrage mitErgebnis(int naechstePosition) {
+            return new Suchanfrage(begriff, art, bereich, jahrVon, jahrBis, position, offset, vorherige, naechstePosition);
+        }
+
+        Suchanfrage weiter(int blockgroesse) {
+            List<Integer> v = new java.util.ArrayList<>(vorherige);
+            v.add(position);
+            return new Suchanfrage(begriff, art, bereich, jahrVon, jahrBis, naechste, offset + blockgroesse,
+                    List.copyOf(v), naechste);
+        }
+
+        Suchanfrage zurueck(int blockgroesse) {
+            List<Integer> v = new java.util.ArrayList<>(vorherige);
+            int start = v.remove(v.size() - 1);
+            return new Suchanfrage(begriff, art, bereich, jahrVon, jahrBis, start, Math.max(0, offset - blockgroesse),
+                    List.copyOf(v), start);
         }
 
         String status(int anzahl) {

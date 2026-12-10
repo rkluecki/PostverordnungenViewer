@@ -121,8 +121,10 @@ public class InhaltseinheitenWindow {
         ObservableList<InhaltTabellenEintrag> daten = FXCollections.observableArrayList();
         InhaltseinheitRepository repository = new InhaltseinheitRepository();
 
-        daten.clear();
-        daten.addAll(repository.findByHeftEintragId(heftEintrag.getHeftEintragID()));
+        // ORD-REST-04 (ORD-085): bei Lesefehler nicht mit leerer Liste oeffnen
+        if (!ladeNeu(daten, repository, heftEintrag.getHeftEintragID())) {
+            return;
+        }
 
         TableColumn<InhaltTabellenEintrag, String> colNr = new TableColumn<>("Nr.");
         TableColumn<InhaltTabellenEintrag, String> colTitel = new TableColumn<>("Titel");
@@ -506,7 +508,11 @@ public class InhaltseinheitenWindow {
 
             if (aktuellBearbeitet == null) {
                 // ORD-REST-03: neu laden, damit auch der neue Eintrag seine Datenbank-ID traegt
-                ladeNeu(daten, repository, heftEintrag.getHeftEintragID());
+                if (!ladeNeu(daten, repository, heftEintrag.getHeftEintragID())) {
+                    // ORD-REST-04: gespeichert, aber Liste nicht lesbar - nicht mit veralteter Liste weiterarbeiten
+                    stage.close();
+                    return;
+                }
 
                 table.getSelectionModel().clearSelection();
 
@@ -655,9 +661,34 @@ public class InhaltseinheitenWindow {
         alert.showAndWait();
     }
 
-    private static void ladeNeu(ObservableList<InhaltTabellenEintrag> daten, InhaltseinheitRepository repository,
-                                int heftEintragId) {
-        daten.setAll(repository.findByHeftEintragId(heftEintragId));
+    /** ORD-REST-04 (ORD-085): false bei Lesefehler; die Liste ist dann leer und der Fehler wurde gemeldet. */
+    private static boolean ladeNeu(ObservableList<InhaltTabellenEintrag> daten, InhaltseinheitRepository repository,
+                                   int heftEintragId) {
+        RuntimeException fehler = ersetze(daten, () -> repository.findByHeftEintragId(heftEintragId));
+        if (fehler == null) {
+            return true;
+        }
+        Alert alert = new Alert(Alert.AlertType.ERROR);
+        alert.setTitle("Inhalt");
+        alert.setHeaderText("Die Inhaltseinträge konnten nicht geladen werden.");
+        alert.setContentText(fehler.getMessage() + "\n\nBitte das Fenster später erneut öffnen.");
+        alert.showAndWait();
+        return false;
+    }
+
+    /**
+     * ORD-REST-04: ersetzt den Listeninhalt durch das Leseergebnis. Bei Lesefehler wird die Liste geleert
+     * (keine veralteten Eintraege) und der Fehler zurueckgegeben; sonst null.
+     */
+    static RuntimeException ersetze(ObservableList<InhaltTabellenEintrag> daten,
+                                    java.util.function.Supplier<java.util.List<InhaltTabellenEintrag>> lader) {
+        try {
+            daten.setAll(lader.get());
+            return null;
+        } catch (RuntimeException e) {
+            daten.clear();
+            return de.kluecki.db.Lesefehler.alsAusnahme("Inhaltseinträge", e);
+        }
     }
 
     private static String ermittleNaechsteNr(TableView<InhaltTabellenEintrag> table) {

@@ -352,7 +352,8 @@ class SqlAbfrageKatalogTest {
         new SeitenOCRRepository().sucheOcrTextImGebiet("Bayern", "Post  Amt", "enthält alle Wörter", 1850, 1871, 10, 50);
         assertEquals(List.of("setString(1)=Bayern", "setObject(2)=1850", "setObject(3)=1850", "setObject(4)=1871",
                 "setObject(5)=1871", "setString(6)=%Post%", "setString(7)=%Amt%", "setString(8)=%Post%",
-                "setString(9)=%Amt%", "setInt(10)=10", "setInt(11)=50"), treiber.bindungen);
+                // ORD-REST-04 (ORD-008): Offset zaehlt gefilterte Treffer; SQL liest ab Zeile 0 bis Offset + Limit
+                "setString(9)=%Amt%", "setInt(10)=0", "setInt(11)=60"), treiber.bindungen);
         String sql = treiber.sqlTexte.get(treiber.sqlTexte.size() - 1);
         assertEquals(OcrGebietssuche.alleWoerter(2).sql(), sql);
         assertFalse(sql.contains("Post") || sql.contains("Bayern") || sql.contains("1850"));

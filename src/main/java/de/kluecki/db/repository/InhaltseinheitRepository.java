@@ -80,7 +80,7 @@ public class InhaltseinheitRepository {
             }
 
         } catch (Exception ex) {
-            ex.printStackTrace();
+            de.kluecki.db.Lesefehler.melde(ex);   // ORD-REST-04 (ORD-085): sichtbar melden
         }
 
         return null;
@@ -141,7 +141,8 @@ public class InhaltseinheitRepository {
             }
 
         } catch (Exception ex) {
-            ex.printStackTrace();
+            // ORD-REST-04 (ORD-085): Lesefehler nicht als leere Liste ausgeben
+            throw de.kluecki.db.Lesefehler.alsAusnahme("Inhaltseinträge", ex);
         }
 
         return liste;

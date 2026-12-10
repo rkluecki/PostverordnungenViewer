@@ -604,7 +604,7 @@ public enum LeseAbfrage {
                     OCRText LIKE ?
                     OR OCRTextKorrigiert LIKE ?
                   )
-            ORDER BY BildIndex
+            ORDER BY BildIndex, SeitenOCRID
             OFFSET ? ROWS
             FETCH NEXT ? ROWS ONLY
             """),
@@ -637,7 +637,8 @@ public enum LeseAbfrage {
                 q.Land,
                 q.Jahr,
                 q.JahrVon,
-                s.BildIndex
+                s.BildIndex,
+                s.SeitenOCRID
             OFFSET ? ROWS
             FETCH NEXT ? ROWS ONLY
             """),
