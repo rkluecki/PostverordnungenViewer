@@ -18,6 +18,11 @@ public final class Listenzustand {
     private Listenzustand() {
     }
 
+    /** Führt zur erforderlichen Auswahl, solange es noch keinen Ladeauftrag gibt. */
+    public static Node keineAuswahl(String text) {
+        return box(false, new Label(text));
+    }
+
     /** Nur bei erfolgreich gelesenem, leerem Bestand verwenden. */
     public static Node leer(String text) {
         return box(false, new Label(text));

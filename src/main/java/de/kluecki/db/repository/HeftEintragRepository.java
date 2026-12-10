@@ -82,7 +82,7 @@ public class HeftEintragRepository {
             }
 
         } catch (SQLException e) {
-            de.kluecki.db.Lesefehler.melde(e);   // ORD-REST-04 (ORD-085): sichtbar melden
+            throw de.kluecki.db.Lesefehler.alsAusnahme("Hefteinträge", e);
         }
 
         return liste;

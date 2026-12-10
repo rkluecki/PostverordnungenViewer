@@ -37,6 +37,7 @@ import de.kluecki.db.UI.OrdinataOcrKontrolleDialog;
 import de.kluecki.db.UI.SchreibfehlerAnzeige;
 import de.kluecki.db.UI.SpeicherAusgang;
 import de.kluecki.db.UI.gestaltung.Gestaltung;
+import de.kluecki.db.UI.gestaltung.Listenzustand;
 import de.kluecki.db.UI.gestaltung.Meldungsstil;
 import de.kluecki.db.UI.gestaltung.Stilklassen;
 import de.kluecki.db.model.*;
@@ -96,9 +97,22 @@ import javafx.stage.FileChooser;
 public class PostverordnungenApp extends Application {
 
     // Navigation links
-    private ListView<String> gebietListView;
-    private ListView<Heft> heftListView;
-    private TreeView<BandNavigationEintrag> bandTreeView;
+    private ComboBox<String> gebietListView;
+    private ComboBox<BandNavigationEintrag> bandAuswahl;
+    private HBox ansichtsschalter;
+    private final QuellenAuswahl quellenAuswahl = new QuellenAuswahl();
+    private final Leseauftraege gebietsOrdnerLader = new Leseauftraege(Platform::runLater, "Gebietsordner");
+    private final Leseauftraege eintraegeLader = new Leseauftraege(Platform::runLater, "Hefteinträge");
+    private final Leseauftraege inhalteLader = new Leseauftraege(Platform::runLater, "Inhaltseinheiten");
+    private final List<Button> spruengeZurueck = new ArrayList<>();
+    private final List<Button> spruengeWeiter = new ArrayList<>();
+    private Label kontextpfad;
+    private String angezeigteLogischeSeite;
+    private Suchauswahl gesuchterTreffer;
+
+    private record Suchauswahl(int heftId, int heftEintragId) {
+    }
+    private TableView<Heft> heftListView;
 
     // Dokumentanzeige / Bild
     private ImageView imageView;
@@ -168,7 +182,7 @@ public class PostverordnungenApp extends Application {
     // Neue Zielstruktur
     private TableView<HeftEintrag> tblHeftEintraege; // neue Zielstruktur
 
-    private ListView<InhaltTabellenEintrag> lstInhalteDetail;
+    private TableView<InhaltTabellenEintrag> lstInhalteDetail;
 
     // Repository Zugriff (Datenbank)
     private HeftEintragRepository heftEintragRepository; // neue Struktur
@@ -188,21 +202,13 @@ public class PostverordnungenApp extends Application {
     private final Leseauftraege gebietsLader = new Leseauftraege(Platform::runLater, "Gebiets- und Bandauswahl");
     private final PauseTransition statusPause = new PauseTransition(Duration.seconds(3));
     private boolean navigationSynchron;
-    private BandVorschau bandVorschau;
 
-    private record BandVorschau(int bandId, List<Heft> hefte, List<File> bilder, Image bild,
+    private record BandVorschau(List<Heft> hefte, List<File> bilder, Image bild,
                                 SeitenMappingRepository.MappingAnzeige mapping, SeitenOCR ocr,
                                 String ocrMehrdeutig) {
     }
 
-    private record GebietAnzeige(List<BandNavigationEintrag> baende, BandVorschau ersterBand) {
-    }
 
-    private enum NavigationLevel {
-        HEFT,
-        HEFTEINTRAG,
-        INHALT
-    }
 
     private enum MappingStatus {
         NICHT_VORHANDEN,
@@ -210,7 +216,6 @@ public class PostverordnungenApp extends Application {
         UNVOLLSTAENDIG
     }
 
-    private NavigationLevel aktuellesLevel = NavigationLevel.HEFT;
 
     // ORD-R03: Die frueheren STYLE_*-Konstanten sind durch Style-Klassen in /css/ordinata.css
     // ersetzt (ord-statusleiste, ord-navigation, ord-navigation-titel, ord-dokumentbereich,
@@ -254,6 +259,9 @@ public class PostverordnungenApp extends Application {
     public void stop() {
         statusPause.stop();
         gebietsLader.close();
+        gebietsOrdnerLader.close();
+        eintraegeLader.close();
+        inhalteLader.close();
     }
 
     private void zeigeSplashUndStarteDanach(Stage hauptStage) {
@@ -304,19 +312,16 @@ public class PostverordnungenApp extends Application {
 
         BorderPane root = new BorderPane();
 
-        root.setTop(createMenuBar());
+        MenuBar menue = createMenuBar();
         root.setBottom(createStatusBar());
 
-        gebietListView = new ListView<>();
-        gebietListView.getItems().addAll(loadGebiete());
+        gebietListView = new ComboBox<>();
 
-        TreeItem<BandNavigationEintrag> unsichtbareWurzel =
-                new TreeItem<>();
 
-        bandTreeView = new TreeView<>(unsichtbareWurzel);
-        bandTreeView.setShowRoot(false);
 
-        heftListView = new ListView<>();
+        heftListView = Quellenexplorer.tabelle(
+                Quellenexplorer.spalte("Heft", 145, heft -> "Heft " + heft.getHeftNummer()),
+                Quellenexplorer.spalte("Seiten", 75, heft -> seitenbereich(heft.getSeiteVon(), heft.getSeiteBis())));
 
         VBox imageToolbar = createImageToolbar();
         HBox bildNavigation = createImageNavigationBar();
@@ -332,44 +337,22 @@ public class PostverordnungenApp extends Application {
         lblForschungsnotiz = new Label("");
         lblForschungsnotiz.getStyleClass().add("ord-kontextangabe");
 
-        // Tabellen
         tblHeftEintraege = createHeftEintraegeTable();
 
-        // Testgröße neue Struktur
-        tblHeftEintraege.setPrefHeight(180);
 
-        lstInhalteDetail = new ListView<>();
-        lstInhalteDetail.setPrefHeight(160);
-        lstInhalteDetail.setFixedCellSize(40);
-
-        lstInhalteDetail.setCellFactory(param -> new ListCell<InhaltTabellenEintrag>() {
-
-            @Override
-            protected void updateItem(InhaltTabellenEintrag item, boolean empty) {
-
-                super.updateItem(item, empty);
-
-                if (empty || item == null) {
-                    setText(null);
-                }
-                else {
-                    setText(item.getNrAnzeige() + "  " + item.getTitel() + "  S. " + item.getSeite());
-                }
-            }
-        });
+        lstInhalteDetail = Quellenexplorer.tabelle(
+                Quellenexplorer.spalte("Nr.", 52, InhaltTabellenEintrag::getNrAnzeige),
+                Quellenexplorer.spalte("Titel", 180, InhaltTabellenEintrag::getTitel),
+                Quellenexplorer.spalte("Seiten", 70, InhaltTabellenEintrag::getSeite));
 
         lstInhalteDetail.getSelectionModel().selectedItemProperty().addListener((obs, alt, neu) -> {
-
-            aktuellesLevel = NavigationLevel.INHALT;
-
-            if (neu != null) {
-                int seiteVon = neu.getSeiteVon();
-
-                if (seiteVon > 0) {
-                    springeZuSeite(seiteVon);
-                }
+            Integer id = neu == null ? null : neu.getInhaltseinheitId();
+            if (!quellenAuswahl.waehle(QuellenAuswahl.Ebene.INHALT, id, QuellenAuswahl.Ursprung.EXPLORER)) {
+                return;
             }
-
+            if (neu != null && neu.getSeiteVon() != null) springeZuSeite(neu.getSeiteVon());
+            aktualisiereKontextpfad();
+            setzeNavigationsgrenzen();
             updateOutputButtons();
         });
 
@@ -378,15 +361,15 @@ public class PostverordnungenApp extends Application {
 
         BorderPane documentPane = createDocumentPane(imageToolbar, bildNavigation);
 
-        VBox navigationPane = createNavigationPane();
-
-        SplitPane mainPane = new SplitPane();
-        mainPane.getItems().addAll(navigationPane, documentPane);
-        mainPane.setDividerPositions(0.30);
-
-        root.setCenter(mainPane);
+        ToggleButton explorerSchalter = new ToggleButton("Quellenexplorer");
+        explorerSchalter.getStyleClass().add(Stilklassen.PRIMAER);
+        Quellenexplorer explorer = createNavigationPane(() -> explorerSchalter.setSelected(false));
+        SplitPane arbeitsbereich = Quellenexplorer.angedockt(documentPane, explorer, explorerSchalter);
+        root.setTop(new VBox(menue, createQuellenkopf(explorerSchalter)));
+        root.setCenter(arbeitsbereich);
 
         configureSelectionListeners();
+        ladeGebietsauswahl();
         configureKeyboardNavigation(root);
 
         updateImageView();
@@ -400,6 +383,8 @@ public class PostverordnungenApp extends Application {
                 this::oeffneOcrSucheDialog
         );
 
+        stage.setMinWidth(740);
+        stage.setMinHeight(440);
         stage.setMaximized(true);
         stage.setTitle(ModusHinweis.fenstertitel(SicherheitsKontext.aktuell().modus(),
                 AppInfo.TITEL_MIT_VERSION, SicherheitsKontext.aktuell().modusAnzeige()));
@@ -1699,14 +1684,14 @@ public class PostverordnungenApp extends Application {
                 }
                 vorgang.fertig("Band " + bandId + " in der DB geloescht, Ordner entfernt bzw. nicht vorhanden");
 
-                ladeBandBaum(gebiet);
+                ladeBandauswahl(gebiet);
 
                 updateStatusLabel(
-                        bandTreeView.getRoot().getChildren().size()
+                        anzahlHauptbaende()
                 );
 
-                bandTreeView.getSelectionModel().clearSelection();
-                aktuellerBandNavigationEintrag = null;
+                bandAuswahl.getSelectionModel().clearSelection();
+                leereBandAnzeige();
 
                 heftListView.getItems().clear();
                 tblHeftEintraege.getItems().clear();
@@ -1826,11 +1811,10 @@ public class PostverordnungenApp extends Application {
 
             gebietListView.getItems().setAll(loadGebiete());
             gebietListView.getSelectionModel().clearSelection();
-            if (bandTreeView.getRoot() != null) {
-                bandTreeView.getRoot().getChildren().clear();
-            }
+            bandAuswahl.getItems().clear();
+            bandAuswahl.setDisable(true);
 
-            bandTreeView.getSelectionModel().clearSelection();
+            bandAuswahl.getSelectionModel().clearSelection();
             aktuellerBandNavigationEintrag = null;
             heftListView.getItems().clear();
             tblHeftEintraege.getItems().clear();
@@ -1927,7 +1911,7 @@ public class PostverordnungenApp extends Application {
 
             gebietListView.getItems().setAll(loadGebiete());
             waehleGebietSynchron(neuerName);
-            gebietListView.scrollTo(neuerName);
+
             gebietListView.requestFocus();
         });
 
@@ -2019,7 +2003,7 @@ public class PostverordnungenApp extends Application {
 
             gebietListView.getItems().setAll(loadGebiete());
             waehleGebietSynchron(gebiet);
-            gebietListView.scrollTo(gebiet);
+
             gebietListView.requestFocus();
 
         });
@@ -2056,17 +2040,22 @@ public class PostverordnungenApp extends Application {
         return statusBar;
     }
 
+    private static String seitenbereich(int von, Integer bis) {
+        if (von <= 0) return "";
+        return bis == null || bis <= von ? Integer.toString(von) : von + "–" + bis;
+    }
+
     private TableView<HeftEintrag> createHeftEintraegeTable() {
         TableView<HeftEintrag> table = new TableView<>();
 
-        table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
+        table.setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);
         table.setPrefWidth(320);
         table.setPlaceholder(new Label("Keine HeftEinträge vorhanden"));
 
         // ORD-R03: frueherer Inline-Stil (12 px, Auswahl Office-Blau) war durch STYLE_NAV_LIST
         // ueberschrieben und damit unwirksam (ORD-R01 C2); Auswahlfarben jetzt zentral.
 
-        table.setFixedCellSize(45);
+        table.setFixedCellSize(28);
 
         TableColumn<HeftEintrag, String> colNro = new TableColumn<>("Nro");
 
@@ -2186,25 +2175,15 @@ public class PostverordnungenApp extends Application {
         TableColumn<HeftEintrag, String> colSeite = new TableColumn<>("Seite");
         colSeite.setCellValueFactory(cellData -> {
             HeftEintrag eintrag = cellData.getValue();
-
-            String von = String.valueOf(eintrag.getSeiteVon());
-            String bis = String.valueOf(eintrag.getSeiteBis());
-
-            String seite;
-            if (!von.isBlank() && !bis.isBlank()) {
-                seite = von.equals(bis) ? von : von + "-" + bis;
-            } else if (!von.isBlank()) {
-                seite = von;
-            } else {
-                seite = "";
-            }
-
-            return new SimpleStringProperty(seite);
+            return new SimpleStringProperty(seitenbereich(eintrag.getSeiteVon(), eintrag.getSeiteBis()));
         });
         colSeite.setPrefWidth(80);
         colSeite.setSortable(false);
 
-        table.getColumns().addAll(colNro, colTyp, colTitel, colDatum, colSeite);
+        colNro.setPrefWidth(52);
+        colTitel.setPrefWidth(150);
+        colSeite.setPrefWidth(62);
+        table.getColumns().addAll(colNro, colTitel, colSeite, colTyp, colDatum);
 
         table.setRowFactory(tv -> {
             TableRow<HeftEintrag> row = new TableRow<>();
@@ -2230,130 +2209,60 @@ public class PostverordnungenApp extends Application {
         return table;
     }
 
-    private void ladeBandBaum(String gebiet) {
+    private void ladeBandauswahl(String gebiet) {
         gebietsLader.verwerfe();
-        setzeBandBaum(gebiet == null || gebiet.isBlank()
-                ? List.of() : quelleRepository.findBandNavigationByGebiet(gebiet));
+        bandAuswahl.getSelectionModel().clearSelection();
+        bandAuswahl.setValue(null);
+        try {
+            setzeBandauswahl(gebiet == null || gebiet.isBlank() ? List.of() : quelleRepository.ladeBandNavigation(gebiet));
+        } catch (java.sql.SQLException | RuntimeException fehler) {
+            zeigeBandauswahlFehler(gebiet, fehler);
+        }
     }
 
-    private void setzeBandBaum(List<BandNavigationEintrag> alleBaende) {
-        TreeItem<BandNavigationEintrag> wurzel = bandTreeView.getRoot();
-        wurzel.getChildren().clear();
-        Map<Integer, TreeItem<BandNavigationEintrag>> knotenNachQuelleId =
-                new LinkedHashMap<>();
-
-        for (BandNavigationEintrag eintrag : alleBaende) {
-
-            TreeItem<BandNavigationEintrag> knoten =
-                    new TreeItem<>(eintrag);
-
-            knotenNachQuelleId.put(
-                    eintrag.getQuelleId(),
-                    knoten
-            );
-        }
-
-        for (BandNavigationEintrag eintrag : alleBaende) {
-
-            TreeItem<BandNavigationEintrag> knoten =
-                    knotenNachQuelleId.get(
-                            eintrag.getQuelleId()
-                    );
-
-            Integer parentQuelleId =
-                    eintrag.getParentQuelleId();
-
-            if (parentQuelleId == null) {
-
-                knoten.setExpanded(true);
-                wurzel.getChildren().add(knoten);
-
-            } else {
-
-                TreeItem<BandNavigationEintrag> parentKnoten =
-                        knotenNachQuelleId.get(parentQuelleId);
-
-                if (parentKnoten != null) {
-                    parentKnoten.getChildren().add(knoten);
-                }
+    private void setzeBandauswahl(List<BandNavigationEintrag> alleBaende) {
+        List<BandNavigationEintrag> geordnet = new ArrayList<>();
+        Map<Integer, List<BandNavigationEintrag>> unterbaende = new HashMap<>();
+        for (BandNavigationEintrag band : alleBaende) {
+            if (band.istUnterband()) {
+                unterbaende.computeIfAbsent(band.getParentQuelleId(), id -> new ArrayList<>()).add(band);
             }
         }
+        for (BandNavigationEintrag band : alleBaende) {
+            if (!band.istUnterband()) {
+                geordnet.add(band);
+                geordnet.addAll(unterbaende.getOrDefault(band.getQuelleId(), List.of()));
+            }
+        }
+        bandAuswahl.getItems().setAll(geordnet);
+        bandAuswahl.setDisable(geordnet.isEmpty());
+        bandAuswahl.setPromptText(geordnet.isEmpty() ? "Keine Bände" : "Band wählen");
     }
 
-    private boolean waehleBandImBaumNachQuelleId(int quelleId) {
+    private int anzahlHauptbaende() {
+        return (int) bandAuswahl.getItems().stream().filter(band -> !band.istUnterband()).count();
+    }
 
-        if (bandTreeView == null || bandTreeView.getRoot() == null) {
-            return false;
-        }
-
-        for (TreeItem<BandNavigationEintrag> hauptKnoten
-                : bandTreeView.getRoot().getChildren()) {
-
-            BandNavigationEintrag hauptband = hauptKnoten.getValue();
-
-            if (hauptband != null
-                    && hauptband.getQuelleId() == quelleId) {
-
-                waehleBandSynchron(hauptKnoten);
-                bandTreeView.scrollTo(
-                        bandTreeView.getRow(hauptKnoten)
-                );
-
+    private boolean waehleBandNachQuelleId(int quelleId) {
+        for (BandNavigationEintrag band : bandAuswahl.getItems()) {
+            if (band.getQuelleId() == quelleId) {
+                waehleBandSynchron(band);
                 return true;
             }
-
-            for (TreeItem<BandNavigationEintrag> unterKnoten
-                    : hauptKnoten.getChildren()) {
-
-                BandNavigationEintrag unterband =
-                        unterKnoten.getValue();
-
-                if (unterband != null
-                        && unterband.getQuelleId() == quelleId) {
-
-                    hauptKnoten.setExpanded(true);
-
-                    waehleBandSynchron(unterKnoten);
-                    bandTreeView.scrollTo(
-                            bandTreeView.getRow(unterKnoten)
-                    );
-
-                    return true;
-                }
-            }
         }
-
         return false;
     }
 
-    private VBox createNavigationPane() {
-        Label lblGebiete = new Label("Gebiete");
-        lblGebiete.getStyleClass().add("ord-navigation-titel");
-
-        Label lblBaende = new Label("Jahr / Band");
-        lblBaende.getStyleClass().add("ord-navigation-titel");
-
-        Label lblHefte = new Label("Hefte");
-        lblHefte.getStyleClass().add("ord-navigation-titel");
-
-        Label lblHeftEintraege = new Label("HeftEinträge");
-        lblHeftEintraege.getStyleClass().add("ord-navigation-titel");
-
+    private Quellenexplorer createNavigationPane(Runnable schliessen) {
         cmbTypFilter = new ComboBox<>();
 
         cmbTypFilter.getItems().add("Alle");
 
-        for(HeftEintragTyp typ : heftEintragRepository.findAllTypen()){
-            cmbTypFilter.getItems().add(typ.getBezeichnung());
-        }
-
         cmbTypFilter.getSelectionModel().selectFirst();
 
-        Label lblBetreffe = new Label("Inhalte des HeftEintrags");
-        lblBetreffe.getStyleClass().add("ord-navigation-titel");
 
-        btnInhaltseinheiten = new Button("Inhaltseinträge");
-        btnInhaltseinheiten.setMaxWidth(Double.MAX_VALUE);
+        btnInhaltseinheiten = new Button("Bearbeiten");
+        btnInhaltseinheiten.setTooltip(new Tooltip("Inhaltseinheiten des Hefteintrags bearbeiten"));
         btnInhaltseinheiten.setDisable(true);
 
         btnInhaltseinheiten.setOnAction(e -> {
@@ -2373,103 +2282,128 @@ public class PostverordnungenApp extends Application {
             });
         });
 
-        VBox navigation = new VBox(8,
-                lblGebiete,
-                gebietListView,
-                lblBaende,
-                bandTreeView,
-                lblHefte,
-                heftListView,
-                lblHeftEintraege,
-                cmbTypFilter,
-                tblHeftEintraege,
-                lblBetreffe,
-                lstInhalteDetail,
-                btnInhaltseinheiten
-        );
+        heftListView.setFixedCellSize(28);
+        Listenzustand.setze(heftListView,
+                Listenzustand.keineAuswahl("Bitte einen Band wählen."));
+        Listenzustand.setze(tblHeftEintraege,
+                Listenzustand.keineAuswahl("Bitte ein Heft wählen."));
+        Listenzustand.setze(lstInhalteDetail,
+                Listenzustand.keineAuswahl("Bitte einen Hefteintrag wählen."));
 
-        navigation.setPrefWidth(360);
-        navigation.setMinWidth(320);
-        navigation.setMaxWidth(420);
-        navigation.getStyleClass().add("ord-navigation");
+        cmbTypFilter.setOnAction(e -> wendeTypfilterAn());
+        return new Quellenexplorer(heftListView, tblHeftEintraege, lstInhalteDetail,
+                cmbTypFilter, btnInhaltseinheiten, schliessen);
+    }
 
-        gebietListView.setPrefHeight(130);
+    private void aktualisiereTypfilter() {
+        List<String> typen = new ArrayList<>();
+        typen.add("Alle");
+        aktuelleHeftEintragListe.stream().map(HeftEintrag::getTypBezeichnung)
+                .filter(Objects::nonNull).filter(bezeichnung -> !bezeichnung.isBlank())
+                .distinct().sorted().forEach(typen::add);
+        String ausgewaehlt = cmbTypFilter.getValue();
+        if (!cmbTypFilter.getItems().equals(typen)) cmbTypFilter.getItems().setAll(typen);
+        cmbTypFilter.getSelectionModel().select(typen.contains(ausgewaehlt) ? ausgewaehlt : "Alle");
+    }
 
-        bandTreeView.setPrefHeight(210);
+    private void wendeTypfilterAn() {
+        String filter = cmbTypFilter.getValue();
+        List<HeftEintrag> gefiltert = filter == null || filter.equals("Alle")
+                ? aktuelleHeftEintragListe : aktuelleHeftEintragListe.stream()
+                .filter(e -> filter.equals(e.getTypBezeichnung())).toList();
+        if (!tblHeftEintraege.getItems().equals(gefiltert)) {
+            tblHeftEintraege.getItems().setAll(gefiltert);
+        }
+    }
 
-        heftListView.setPrefHeight(100);
-
-        // ORD-R03: Listen/Tabellen der Navigation ohne Inline-Stil; Hintergrund (Elfenbein),
-        // Rahmen und Auswahlfarben kommen zentral aus ordinata.css/Modena.
-
-        heftListView.setOnMouseClicked(e -> {
-
-            aktuellesLevel = NavigationLevel.HEFT;
-
-            Heft heft = heftListView.getSelectionModel().getSelectedItem();
-
-            if (heft == null) {
-                return;
+    private HBox createQuellenkopf(ToggleButton explorerSchalter) {
+        gebietListView.setPromptText("Gebiet wählen");
+        gebietListView.setAccessibleText("Gebiet");
+        gebietListView.setPrefWidth(145);
+        bandAuswahl = new ComboBox<>();
+        bandAuswahl.setPromptText("Band wählen");
+        bandAuswahl.setAccessibleText("Jahr / Band");
+        bandAuswahl.setPrefWidth(155);
+        bandAuswahl.setCellFactory(liste -> neueBandzelle(true));
+        bandAuswahl.setButtonCell(neueBandzelle(false));
+        bandAuswahl.setDisable(true);
+        bandAuswahl.setOnMouseClicked(e -> {
+            if (bandAuswahl.getItems().isEmpty() && !gebietsLader.laedt() && aktuellesGebiet != null) {
+                wechsleGebiet(aktuellesGebiet);
             }
-
-            tblHeftEintraege.getSelectionModel().clearSelection();
-            lstInhalteDetail.getSelectionModel().clearSelection();
-            lstInhalteDetail.getItems().clear();
-            lblForschungsnotiz.setText("");
-            lblAktuellerInhalt.setText("Kein HeftEintrag ausgewählt");
-
-            updateNavigationState();
-            updateOutputButtons();
         });
+        kontextpfad = new Label();
+        kontextpfad.setMinWidth(0);
+        kontextpfad.setMaxWidth(Double.MAX_VALUE);
+        Tooltip pfad = new Tooltip();
+        pfad.textProperty().bind(kontextpfad.textProperty());
+        kontextpfad.setTooltip(pfad);
+        HBox.setHgrow(kontextpfad, Priority.ALWAYS);
+        HBox kopf = new HBox(8, new Label("Gebiet"), gebietListView, new Label("Band"), bandAuswahl,
+                explorerSchalter, kontextpfad, ansichtsschalter);
+        kopf.getStyleClass().add("ord-quellenkopf");
+        return kopf;
+    }
 
-        VBox.setVgrow(lstInhalteDetail, Priority.NEVER);
-
-        cmbTypFilter.setOnAction(e -> {
-
-            String filter = cmbTypFilter.getValue();
-
-            List<HeftEintrag> aktuelleListe =
-                    new ArrayList<>(aktuelleHeftEintragListe);
-
-            if (filter == null || filter.equals("Alle")) {
-                tblHeftEintraege.getItems().setAll(aktuelleHeftEintragListe);
-                return;
+    private static ListCell<BandNavigationEintrag> neueBandzelle(boolean einruecken) {
+        return new ListCell<>() {
+            @Override
+            protected void updateItem(BandNavigationEintrag band, boolean leer) {
+                super.updateItem(band, leer);
+                if (leer || band == null) {
+                    setText(null);
+                    setTooltip(null);
+                    return;
+                }
+                String titel = bandtitel(band);
+                setText(einruecken && band.istUnterband() ? "↳ " + titel : titel);
+                setTooltip(new Tooltip(titel));
             }
+        };
+    }
 
-            List<HeftEintrag> gefiltert =
-                    aktuelleListe.stream()
-                            .filter(h -> filter.equals(h.getTypBezeichnung()))
-                            .toList();
+    private static String bandtitel(BandNavigationEintrag band) {
+        return hatMehrjahreszeitraum(band) ? band.getJahrVon() + "–" + band.getJahrBis()
+                : band.getAnzeigeText();
+    }
 
-            tblHeftEintraege.setItems(
-                    FXCollections.observableArrayList(gefiltert)
-            );
-        });
-
-        return navigation;
+    private void aktualisiereKontextpfad() {
+        if (kontextpfad == null) return;
+        List<String> teile = new ArrayList<>();
+        if (quellenAuswahl.gebiet() != null) teile.add(quellenAuswahl.gebiet());
+        if (quellenAuswahl.band() != null && bandAuswahl.getValue() != null) {
+            teile.add(bandtitel(bandAuswahl.getValue()));
+        }
+        Heft heft = heftListView.getSelectionModel().getSelectedItem();
+        if (quellenAuswahl.heft() != null && heft != null) teile.add("Heft " + heft.getHeftNummer());
+        HeftEintrag eintrag = tblHeftEintraege.getSelectionModel().getSelectedItem();
+        if (quellenAuswahl.heftEintrag() != null && eintrag != null && eintrag.getTitel() != null) teile.add(eintrag.getTitel());
+        InhaltTabellenEintrag inhalt = lstInhalteDetail.getSelectionModel().getSelectedItem();
+        if (quellenAuswahl.inhalt() != null && inhalt != null && inhalt.getTitel() != null) teile.add(inhalt.getTitel());
+        kontextpfad.setText(String.join(" › ", teile));
     }
 
     private void ladeInhalteZuHeftEintrag(HeftEintrag heftEintrag) {
-        lstInhalteDetail.getItems().clear();
+        if (heftEintrag == null || !Objects.equals(quellenAuswahl.heftEintrag(), heftEintrag.getHeftEintragID())) return;
+        ladeInhalte(heftEintrag);
+    }
 
-        if (heftEintrag == null) {
+    private void ladeInhalte(HeftEintrag eintrag) {
+        inhalteLader.verwerfe();
+        lstInhalteDetail.getItems().clear();
+        if (eintrag == null) {
+            Listenzustand.setze(lstInhalteDetail, Listenzustand.keineAuswahl("Bitte einen Hefteintrag wählen."));
             return;
         }
-
-        try {
-            InhaltseinheitRepository repository = new InhaltseinheitRepository();
-
-            List<InhaltTabellenEintrag> liste =
-                    repository.findByHeftEintragId(heftEintrag.getHeftEintragID());
-
-            lstInhalteDetail.getItems().addAll(liste);
-
-        } catch (Exception ex) {
-            // ORD-REST-04 (ORD-085): Lesefehler sichtbar, nicht als "keine Inhalte"
-            lstInhalteDetail.getItems().clear();
-            statusLabel.setText("Inhalte konnten nicht geladen werden (Datenbankfehler).");
-            Lesefehler.melde("Inhaltseinträge", ex);
-        }
+        Listenzustand.setze(lstInhalteDetail, Listenzustand.laedt("Inhaltseinheiten werden geladen …"));
+        inhalteLader.lade(pruefe -> new InhaltseinheitRepository().findByHeftEintragId(eintrag.getHeftEintragID()),
+                liste -> {
+                    Listenzustand.setze(lstInhalteDetail, Listenzustand.leer("Keine Inhaltseinheiten vorhanden."));
+                    lstInhalteDetail.getItems().setAll(liste);
+                    updateOutputButtons();
+                }, fehler -> Listenzustand.setze(lstInhalteDetail,
+                        Listenzustand.fehler("Inhaltseinheiten konnten nicht geladen werden.",
+                                () -> ladeInhalteZuHeftEintrag(eintrag))));
     }
 
     private void waehleHeftInListeAus(int heftId) {
@@ -2502,13 +2436,13 @@ public class PostverordnungenApp extends Application {
 
         if (zielGebiet != null && !zielGebiet.isBlank()) {
             waehleGebietSynchron(zielGebiet);
-            gebietListView.scrollTo(zielGebiet);
+
         }
 
         if (zielBandId > 0) {
 
             boolean bandGefunden =
-                    waehleBandImBaumNachQuelleId(zielBandId);
+                    waehleBandNachQuelleId(zielBandId);
 
             if (!bandGefunden) {
                 showAlert(
@@ -2521,13 +2455,24 @@ public class PostverordnungenApp extends Application {
             }
         }
 
-        Platform.runLater(() -> {
-            waehleHeftInListeAus(heftEintrag.getHeftID());
+        gesuchterTreffer = new Suchauswahl(heftEintrag.getHeftID(), heftEintrag.getHeftEintragID());
+        waehleHeftInListeAus(heftEintrag.getHeftID());
+        if (!Objects.equals(quellenAuswahl.heft(), heftEintrag.getHeftID())) {
+            gesuchterTreffer = null;
+        } else if (!eintraegeLader.laedt()) {
+            waehleGesuchtenHeftEintrag();
+        }
+    }
 
-            Platform.runLater(() ->
-                    waehleHeftEintragInTabelleAus(heftEintrag.getHeftEintragID())
-            );
-        });
+    private void waehleGesuchtenHeftEintrag() {
+        Suchauswahl treffer = gesuchterTreffer;
+        if (treffer == null || !Objects.equals(quellenAuswahl.heft(), treffer.heftId())) return;
+        try {
+            cmbTypFilter.getSelectionModel().selectFirst();
+            waehleHeftEintragInTabelleAus(treffer.heftEintragId());
+        } finally {
+            gesuchterTreffer = null;
+        }
     }
 
     private boolean waehleGebietUndBandAus(
@@ -2554,10 +2499,10 @@ public class PostverordnungenApp extends Application {
         }
 
         waehleGebietSynchron(zielGebiet);
-        gebietListView.scrollTo(zielGebiet);
+
 
         boolean bandGefunden =
-                waehleBandImBaumNachQuelleId(zielBandId);
+                waehleBandNachQuelleId(zielBandId);
 
         if (!bandGefunden) {
 
@@ -2582,55 +2527,22 @@ public class PostverordnungenApp extends Application {
 
         VBox ocrPane = createOcrPane();
 
-        SplitPane bildUndOcrPane = new SplitPane();
-        bildUndOcrPane.getItems().addAll(imageScrollPane, ocrPane);
-        bildUndOcrPane.setDividerPositions(0.58);
+        imageScrollPane.setMinSize(0, 0);
+        ocrPane.setMinSize(0, 0);
+        Dokumentansichten bildUndOcrPane = new Dokumentansichten(imageScrollPane, ocrPane);
+        ansichtsschalter = bildUndOcrPane.schalter();
 
+        documentPane.setMinSize(0, 0);
         documentPane.setTop(documentHeader);
         documentPane.setCenter(bildUndOcrPane);
         documentPane.setBottom(bildNavigation);
-
         return documentPane;
     }
 
     private VBox createDocumentHeader(VBox imageToolbar) {
-
-        VBox statusInfoBox = new VBox(
-                6,
-                lblBandTitel,
-                lblSeitenmarkierung,
-                lblAktuellerInhalt,
-                lblForschungsnotiz
-        );
-
-        statusInfoBox.setMaxWidth(Double.MAX_VALUE);
-
-        ImageView logoView = new ImageView(
-                new Image(AppResourcePaths.getIconPngPath().toUri().toString())
-        );
-
-        logoView.setPreserveRatio(true);
-        logoView.setFitWidth(82);
-
-        // ORD-R03 (ORD-R01 C8): Copyright nur noch in der Statusleiste (AppInfo.COPYRIGHT_KURZ),
-        // nicht mehr zusaetzlich mit laufendem Jahr im Dokumentkopf.
-        VBox logoBox = new VBox(2, logoView);
-        logoBox.setAlignment(javafx.geometry.Pos.CENTER);
-        logoBox.getStyleClass().add("ord-dokumentkopf-logo");
-        logoBox.setAlignment(javafx.geometry.Pos.TOP_RIGHT);
-
-        HBox topRow = new HBox(statusInfoBox, logoBox);
-        HBox.setHgrow(statusInfoBox, Priority.ALWAYS);
-
-        VBox documentHeader = new VBox(
-                6,
-                topRow,
-                imageToolbar
-        );
-
-        documentHeader.getStyleClass().add("ord-dokumentkopf");
-
-        return documentHeader;
+        ToolBar kontext = new ToolBar(lblBandTitel, lblSeitenmarkierung, lblAktuellerInhalt, lblForschungsnotiz);
+        kontext.getStyleClass().add("ord-kontextleiste");
+        return new VBox(imageToolbar, kontext);
     }
 
     private static Separator senkrechterTrenner() {
@@ -2748,48 +2660,27 @@ public class PostverordnungenApp extends Application {
         btnInhaltPdf.setOnAction(e -> exportSelectedInhaltToPdf());
         btnInhaltPrint.setOnAction(e -> printSelectedInhalt());
 
-        HBox row1 = new HBox(
-                5,
-                btnZoomIn,
-                btnZoomOut,
-                btnFit,
-                btnRotateLeft,
-                btnRotateRight,
-                senkrechterTrenner(),
-                btnStartSeitenmarkierung,
-                btnEndeSeitenmarkierung
-        );
+        ToolBar werkzeuge = new ToolBar(btnZoomIn, btnZoomOut, btnFit,
+                senkrechterTrenner(), btnRotateLeft, btnRotateRight, senkrechterTrenner(),
+                aktionsgruppe("Markieren", btnStartSeitenmarkierung, btnEndeSeitenmarkierung),
+                aktionsgruppe("Heft", btnHeftErfassen, btnHeftAendern, btnHeftLoeschen, btnHeftDrucken, btnHeftPdf),
+                aktionsgruppe("Hefteintrag", btnHeftEintragErfassen, btnHeftEintragAendern,
+                        btnHeftEintragDrucken, btnHeftEintragPdf),
+                aktionsgruppe("Inhalt", btnInhaltPrint, btnInhaltPdf));
+        werkzeuge.getStyleClass().add(Stilklassen.WERKZEUGLEISTE);
+        return new VBox(werkzeuge);
+    }
 
-        // ORD-R03 (ORD-R01 C3): senkrechte Trenner in den waagerechten Leisten
-        HBox row2 = new HBox(
-                5,
-                btnHeftErfassen,
-                btnHeftAendern,
-                btnHeftLoeschen,
-                senkrechterTrenner(),
-                btnHeftEintragErfassen,
-                btnHeftEintragAendern,
-                senkrechterTrenner(),
-                btnHeftEintragDrucken,
-                btnHeftEintragPdf,
-                senkrechterTrenner(),
-                btnHeftDrucken,
-                btnHeftPdf,
-                senkrechterTrenner(),
-                btnInhaltPrint,
-                btnInhaltPdf
-        );
-
-        row1.setPadding(new Insets(2, 0, 2, 0));
-        row2.setPadding(new Insets(2, 0, 2, 0));
-
-        VBox imageToolbar = new VBox(4, row1, row2);
-
-        imageToolbar.setPadding(new Insets(5));
-
-        imageToolbar.getStyleClass().add(Stilklassen.WERKZEUGLEISTE);
-
-        return imageToolbar;
+    private static MenuButton aktionsgruppe(String titel, Button... aktionen) {
+        MenuButton gruppe = new MenuButton(titel);
+        for (Button aktion : aktionen) {
+            MenuItem eintrag = new MenuItem();
+            eintrag.textProperty().bind(aktion.textProperty());
+            eintrag.disableProperty().bind(aktion.disableProperty());
+            eintrag.setOnAction(e -> aktion.fire());
+            gruppe.getItems().add(eintrag);
+        }
+        return gruppe;
     }
 
     private void heftLoeschen() {
@@ -2854,6 +2745,7 @@ public class PostverordnungenApp extends Application {
         btnLetzteSeite = new Button("⏭");
 
         lblSeitenstand = new Label("0 / 0");
+        lblSeitenstand.setTooltip(new Tooltip("Klicken, um eine logische Seite einzugeben"));
 
         txtSeiteDirekt = new TextField();
         txtSeiteDirekt.setPrefWidth(60);
@@ -2863,7 +2755,7 @@ public class PostverordnungenApp extends Application {
         lblSeitenstand.setOnMouseClicked(e -> {
             if (aktuelleBildliste.isEmpty()) return;
 
-            txtSeiteDirekt.setText(String.valueOf(aktuellerBildIndex + 1));
+            txtSeiteDirekt.setText(angezeigteLogischeSeite);
             lblSeitenstand.setVisible(false);
             lblSeitenstand.setManaged(false);
 
@@ -2878,27 +2770,13 @@ public class PostverordnungenApp extends Application {
                     ? txtSeiteDirekt.getText().trim()
                     : "";
 
-            boolean gesprungen = false;
-
-            String dateiname = findeDateinameZuLogischerSeite(eingabe);
-
-            if (dateiname != null && !dateiname.isBlank()) {
-                Path bildPfad = findeBildPfadInAktuellerListe(dateiname);
-
-                if (bildPfad != null) {
-                    int index = aktuelleBildliste.indexOf(bildPfad);
-
-                    if (index >= 0) {
-                        wechsleAufBandEbeneFuerFreieNavigation();
-                        aktuellerBildIndex = index;
-                        ladeAktuellesBild();
-                        gesprungen = true;
-                    }
-                }
+            int ziel = QuellenAuswahl.logischesSprungziel(eingabe, aktuelleBildliste, this::findeDateinameZuLogischerSeite);
+            boolean gesprungen = ziel >= 0;
+            if (gesprungen) {
+                wechsleAufBandEbeneFuerFreieNavigation();
+                aktuellerBildIndex = ziel;
+                ladeAktuellesBild();
             }
-
-            // Zahlen-Fallback vorerst deaktiviert,
-            // damit nur echte logische Seiten verwendet werden.
 
             if (!gesprungen && !eingabe.isBlank()) {
                 showAlert("Hinweis", "Seite '" + eingabe + "' wurde nicht gefunden.");
@@ -2910,39 +2788,41 @@ public class PostverordnungenApp extends Application {
             lblSeitenstand.setManaged(true);
         });
 
+        Button minusZehn = sprungTaste(-10);
+        Button minusFuenf = sprungTaste(-5);
+        Button plusFuenf = sprungTaste(5);
+        Button plusZehn = sprungTaste(10);
+        btnErsteSeite.setAccessibleText("Erste Seite im Bereich");
+        btnLetzteSeite.setAccessibleText("Letzte Seite im Bereich");
+        txtSeiteDirekt.setAccessibleText("Logische Seite");
         btnZurueck.setOnAction(e -> zeigeVorherigesBild());
         btnWeiter.setOnAction(e -> zeigeNaechstesBild());
 
-        btnErsteSeite.setOnAction(e -> {
-            zeigeSeitenstandLabel();
+        btnErsteSeite.setOnAction(e -> springeImBereich(Integer.MIN_VALUE));
+        btnLetzteSeite.setOnAction(e -> springeImBereich(Integer.MAX_VALUE));
 
-            if (!aktuelleBildliste.isEmpty()) {
-                aktuellerBildIndex = 0;
-                ladeAktuellesBild();
-            }
-        });
-
-        btnLetzteSeite.setOnAction(e -> {
-            zeigeSeitenstandLabel();
-
-            if (!aktuelleBildliste.isEmpty()) {
-                aktuellerBildIndex = aktuelleBildliste.size() - 1;
-                ladeAktuellesBild();
-            }
-        });
-
-        HBox bildNavigation = new HBox(
-                20,
-                btnErsteSeite,
-                btnZurueck,
-                lblSeitenstand,
-                txtSeiteDirekt,
-                btnWeiter,
-                btnLetzteSeite
-        );
+        HBox bildNavigation = new HBox(6, btnErsteSeite, minusZehn, minusFuenf, btnZurueck,
+                lblSeitenstand, txtSeiteDirekt, btnWeiter, plusFuenf, plusZehn, btnLetzteSeite);
         bildNavigation.getStyleClass().add("ord-seitennavigation");
-
         return bildNavigation;
+    }
+
+    private Button sprungTaste(int schritt) {
+        Button taste = new Button((schritt < 0 ? "−" : "+") + Math.abs(schritt));
+        taste.setAccessibleText(Math.abs(schritt) + (schritt < 0 ? " Seiten zurück" : " Seiten vor"));
+        taste.setOnAction(e -> springeImBereich(schritt));
+        (schritt < 0 ? spruengeZurueck : spruengeWeiter).add(taste);
+        return taste;
+    }
+
+    private void springeImBereich(int schritt) {
+        zeigeSeitenstandLabel();
+        int ziel = QuellenAuswahl.sprungziel(aktuellerBildIndex, schritt, getAktiverBereichVon(),
+                getAktiverBereichBis(), aktuelleBildliste.size());
+        if (ziel >= 0 && ziel != aktuellerBildIndex) {
+            aktuellerBildIndex = ziel;
+            ladeAktuellesBild();
+        }
     }
 
     private ScrollPane createImageViewer() {
@@ -2961,7 +2841,13 @@ public class PostverordnungenApp extends Application {
             }
         });
 
-        ScrollPane scrollPane = new ScrollPane(imageView);
+        StackPane bildflaeche = new StackPane(new javafx.scene.Group(imageView));
+        bildflaeche.getStyleClass().add("ord-bildflaeche");
+        ScrollPane scrollPane = new ScrollPane(bildflaeche);
+        bildflaeche.minWidthProperty().bind(javafx.beans.binding.Bindings.createDoubleBinding(
+                () -> scrollPane.getViewportBounds().getWidth(), scrollPane.viewportBoundsProperty()));
+        bildflaeche.minHeightProperty().bind(javafx.beans.binding.Bindings.createDoubleBinding(
+                () -> scrollPane.getViewportBounds().getHeight(), scrollPane.viewportBoundsProperty()));
         scrollPane.setPannable(true);
 
         scrollPane.setOnScroll(event -> {
@@ -3125,13 +3011,8 @@ public class PostverordnungenApp extends Application {
 
         txtOcrText.getStyleClass().add(Stilklassen.OCR_TEXT);
 
-        Region ocrHeaderFill = new Region();
-        HBox.setHgrow(ocrHeaderFill, Priority.ALWAYS);
 
-        HBox ocrHeader = new HBox(
-                8,
-                lblOcrTitel,
-                ocrHeaderFill,
+        ToolBar ocrHeader = new ToolBar(
                 btnOcrKopieren,
                 btnOcrImportieren,
                 btnOcrKorrigieren,
@@ -3139,14 +3020,14 @@ public class PostverordnungenApp extends Application {
                 btnOcrTrefferWeiter
         );
 
-        ocrHeader.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
+
 
         ocrHeader.getStyleClass().add("ord-ocr-kopf");
 
-        VBox ocrPane = new VBox(6, ocrHeader, lblOcrInfo, lblOcrTrefferInfo, txtOcrText);
+        VBox ocrPane = new VBox(6, lblOcrTitel, lblOcrInfo, lblOcrTrefferInfo, txtOcrText, ocrHeader);
         ocrPane.setPadding(new Insets(8));
         ocrPane.setPrefWidth(560);
-        ocrPane.setMinWidth(420);
+
 
         VBox.setVgrow(txtOcrText, Priority.ALWAYS);
 
@@ -3260,7 +3141,7 @@ public class PostverordnungenApp extends Application {
         boolean vorher = navigationSynchron;
         navigationSynchron = true;
         try {
-            if (gebietsLader.laedt() && bandTreeView.getRoot().getChildren().isEmpty()
+            if (gebietsLader.laedt() && bandAuswahl.getItems().isEmpty()
                     && Objects.equals(gebiet, gebietListView.getSelectionModel().getSelectedItem())) {
                 wechsleGebiet(gebiet);
             } else {
@@ -3273,37 +3154,38 @@ public class PostverordnungenApp extends Application {
 
     private void wechsleGebiet(String gebiet) {
         gebietsLader.verwerfe();
-        bandTreeView.getSelectionModel().clearSelection();
-        bandTreeView.getRoot().getChildren().clear();
+        bandAuswahl.getSelectionModel().clearSelection();
+        bandAuswahl.setValue(null);
+        bandAuswahl.getItems().clear();
+        bandAuswahl.setDisable(true);
+        quellenAuswahl.waehle(QuellenAuswahl.Ebene.GEBIET, gebiet, QuellenAuswahl.Ursprung.KOPF);
+        bandAuswahl.setPromptText(gebiet == null ? "Band wählen" : "Wird geladen …");
         aktuellesGebiet = gebiet;
+        aktualisiereKontextpfad();
         resetSeitenmarkierung();
         leereBandAnzeige();
         if (gebiet == null) {
             updateStatusLabel(0);
         } else if (navigationSynchron) {
-            ladeBandBaum(gebiet);
-            waehleErstenBand(null);
+            ladeBandauswahl(gebiet);
         } else {
             statusLabel.setText("Gebiet wird geladen: " + gebiet);
-            gebietsLader.lade(pruefe -> ladeGebietAnzeige(gebiet, pruefe), ergebnis -> {
-                setzeBandBaum(ergebnis.baende());
-                waehleErstenBand(ergebnis.ersterBand());
-            }, fehler -> {
-                fehler.printStackTrace();
-                statusLabel.setText("Gebiet konnte nicht geladen werden: " + gebiet);
-            });
+            gebietsLader.lade(pruefe -> quelleRepository.ladeBandNavigation(gebiet), baende -> {
+                setzeBandauswahl(baende);
+                updateStatusLabel(anzahlHauptbaende());
+                if (!bandAuswahl.getItems().isEmpty()) bandAuswahl.getSelectionModel().selectFirst();
+            }, fehler -> zeigeBandauswahlFehler(gebiet, fehler));
         }
     }
 
-    private GebietAnzeige ladeGebietAnzeige(String gebiet, Runnable pruefe) throws java.io.IOException, java.sql.SQLException {
-        List<BandNavigationEintrag> baende = quelleRepository.ladeBandNavigation(gebiet);
-        pruefe.run();
-        BandNavigationEintrag band = baende.stream().filter(e -> !e.istUnterband()).findFirst().orElse(null);
-        if (band == null) {
-            return new GebietAnzeige(baende, null);
-        }
-
-        return new GebietAnzeige(baende, ladeBandVorschau(gebiet, band, pruefe));
+    private void zeigeBandauswahlFehler(String gebiet, Throwable fehler) {
+        Lesefehler.melde("Bände", fehler);
+        bandAuswahl.getItems().clear();
+        bandAuswahl.setPromptText("Laden fehlgeschlagen");
+        bandAuswahl.setDisable(false);
+        statusLabel.setText("Bände konnten nicht geladen werden.");
+        Listenzustand.setze(heftListView, Listenzustand.fehler("Bände konnten nicht geladen werden.",
+                () -> wechsleGebiet(gebiet)));
     }
 
     private BandVorschau ladeBandVorschau(String gebiet, BandNavigationEintrag band, Runnable pruefe)
@@ -3314,7 +3196,7 @@ public class PostverordnungenApp extends Application {
         List<File> bilder = loadBilder(gebiet, band);
         pruefe.run();
         if (bilder.isEmpty()) {
-            return new BandVorschau(bandId, hefte, bilder, null, null, null, null);
+            return new BandVorschau(hefte, bilder, null, null, null, null);
         }
 
         File ersteSeite = bilder.getFirst();
@@ -3336,27 +3218,21 @@ public class PostverordnungenApp extends Application {
         } catch (SeitenOCRRepository.MehrdeutigeZuordnung e) {
             mehrdeutig = e.getMessage();
         }
-        return new BandVorschau(bandId, hefte, bilder, bild, mapping, ocr, mehrdeutig);
+        return new BandVorschau(hefte, bilder, bild, mapping, ocr, mehrdeutig);
     }
 
-    private void waehleErstenBand(BandVorschau vorschau) {
-        var bandKnoten = bandTreeView.getRoot().getChildren();
-        if (!bandKnoten.isEmpty()) {
-            var ersterBand = bandKnoten.getFirst();
-            bandVorschau = vorschau;
-            try {
-                bandTreeView.getSelectionModel().select(ersterBand);
-                bandTreeView.scrollTo(bandTreeView.getRow(ersterBand));
-            } finally {
-                bandVorschau = null;
-            }
-        }
-        updateStatusLabel(bandKnoten.size());
-    }
 
     private void leereBandAnzeige() {
         statusPause.stop();
+        quellenAuswahl.waehle(QuellenAuswahl.Ebene.BAND, null, QuellenAuswahl.Ursprung.KOPF);
+        eintraegeLader.verwerfe();
+        inhalteLader.verwerfe();
+        gesuchterTreffer = null;
+        Listenzustand.setze(heftListView, Listenzustand.keineAuswahl("Bitte einen Band wählen."));
+        Listenzustand.setze(tblHeftEintraege, Listenzustand.keineAuswahl("Bitte ein Heft wählen."));
+        Listenzustand.setze(lstInhalteDetail, Listenzustand.keineAuswahl("Bitte einen Hefteintrag wählen."));
         aktuellerBandNavigationEintrag = null;
+        aktualisiereKontextpfad();
 
         heftListView.getSelectionModel().clearSelection();
         tblHeftEintraege.getSelectionModel().clearSelection();
@@ -3375,21 +3251,20 @@ public class PostverordnungenApp extends Application {
         lblAktuellerInhalt.setText("Kein Inhaltseintrag auf dieser Seite");
         lblForschungsnotiz.setText("");
         updateNavigationState();
-        aktuellesLevel = NavigationLevel.HEFT;
+
         updateOutputButtons();
         aktualisiereOcrAnzeige();
     }
 
     /** Bestehende Aufrufer können unmittelbar nach der Wahl zu Heft oder Seite weiternavigieren. */
-    private void waehleBandSynchron(TreeItem<BandNavigationEintrag> knoten) {
+    private void waehleBandSynchron(BandNavigationEintrag band) {
         boolean vorher = navigationSynchron;
         navigationSynchron = true;
         try {
-            var auswahl = bandTreeView.getSelectionModel();
-            if (auswahl.getSelectedItem() == knoten && aktuellerBandNavigationEintrag == null) {
-                wechsleBand(knoten.getValue());
+            if (bandAuswahl.getValue() == band && aktuellerBandNavigationEintrag == null) {
+                wechsleBand(band);
             } else {
-                auswahl.select(knoten);
+                bandAuswahl.getSelectionModel().select(band);
             }
         } finally {
             navigationSynchron = vorher;
@@ -3399,28 +3274,37 @@ public class PostverordnungenApp extends Application {
     private void wechsleBand(BandNavigationEintrag eintrag) {
         String gebiet = aktuellesGebiet;
         leereBandAnzeige();
+        quellenAuswahl.waehle(QuellenAuswahl.Ebene.BAND, eintrag.getQuelleId(), QuellenAuswahl.Ursprung.KOPF);
+
+        aktualisiereKontextpfad();
+        Listenzustand.setze(heftListView, Listenzustand.laedt("Band wird geladen …"));
         String bandTitel = gebiet + " - " + eintrag.getJahr()
                 + (eintrag.istUnterband() ? " - " + eintrag.getTitel() : "");
         lblBandTitel.setText(bandTitel);
 
-        if (bandVorschau != null && bandVorschau.bandId() == eintrag.getQuelleId()) {
-            setzeBandAnzeige(eintrag, bandTitel, bandVorschau);
-        } else if (navigationSynchron) {
+        if (navigationSynchron) {
             gebietsLader.verwerfe();
             try {
                 setzeBandAnzeige(eintrag, bandTitel, ladeBandVorschau(gebiet, eintrag, () -> {}));
             } catch (java.io.IOException | java.sql.SQLException e) {
-                statusLabel.setText("Band konnte nicht geladen werden: " + e.getMessage());
+                zeigeBandLadefehler(eintrag);
+                Lesefehler.melde("Band", e);
             }
         } else {
             statusLabel.setText("Jahr/Band wird geladen: " + bandTitel);
             gebietsLader.lade(pruefe -> ladeBandVorschau(gebiet, eintrag, pruefe),
                     vorschau -> setzeBandAnzeige(eintrag, bandTitel, vorschau),
                     fehler -> {
-                        fehler.printStackTrace();
-                        statusLabel.setText("Jahr/Band konnte nicht geladen werden: " + fehler.getMessage());
+                        Lesefehler.melde("Band", fehler);
+                        zeigeBandLadefehler(eintrag);
+                        statusLabel.setText("Jahr/Band konnte nicht geladen werden.");
                     });
         }
+    }
+
+    private void zeigeBandLadefehler(BandNavigationEintrag eintrag) {
+        Listenzustand.setze(heftListView, Listenzustand.fehler("Band konnte nicht geladen werden.",
+                () -> wechsleBand(eintrag)));
     }
 
     private void setzeBandAnzeige(BandNavigationEintrag eintrag, String anzeige, BandVorschau vorschau) {
@@ -3429,6 +3313,7 @@ public class PostverordnungenApp extends Application {
         lblAktuellerInhalt.setText("Kein HeftEintrag ausgewählt");
         int bandId = eintrag.getQuelleId();
         List<Heft> hefte = vorschau.hefte();
+        Listenzustand.setze(heftListView, Listenzustand.leer("Keine Hefte vorhanden."));
         heftListView.getItems().setAll(hefte);
 
         List<File> bilder = vorschau.bilder();
@@ -3506,134 +3391,83 @@ public class PostverordnungenApp extends Application {
     private void configureSelectionListeners() {
         gebietListView.getSelectionModel().selectedItemProperty()
                 .addListener((obs, alt, neu) -> wechsleGebiet(neu));
-        bandTreeView.getSelectionModel().selectedItemProperty().addListener((obs, alt, neu) -> {
-            if (neu != null && neu.getValue() != null) {
-                wechsleBand(neu.getValue());
-            } else if (alt != null && gebietsLader.laedt()) {
+        bandAuswahl.valueProperty().addListener((obs, alt, neu) -> {
+            if (neu != null) {
+                wechsleBand(neu);
+            } else if (alt != null) {
                 gebietsLader.verwerfe();
                 leereBandAnzeige();
-                updateStatusLabel(bandTreeView.getRoot().getChildren().size());
             }
         });
 
-        heftListView.setCellFactory(param -> new ListCell<>() {
+        heftListView.getSelectionModel().selectedItemProperty().addListener((obs, alt, neu) -> {
+            Integer id = neu == null ? null : neu.getHeftID();
+            boolean suche = gesuchterTreffer != null && Objects.equals(id, gesuchterTreffer.heftId());
+            if (!suche) gesuchterTreffer = null;
+            var ursprung = suche ? QuellenAuswahl.Ursprung.SUCHE : QuellenAuswahl.Ursprung.EXPLORER;
+            if (!quellenAuswahl.waehle(QuellenAuswahl.Ebene.HEFT, id, ursprung)) return;
 
-            @Override
-            protected void updateItem(Heft heft, boolean empty) {
-
-                super.updateItem(heft, empty);
-
-                if (empty || heft == null) {
-                    setText(null);
-                    return;
-                }
-
-                int nummer = getIndex() + 1;
-                String text =
-                        nummer + ". Heft " + heft.getHeftNummer();
-
-                if (heft.getSeiteVon() > 0) {
-
-                    if (heft.getSeiteBis() > 0
-                            && heft.getSeiteVon() != heft.getSeiteBis()) {
-
-                        text += " ("
-                                + heft.getSeiteVon()
-                                + "–"
-                                + heft.getSeiteBis()
-                                + ")";
-
-                    } else {
-
-                        text += " ("
-                                + heft.getSeiteVon()
-                                + ")";
-                    }
-                }
-
-                setText(text);
-            }
-        });
-
-        heftListView.getSelectionModel().selectedItemProperty().addListener((obs, oldValue, newValue) -> {
-
-            aktuellesLevel = NavigationLevel.HEFT;
-
-            if (newValue != null) {
-                Integer seiteVon = newValue.getSeiteVon();
-
-                if (seiteVon > 0 && seiteVon <= aktuelleBildliste.size()) {
-                    aktuellerBildIndex = seiteVon - 1;
-                    ladeAktuellesBild();
-                }
-
-                tblHeftEintraege.getItems().clear();
-                lstInhalteDetail.getItems().clear();
-                lblForschungsnotiz.setText("");
-
-                try {
-                    List<HeftEintrag> liste =
-                            heftEintragRepository.findByHeft(newValue.getHeftID());
-
-                    aktuelleHeftEintragListe.clear();
-                    aktuelleHeftEintragListe.addAll(liste);
-
-                    tblHeftEintraege.getItems().setAll(aktuelleHeftEintragListe);
-                    tblHeftEintraege.getSelectionModel().clearSelection();
-                    cmbTypFilter.getSelectionModel().selectFirst();
-
-                } catch (Exception ex) {
-                    ex.printStackTrace();
-                }
-            }
-
+            ladeHefteintraege(neu);
+            if (neu != null) springeZuSeite(neu.getSeiteVon());
+            aktualisiereKontextpfad();
+            setzeNavigationsgrenzen();
             updateOutputButtons();
         });
 
-        tblHeftEintraege.getSelectionModel().selectedItemProperty().addListener((o, alt, neu) -> {
+        tblHeftEintraege.getSelectionModel().selectedItemProperty().addListener((obs, alt, neu) -> {
+            Integer id = neu == null ? null : neu.getHeftEintragID();
+            var ursprung = gesuchterTreffer != null && Objects.equals(id, gesuchterTreffer.heftEintragId())
+                    ? QuellenAuswahl.Ursprung.SUCHE : QuellenAuswahl.Ursprung.EXPLORER;
+            if (!quellenAuswahl.waehle(QuellenAuswahl.Ebene.HEFTEINTRAG, id, ursprung)) return;
 
-            aktuellesLevel = NavigationLevel.HEFTEINTRAG;
-
-            if (neu != null) {
-                aktuellerBildIndex = neu.getSeiteVon() - 1;
-                ladeAktuellesBild();
-
-                ladeInhalteZuHeftEintrag(neu);
-
-                if (neu.getForschungsnotiz() != null && !neu.getForschungsnotiz().isBlank()) {
-                    lblForschungsnotiz.setText("Notiz: " + neu.getForschungsnotiz());
-                } else {
-                    lblForschungsnotiz.setText("");
-                }
-
-                lblAktuellerInhalt.setText("HeftEintrag: " + neu.getTitel());
-
-            } else {
-                lblForschungsnotiz.setText("");
-                lblAktuellerInhalt.setText("Kein HeftEintrag ausgewählt");
-                lstInhalteDetail.getItems().clear();
-            }
-
+            ladeInhalte(neu);
+            if (neu != null) springeZuSeite(neu.getSeiteVon());
+            String notiz = neu == null ? null : neu.getForschungsnotiz();
+            lblForschungsnotiz.setText(notiz == null || notiz.isBlank() ? "" : "Notiz: " + notiz);
+            lblAktuellerInhalt.setText(neu == null ? "Kein Hefteintrag ausgewählt" : "Hefteintrag: " + neu.getTitel());
+            aktualisiereKontextpfad();
+            setzeNavigationsgrenzen();
             updateOutputButtons();
-
         });
     }
 
-      private void springeZuSeite(int seite) {
-        if (aktuelleBildliste.isEmpty()) {
-        //    System.out.println("DEBUG: springeZuSeite - Keine Bilder geladen!");
+    private void ladeHefteintraege(Heft heft) {
+        eintraegeLader.verwerfe();
+        aktuelleHeftEintragListe.clear();
+        tblHeftEintraege.getItems().clear();
+        ladeInhalte(null);
+        lblForschungsnotiz.setText("");
+        if (heft == null) {
+            gesuchterTreffer = null;
+            Listenzustand.setze(tblHeftEintraege, Listenzustand.keineAuswahl("Bitte ein Heft wählen."));
             return;
         }
+        aktualisiereTypfilter();
+        Listenzustand.setze(tblHeftEintraege, Listenzustand.laedt("Hefteinträge werden geladen …"));
+        eintraegeLader.lade(pruefe -> heftEintragRepository.findByHeft(heft.getHeftID()), liste -> {
+            Listenzustand.setze(tblHeftEintraege, Listenzustand.leer("Keine Hefteinträge vorhanden."));
+            aktuelleHeftEintragListe.clear();
+            aktuelleHeftEintragListe.addAll(liste);
+            aktualisiereTypfilter();
+            wendeTypfilterAn();
+            waehleGesuchtenHeftEintrag();
+        }, fehler -> {
+            gesuchterTreffer = null;
+            Listenzustand.setze(tblHeftEintraege, Listenzustand.fehler("Hefteinträge konnten nicht geladen werden.",
+                    () -> ladeHefteintraege(heft)));
+        });
+    }
 
-        if (seite < 1 || seite > aktuelleBildliste.size()) {
-            return;
-        }
-
+    private void springeZuSeite(int seite) {
+        if (seite < 1 || seite > aktuelleBildliste.size() || seite == aktuellerBildIndex + 1) return;
+        quellenAuswahl.waehle(QuellenAuswahl.Ebene.SEITE, seite, quellenAuswahl.ursprung());
         aktuellerBildIndex = seite - 1;
         ladeAktuellesBild();
     }
 
     private void wechsleAufBandEbeneFuerFreieNavigation() {
+        quellenAuswahl.waehle(QuellenAuswahl.Ebene.HEFT, null, QuellenAuswahl.Ursprung.DOKUMENT);
+        ladeHefteintraege(null);
         lstInhalteDetail.getSelectionModel().clearSelection();
         tblHeftEintraege.getSelectionModel().clearSelection();
         heftListView.getSelectionModel().clearSelection();
@@ -3642,33 +3476,10 @@ public class PostverordnungenApp extends Application {
         lblForschungsnotiz.setText("");
         lblAktuellerInhalt.setText("Kein HeftEintrag ausgewählt");
 
-        aktuellesLevel = NavigationLevel.HEFT;
+        aktualisiereKontextpfad();
         updateOutputButtons();
     }
 
-    private void waehleHeftEintragFuerSeite(int seite) {
-
-        for (HeftEintrag eintrag : tblHeftEintraege.getItems()) {
-
-            if (seite >= eintrag.getSeiteVon() &&
-                    seite <= eintrag.getSeiteBis()) {
-
-                if (tblHeftEintraege.getSelectionModel().getSelectedItem() != eintrag) {
-
-                    tblHeftEintraege.getSelectionModel().select(eintrag);
-                    tblHeftEintraege.scrollTo(eintrag);
-
-                }
-
-                return;
-            }
-        }
-
-        tblHeftEintraege.getSelectionModel().clearSelection();
-        lstInhalteDetail.getItems().clear();
-        lblForschungsnotiz.setText("");
-        lblAktuellerInhalt.setText("Kein HeftEintrag auf dieser Seite");
-    }
 
     private int ermittleBandId(String gebiet, String band) {
         if (gebiet == null || gebiet.isBlank() || band == null || band.isBlank()) {
@@ -3687,6 +3498,10 @@ public class PostverordnungenApp extends Application {
 
     private void configureKeyboardNavigation(BorderPane root) {
         root.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
+            if (event.getTarget() instanceof TextInputControl
+                    || gebietListView.isFocused() || bandAuswahl.isFocused()
+                    || heftListView.isFocused() || tblHeftEintraege.isFocused()
+                    || lstInhalteDetail.isFocused() || cmbTypFilter.isFocused()) return;
             switch (event.getCode()) {
                 case LEFT -> {
                     zeigeVorherigesBild();
@@ -3933,29 +3748,11 @@ public class PostverordnungenApp extends Application {
     }
 
     private void zeigeVorherigesBild() {
-        zeigeSeitenstandLabel();
-
-        if (aktuelleBildliste.isEmpty()) return;
-
-        int bereichVonIndex = getAktiverBereichVon() - 1;
-
-        if (aktuellerBildIndex > bereichVonIndex) {
-            aktuellerBildIndex--;
-            ladeAktuellesBild();
-        }
+        springeImBereich(-1);
     }
 
     private void zeigeNaechstesBild() {
-        zeigeSeitenstandLabel();
-
-        if (aktuelleBildliste.isEmpty()) return;
-
-        int bereichBisIndex = getAktiverBereichBis() - 1;
-
-        if (aktuellerBildIndex < bereichBisIndex) {
-            aktuellerBildIndex++;
-            ladeAktuellesBild();
-        }
+        springeImBereich(1);
     }
 
     private void ladeAktuellesBild() {
@@ -4161,25 +3958,32 @@ public class PostverordnungenApp extends Application {
         updateNavigationState(this::ermittleLogischeSeiteZumAktuellenDateinamen);
     }
 
+    private void setzeNavigationsgrenzen() {
+        int von = getAktiverBereichVon();
+        int bis = getAktiverBereichBis();
+        int anzahl = aktuelleBildliste.size();
+        int vorher = QuellenAuswahl.sprungziel(aktuellerBildIndex, -1, von, bis, anzahl);
+        int nachher = QuellenAuswahl.sprungziel(aktuellerBildIndex, 1, von, bis, anzahl);
+        boolean zurueck = vorher >= 0 && vorher != aktuellerBildIndex;
+        boolean weiter = nachher >= 0 && nachher != aktuellerBildIndex;
+        if (btnZurueck != null) btnZurueck.setDisable(!zurueck);
+        if (btnWeiter != null) btnWeiter.setDisable(!weiter);
+        if (btnErsteSeite != null) btnErsteSeite.setDisable(!zurueck);
+        if (btnLetzteSeite != null) btnLetzteSeite.setDisable(!weiter);
+        spruengeZurueck.forEach(taste -> taste.setDisable(!zurueck));
+        spruengeWeiter.forEach(taste -> taste.setDisable(!weiter));
+    }
+
     private void updateNavigationState(java.util.function.Supplier<String> logischeSeitenangabe) {
         boolean hatBilder = !aktuelleBildliste.isEmpty();
-
-        int bereichVonIndex = getAktiverBereichVon() - 1;
-        int bereichBisIndex = getAktiverBereichBis() - 1;
-
-        boolean istErste = aktuellerBildIndex <= bereichVonIndex;
-        boolean istLetzte = !hatBilder || aktuellerBildIndex >= bereichBisIndex;
-
-        if (btnZurueck != null) btnZurueck.setDisable(!hatBilder || istErste);
-        if (btnWeiter != null) btnWeiter.setDisable(!hatBilder || istLetzte);
-        if (btnErsteSeite != null) btnErsteSeite.setDisable(!hatBilder || istErste);
-        if (btnLetzteSeite != null) btnLetzteSeite.setDisable(!hatBilder || istLetzte);
-
+        quellenAuswahl.waehle(QuellenAuswahl.Ebene.SEITE, hatBilder && aktuellerBildIndex >= 0
+                ? aktuellerBildIndex + 1 : null, QuellenAuswahl.Ursprung.DOKUMENT);
+        setzeNavigationsgrenzen();
         if (lblSeitenstand != null) {
             if (hatBilder && aktuellerBildIndex >= 0) {
                 String text = (aktuellerBildIndex + 1) + " / " + aktuelleBildliste.size();
 
-                String logischeSeite = logischeSeitenangabe.get();
+                String logischeSeite = angezeigteLogischeSeite = logischeSeitenangabe.get();
 
                 if (logischeSeite != null && !logischeSeite.isBlank()) {
                     text += " | logisch: " + logischeSeite;
@@ -4192,6 +3996,7 @@ public class PostverordnungenApp extends Application {
 
                 lblSeitenstand.setText(text);
             } else {
+                angezeigteLogischeSeite = null;
                 lblSeitenstand.setText("0 / 0");
             }
         }
@@ -4240,8 +4045,10 @@ public class PostverordnungenApp extends Application {
             double imageWidth = currentImage.getWidth();
             double imageHeight = currentImage.getHeight();
 
-            double scaleX = viewportWidth / imageWidth;
-            double scaleY = viewportHeight / imageHeight;
+            if (imageWidth <= 0 || imageHeight <= 0) return;
+            boolean gedreht = Math.abs(rotationAngle % 180) == 90;
+            double scaleX = viewportWidth / (gedreht ? imageHeight : imageWidth);
+            double scaleY = viewportHeight / (gedreht ? imageWidth : imageHeight);
             double scale = Math.min(scaleX, scaleY);
 
             imageView.setFitWidth(imageWidth * scale);
@@ -4250,6 +4057,26 @@ public class PostverordnungenApp extends Application {
             imageView.setFitWidth(currentImage.getWidth() * zoomFactor);
             imageView.setFitHeight(currentImage.getHeight() * zoomFactor);
         }
+    }
+
+    private void ladeGebietsauswahl() {
+        gebietListView.setPromptText("Wird geladen …");
+        gebietListView.setDisable(true);
+        gebietsOrdnerLader.lade(pruefe -> leseGebietsordner(), liste -> {
+            gebieteCache = liste;
+            Listenzustand.setze(heftListView, Listenzustand.keineAuswahl("Bitte einen Band wählen."));
+            gebietListView.getItems().setAll(liste);
+            gebietListView.setDisable(false);
+            gebietListView.setPromptText(liste.isEmpty() ? "Keine Gebiete" : "Gebiet wählen");
+            gebietListView.setOnMouseClicked(null);
+        }, fehler -> {
+            Lesefehler.melde("Gebietsordner", fehler);
+            gebietListView.setPromptText("Laden fehlgeschlagen");
+            gebietListView.setDisable(false);
+            gebietListView.setOnMouseClicked(e -> ladeGebietsauswahl());
+            Listenzustand.setze(heftListView, Listenzustand.fehler("Gebietsordner konnten nicht gelesen werden.",
+                    this::ladeGebietsauswahl));
+        });
     }
 
     private List<String> loadGebiete() {
@@ -4262,25 +4089,32 @@ public class PostverordnungenApp extends Application {
     }
 
     private List<String> loadGebieteFromFilesystem() {
-
-        File rootDir = new File(Config.getImageRootPath());
-
-        if (!rootDir.exists() || !rootDir.isDirectory()) {
+        try {
+            return leseGebietsordner();
+        } catch (java.io.IOException | RuntimeException fehler) {
+            Lesefehler.melde("Gebietsordner", fehler);
             return List.of();
         }
+    }
 
-        File[] dirs = rootDir.listFiles(File::isDirectory);
-        if (dirs == null) {
-            return List.of();
+    private static List<String> leseGebietsordner() throws java.io.IOException {
+        try (var ordner = java.nio.file.Files.list(Path.of(Config.getImageRootPath()))) {
+            List<String> gebiete = new ArrayList<>();
+            for (var eintraege = ordner.iterator(); eintraege.hasNext();) {
+                Path eintrag = eintraege.next();
+                if (java.nio.file.Files.readAttributes(eintrag, java.nio.file.attribute.BasicFileAttributes.class)
+                        .isDirectory()) {
+                    gebiete.add(eintrag.getFileName().toString());
+                }
+            }
+            gebiete.sort(Comparator.naturalOrder());
+            return gebiete;
         }
-
-        return Arrays.stream(dirs)
-                .map(File::getName)
-                .sorted()
-                .toList();
     }
 
     private void invalidateGebieteCache() {
+        gebietsOrdnerLader.verwerfe();
+        gebietListView.setDisable(false);
         gebieteCache = null;
     }
 
@@ -4579,8 +4413,9 @@ public class PostverordnungenApp extends Application {
         double imageWidth = currentImage.getWidth();
         double imageHeight = currentImage.getHeight();
 
-        double scaleX = viewportWidth / imageWidth;
-        double scaleY = viewportHeight / imageHeight;
+        boolean gedreht = Math.abs(rotationAngle % 180) == 90;
+        double scaleX = viewportWidth / (gedreht ? imageHeight : imageWidth);
+        double scaleY = viewportHeight / (gedreht ? imageWidth : imageHeight);
 
         return Math.min(scaleX, scaleY);
     }
@@ -5480,7 +5315,7 @@ public class PostverordnungenApp extends Application {
 
         statusLabel.setText(text);
 
-        statusPause.setOnFinished(e -> updateStatusLabel(bandTreeView.getRoot().getChildren().size()));
+        statusPause.setOnFinished(e -> updateStatusLabel(anzahlHauptbaende()));
         statusPause.playFromStart();
     }
 
@@ -5491,25 +5326,6 @@ public class PostverordnungenApp extends Application {
         statusLabel.setText(text);
     }
 
-    private void updateInhaltListe() {
-
-        try {
-
-            lstInhalteDetail.getItems().clear();
-
-            HeftEintrag aktuellerEintrag =
-                    tblHeftEintraege.getSelectionModel().getSelectedItem();
-
-            if (aktuellerEintrag == null) {
-                return;
-            }
-
-            ladeInhalteZuHeftEintrag(aktuellerEintrag);
-
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-    }
 
     private void oeffneHeftEintragDialog() {
         if (!schreibenErlaubt(Schreibeinstieg.HEFTEINTRAG_ANLEGEN)) {
@@ -5653,10 +5469,10 @@ public class PostverordnungenApp extends Application {
 
             aktuelleHeftEintragListe.clear();
             aktuelleHeftEintragListe.addAll(liste);
+            aktualisiereTypfilter();
+            wendeTypfilterAn();
 
-            tblHeftEintraege.getItems().setAll(liste);
-
-            for (HeftEintrag h : liste) {
+            for (HeftEintrag h : tblHeftEintraege.getItems()) {
                 if (h.getHeftEintragID() == eintrag.getHeftEintragID()) {
                     tblHeftEintraege.getSelectionModel().select(h);
                     tblHeftEintraege.scrollTo(h);
@@ -5884,9 +5700,12 @@ public class PostverordnungenApp extends Application {
             List<HeftEintrag> liste =
                     heftEintragRepository.findByHeft(heft.getHeftID());
 
-            tblHeftEintraege.getItems().setAll(liste);
+            aktuelleHeftEintragListe.clear();
+            aktuelleHeftEintragListe.addAll(liste);
+            aktualisiereTypfilter();
+            wendeTypfilterAn();
 
-            for(HeftEintrag h : liste){
+            for(HeftEintrag h : tblHeftEintraege.getItems()){
 
                 if(h.getHeftEintragID() ==
                         eintrag.getHeftEintragID()){
@@ -6246,7 +6065,6 @@ public class PostverordnungenApp extends Application {
             markierteEndeSeite = null;
             updateSeitenmarkierung();
 
-            aktuellesLevel = NavigationLevel.HEFT;
             updateOutputButtons();
 
 // Direkt auf die nächste Seite springen,
@@ -6394,13 +6212,13 @@ public class PostverordnungenApp extends Application {
         InhaltTabellenEintrag inhalt =
                 lstInhalteDetail.getSelectionModel().getSelectedItem();
 
-        if (inhalt != null && inhalt.getSeiteVon() > 0) {
+        if (inhalt != null && inhalt.getSeiteVon() != null && inhalt.getSeiteVon() > 0) {
             return inhalt.getSeiteVon();
         }
 
         HeftEintrag eintrag = tblHeftEintraege.getSelectionModel().getSelectedItem();
 
-        if (eintrag != null) {
+        if (eintrag != null && eintrag.getSeiteVon() > 0) {
             return eintrag.getSeiteVon();
         }
 
@@ -6418,13 +6236,23 @@ public class PostverordnungenApp extends Application {
         InhaltTabellenEintrag inhalt =
                 lstInhalteDetail.getSelectionModel().getSelectedItem();
 
-        if (inhalt != null && inhalt.getSeiteBis() > 0) {
+        if (inhalt != null && inhalt.getSeiteVon() != null && inhalt.getSeiteVon() > 0) {
+            return inhalt.getSeiteBis() == null || inhalt.getSeiteBis() < inhalt.getSeiteVon()
+                    ? inhalt.getSeiteVon() : inhalt.getSeiteBis();
+        }
+
+        if (inhalt != null && inhalt.getSeiteBis() != null && inhalt.getSeiteBis() > 0) {
             return inhalt.getSeiteBis();
         }
 
         HeftEintrag eintrag = tblHeftEintraege.getSelectionModel().getSelectedItem();
 
-        if (eintrag != null && eintrag.getSeiteBis() > 0) {
+        if (eintrag != null && eintrag.getSeiteVon() > 0) {
+            return eintrag.getSeiteBis() == null || eintrag.getSeiteBis() < eintrag.getSeiteVon()
+                    ? eintrag.getSeiteVon() : eintrag.getSeiteBis();
+        }
+
+        if (eintrag != null && eintrag.getSeiteBis() != null && eintrag.getSeiteBis() > 0) {
             return eintrag.getSeiteBis();
         }
 
@@ -6783,20 +6611,17 @@ public class PostverordnungenApp extends Application {
 
                             waehleGebietSynchron(gebiet);
 
-                            ladeBandBaum(gebiet);
+                            ladeBandauswahl(gebiet);
 
                             updateStatusLabel(
-                                    bandTreeView
-                                            .getRoot()
-                                            .getChildren()
-                                            .size()
+                                    anzahlHauptbaende()
                             );
 
-                            waehleBandImBaumNachQuelleId(
+                            waehleBandNachQuelleId(
                                     neueUnterbandId
                             );
 
-                            bandTreeView.requestFocus();
+                            bandAuswahl.requestFocus();
 
                             zeigeStatusKurz(
                                     "Unterband wurde angelegt: "
@@ -6911,17 +6736,14 @@ public class PostverordnungenApp extends Application {
 
                         waehleGebietSynchron(gebiet);
 
-                        ladeBandBaum(gebiet);
+                        ladeBandauswahl(gebiet);
 
                         updateStatusLabel(
-                                bandTreeView
-                                        .getRoot()
-                                        .getChildren()
-                                        .size()
+                                anzahlHauptbaende()
                         );
 
                         if (neueBandId > 0) {
-                            waehleBandImBaumNachQuelleId(
+                            waehleBandNachQuelleId(
                                     neueBandId
                             );
                         }

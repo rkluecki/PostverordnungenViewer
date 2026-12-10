@@ -122,6 +122,15 @@ class RechercheLesefehlerTest {
     }
 
     @Test
+    void fehlgeschlagenesLadenDerHefteintraegeIstKeinLeererBestand() {
+        var repository = new de.kluecki.db.repository.HeftEintragRepository();
+        assertTrue(repository.findByHeft(7).isEmpty());
+        treiber.ausfuehrungsFehler = new SQLException("weg");
+        var fehler = assertThrows(Lesefehler.Ausnahme.class, () -> repository.findByHeft(7));
+        assertTrue(fehler.getMessage().startsWith("Hefteinträge:"));
+    }
+
+    @Test
     void fehlgeschlagenesLadenDerInhaltseintraegeIstKeinLeererInhalt() {
         treiber.ausfuehrungsFehler = new SQLException("weg");
         var a = assertThrows(Lesefehler.Ausnahme.class, () -> new InhaltseinheitRepository().findByHeftEintragId(7));

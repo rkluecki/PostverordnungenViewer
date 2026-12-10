@@ -100,11 +100,12 @@ class GestaltungStylesheetTest {
                 "ord-bereich-kopf", "ord-bereich-kopf-rechts", "ord-bereich-titel", "ord-bereich-anzahl", "ord-bereich-inhalt",
                 "ord-listenzustand", "ord-listenzustand-fehler"));
 
-        // Klassen, die die Hauptklasse als Literal vergibt
-        String haupt = Files.readString(Path.of("src/main/java/de/kluecki/db/PostverordnungenApp.java"));
-        Matcher m = Pattern.compile("\"(ord-[a-z0-9-]+)\"").matcher(haupt);
-        while (m.find()) {
-            vergeben.add(m.group(1));
+        for (String datei : List.of("PostverordnungenApp", "Dokumentansichten", "Quellenexplorer")) {
+            String quelltext = Files.readString(Path.of("src/main/java/de/kluecki/db", datei + ".java"));
+            Matcher m = Pattern.compile("\"(ord-[a-z0-9-]+)\"").matcher(quelltext);
+            while (m.find()) {
+                vergeben.add(m.group(1));
+            }
         }
 
         for (String k : vergeben) {
