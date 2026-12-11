@@ -678,3 +678,87 @@
 .ord-dokumentteiler {
     -fx-padding: 0;
 }
+
+/* ===================================================================== */
+/* ORD-R05.2: Such- und Recherchearbeitsplatz                            */
+/* ===================================================================== */
+.ord-recherche {
+    -fx-background-color: -ord-creme;
+}
+.ord-suchkopf {
+    -fx-background-color: -ord-creme;
+    -fx-padding: 8 8 4 8;
+}
+.ord-suchzeile {
+    -fx-alignment: center-left;
+}
+.ord-suchoptionen {
+    -fx-background-color: transparent;
+    -fx-border-width: 0;
+    -fx-padding: 0;
+    -fx-spacing: 8;
+}
+.ord-ladering {
+    -fx-progress-color: -ord-archivgruen;
+    -fx-pref-width: 22px;
+    -fx-pref-height: 22px;
+}
+.ord-recherche-flaechen {
+    -fx-background-color: -ord-creme;
+    -fx-padding: 0 8 4 8;
+}
+.ord-recherche-flaechen > .split-pane-divider {
+    -fx-padding: 0 2 0 2;
+    -fx-background-color: transparent;
+}
+.ord-recherche-status {
+    -fx-alignment: center-left;
+}
+.ord-trefferkontext,
+.ord-seitenvorschau {
+    -fx-spacing: 4;
+}
+.ord-kontext-pfad {
+    -fx-font-weight: bold;
+    -fx-text-fill: -ord-text;
+}
+.ord-kontext-navigation,
+.ord-vorschau-leiste {
+    -fx-background-color: transparent;
+    -fx-border-width: 0;
+    -fx-padding: 0;
+}
+.ord-kontext-rollen,
+.ord-kontext-rollen > .viewport {
+    -fx-background-color: -ord-elfenbein;
+}
+.ord-kontext-flaeche {
+    -fx-padding: 8;
+}
+.ord-kontext-lesetext {
+    -fx-font-family: "Consolas";
+    -fx-font-size: 13px;
+    -fx-fill: -ord-text;
+}
+.ord-kontext-titeltext {
+    -fx-font-size: 14px;
+    -fx-fill: -ord-text;
+}
+.ord-kontext-fundstelle {
+    -fx-font-weight: bold;
+}
+.ord-kontext-markierung {
+    -fx-fill: -ord-markierung;
+    -fx-stroke: transparent;
+}
+.ord-kontext-markierung-aktuell {
+    -fx-stroke: -ord-archivgruen;
+    -fx-stroke-width: 1.5;
+}
+.ord-dialogleiste {
+    -fx-alignment: center-right;
+}
+.ord-suchhilfe {
+    -fx-background-color: -ord-creme;
+    -fx-padding: 14;
+}

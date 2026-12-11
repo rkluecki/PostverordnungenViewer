@@ -5,14 +5,15 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** ORD-REST-04 (ORD-008): Trefferzaehlung und Blaettern im OCR-Suchdialog. */
+/** ORD-REST-04 (ORD-008): Trefferzaehlung und Blaettern der Volltextsuche (seit ORD-R05.2 in {@link OcrSuche}). */
 class OcrSuchnavigationTest {
 
     @Test
     void weiterUndZurueckFuehrenZuDenGemerktenPositionenUndKonsistentenTreffernummern() {
-        var erste = OcrSucheDialog.Suchanfrage.erste("könig", "exakt", "aktueller Band", null, null);
+        var erste = OcrSuche.Anfrage.erste("könig", "exakt", "aktueller Band", null, null);
         assertEquals("Treffer 1-1000 für: könig | Bereich: aktueller Band | Suchart: exakt", erste.status(1000));
         assertTrue(erste.vorherige().isEmpty());
 
@@ -40,8 +41,23 @@ class OcrSuchnavigationTest {
 
     @Test
     void keineTrefferUndKeineWeiterenTrefferWerdenUnterschieden() {
-        var erste = OcrSucheDialog.Suchanfrage.erste("x", "enthält", "alle Gebiete", null, null);
+        var erste = OcrSuche.Anfrage.erste("x", "enthält", "alle Gebiete", null, null);
         assertTrue(erste.status(0).startsWith("Keine Treffer für: x"));
         assertTrue(erste.mitErgebnis(10).weiter(1000).status(0).startsWith("Keine weiteren Treffer ab Treffer 1001"));
+    }
+
+    @Test
+    void jahrbereichErscheintImStatusUndEntfaelltBeimAktuellenBand() {
+        var alle = OcrSuche.Anfrage.erste("post", "enthält", OcrSuche.ALLE_GEBIETE, 1853, 1855);
+        assertEquals(1853, alle.jahrVon());
+        assertTrue(alle.status(3).endsWith("| Jahre: 1853–1855"), alle.status(3));
+        assertEquals(1855, alle.mitErgebnis(9).weiter(1000).jahrBis(), "Blättern behält den Jahrbereich");
+
+        var band = OcrSuche.Anfrage.erste("post", "enthält", OcrSuche.BAND, 1853, 1855);
+        assertEquals(null, band.jahrVon(), "beim Band nicht stillschweigend gesetzt, sondern ausdrücklich ohne");
+        assertFalse(band.status(3).contains("Jahre"));
+        assertFalse(OcrSuche.mitJahrbereich(OcrSuche.BAND));
+        assertTrue(OcrSuche.mitJahrbereich(OcrSuche.GEBIET));
+        assertTrue(OcrSuche.mitJahrbereich(OcrSuche.ALLE_GEBIETE));
     }
 }

@@ -22,6 +22,20 @@ final class BildordnerAufloesung {
 
     private BildordnerAufloesung() {}
 
+    /**
+     * ORD-R05.2: Bildordner eines Bandes über seine Kennung, mit derselben Hauptbandregel wie das Hauptfenster
+     * ({@code PostverordnungenApp.bildordner}); {@code baende} ist die Bandnavigation des Gebiets.
+     */
+    static Ergebnis fuerBand(Path wurzel, String gebiet, int bandId, List<BandNavigationEintrag> baende)
+            throws IOException {
+        BandNavigationEintrag band = baende.stream().filter(e -> e.getQuelleId() == bandId).findFirst()
+                .orElseThrow(() -> new IOException("Der Band ist im Gebiet nicht vorhanden."));
+        BandNavigationEintrag hauptband = band.istUnterband()
+                ? baende.stream().filter(e -> e.getQuelleId() == band.getParentQuelleId()).findFirst().orElse(null)
+                : null;
+        return ermittle(wurzel, gebiet, band, hauptband);
+    }
+
     static Ergebnis ermittle(Path wurzel, String gebiet, BandNavigationEintrag band,
                              BandNavigationEintrag hauptband) throws IOException {
         Path basis = wurzel.toRealPath();

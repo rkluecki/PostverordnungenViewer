@@ -14,7 +14,8 @@ class FensterzustandSpeicherTest {
 
     private static FensterzustandSpeicher.Zustand zustand(QuellenAuswahl.Ansicht ansicht) {
         return new FensterzustandSpeicher.Zustand(new Rectangle2D(0, 0, 1000, 680), true,
-                ExplorerFenster.Modus.FENSTER, new Rectangle2D(-1200, 30, 800, 480), true, 280, ansicht);
+                ExplorerFenster.Modus.FENSTER, new Rectangle2D(-1200, 30, 800, 480), true, 280, ansicht,
+                new Rectangle2D(1930, 40, 1200, 720), false);
     }
 
     @Test
@@ -36,10 +37,31 @@ class FensterzustandSpeicherTest {
         assertTrue(speicher.speichere(zustand(QuellenAuswahl.Ansicht.OCR)));
         Path datei = profil.resolve("Ordinata").resolve("fensterzustand.properties");
         var text = Files.readString(datei);
-        Files.writeString(datei, text.replace("version=1", "version=2"));
+        Files.writeString(datei, text.replace("version=2", "version=3"));
         assertTrue(speicher.lade().isEmpty());
         Files.writeString(datei, text.replace("andockhoehe=280.0", "andockhoehe=NaN"));
         assertTrue(speicher.lade().isEmpty());
+    }
+
+    @Test
+    void recherchelageWirdGespeichertUndVersionEinsBleibtLesbar() throws Exception {
+        var speicher = FensterzustandSpeicher.ausBenutzerprofil(profil.toString());
+        assertTrue(speicher.speichere(zustand(QuellenAuswahl.Ansicht.OCR)));
+        var geladen = speicher.lade().orElseThrow();
+        assertEquals(new Rectangle2D(1930, 40, 1200, 720), geladen.rechercheLage(), "Lage auf dem zweiten Bildschirm");
+        assertFalse(geladen.rechercheMaximiert());
+
+        Path datei = profil.resolve("Ordinata").resolve("fensterzustand.properties");
+        String v1 = String.join("\n", "version=1", "haupt=0.0,0.0,1000.0,680.0", "maximiert=true",
+                "explorer=ANGEDOCKT", "explorerLage=", "explorerMaximiert=false", "andockhoehe=200.0",
+                "ansicht=BEIDE") + "\n";
+        Files.writeString(datei, v1);
+        var alt = speicher.lade().orElseThrow();
+        assertEquals(ExplorerFenster.Modus.ANGEDOCKT, alt.explorer());
+        assertNull(alt.rechercheLage(), "Bestandsdatei ohne Recherchelage bleibt gültig");
+
+        Files.writeString(datei, v1.replace("version=1", "version=2"));
+        assertTrue(speicher.lade().isEmpty(), "Version 2 verlangt die Recherche-Schlüssel");
     }
 
     @Test

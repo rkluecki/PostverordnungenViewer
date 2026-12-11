@@ -1,0 +1,281 @@
+SUCH- UND RECHERCHEARBEITSPLATZ
+============================================================
+
+Der Arbeitsplatz hat zwei Register:
+
+  • Titel: sucht Hefteinträge nach Titel oder Nro.
+    Der Suchtext gilt als normaler Text; %, _ und [ sind
+    keine Platzhalter.
+  • Volltext (OCR): durchsucht die OCR-Texte der Seiten.
+
+Suchergebnisse, Trefferkontext und Originalquelle stehen
+nebeneinander. Die Teiler sind frei verschiebbar, die
+Originalquelle lässt sich einklappen.
+
+Eine laufende Suche zeigt einen Ladering und lässt sich mit
+„Abbrechen“ beenden. Eine neue Suche ersetzt die laufende.
+
+
+VOLLTEXT (OCR)
+============================================================
+
+Das Register „Volltext (OCR)“ durchsucht:
+
+  • Original-OCR
+  • korrigierte OCR-Fassung
+
+Wenn eine korrigierte Fassung vorhanden ist, wird sie bevorzugt
+für Trefferanzeige, Textausschnitt und Markierung verwendet.
+
+
+SUCHBEREICHE
+============================================================
+
+1) aktueller Band
+------------------------------------------------------------
+Sucht nur im gerade geöffneten Band/Jahr.
+
+Diese Suche ist sinnvoll, wenn man gezielt im aktuell ausgewählten
+Band kontrollieren möchte.
+
+
+2) aktuelles Gebiet
+------------------------------------------------------------
+Sucht in allen Bänden/Jahren des aktuell ausgewählten Gebietes.
+
+Beispiel:
+  Wenn als Gebiet Baden gewählt ist, wird über die Baden-Bände
+  gesucht.
+
+
+3) alle Gebiete
+------------------------------------------------------------
+Sucht über alle erfassten Gebiete und Bände hinweg.
+
+Diese Suche ist besonders nützlich, wenn man nicht weiß, in welchem
+Gebiet oder Jahr ein Begriff vorkommt.
+
+
+JAHRBEREICH
+============================================================
+
+Die Felder „Jahr von“ und „Jahr bis“ grenzen die Suche
+zeitlich ein.
+
+Der Jahrbereich gilt für die Suche im „aktuellen Gebiet“
+und über „alle Gebiete“. Beim „aktuellen Band“ ist er
+abgeschaltet, weil der Band selbst den Zeitraum festlegt.
+
+Beispiele:
+
+  Jahr von: 1853
+  Jahr bis: 1855
+
+Die Suche berücksichtigt dann nur Bände, deren Zeitraum
+sich mit diesem Jahrbereich überschneidet. Bände ohne
+Jahresangabe fallen bei gesetztem Jahrbereich heraus.
+
+Beide Jahresangaben müssen leer oder vierstellig sein.
+
+„Jahr von“ darf nicht größer als „Jahr bis“ sein.
+
+Bleibt eines der Felder leer, wird für diese Seite des
+Zeitraums keine Grenze verwendet.
+
+Beim ersten Öffnen und bei „Neue Suche“ werden beide Felder
+mit dem Jahr des aktuell ausgewählten Bandes vorbelegt.
+Die Statuszeile nennt den verwendeten Jahrbereich.
+
+
+
+SUCHARTEN
+============================================================
+
+1) enthält
+------------------------------------------------------------
+Findet den Suchbegriff irgendwo im OCR-Text.
+
+Beispiel:
+  Suchbegriff: könig
+
+Findet z. B.:
+  könig
+  königlich
+  königlichen
+  Königreich
+
+
+2) enthält alle Wörter
+------------------------------------------------------------
+Findet OCR-Seiten, auf denen alle eingegebenen Suchwörter
+vorkommen.
+
+Die Wörter werden durch Leerzeichen getrennt.
+
+Beispiel:
+  Suchbegriff: Augsburg München
+
+Gefunden werden auch Seiten, auf denen die Wörter:
+
+  • in anderer Reihenfolge stehen
+  • weit auseinanderliegen
+  • mehrfach vorkommen
+
+Es können auch mehr als zwei Wörter eingegeben werden.
+
+Beispiel:
+  Augsburg München Nürnberg Bahnpost Grenze
+
+Alle Wörter müssen auf derselben OCR-Seite vorkommen.
+
+Sie müssen außerdem gemeinsam entweder:
+
+  • im Original-OCR oder
+  • in der korrigierten OCR-Fassung
+
+enthalten sein.
+
+Ein Wort nur im Original-OCR und ein anderes Wort nur in der
+korrigierten Fassung zählt nicht als Treffer.
+
+Nach dem Öffnen eines Treffers werden alle einzelnen
+Suchwörter im OCR-Fenster markiert.
+
+
+3) exakt
+------------------------------------------------------------
+Findet den Suchbegriff als eigenes Wort oder genaue Phrase.
+
+Beispiel:
+  Suchbegriff: königlich
+
+Findet:
+  königlich
+
+Findet nicht:
+  königlichen
+
+Hinweis:
+  Diese Suchart ist gut, wenn ein Begriff nicht nur als Teil
+  eines längeren Wortes gefunden werden soll.
+
+
+4) beginnt mit
+------------------------------------------------------------
+Findet Wörter, die mit dem Suchbegriff beginnen.
+
+Beispiel:
+  Suchbegriff: könig
+
+Findet z. B.:
+  könig
+  königlich
+  königlichen
+  Königreich
+
+Findet nicht:
+  großköniglich, wenn könig nicht am Wortanfang steht.
+
+
+5) endet mit
+------------------------------------------------------------
+Findet Wörter, die mit dem Suchbegriff enden.
+
+Beispiel:
+  Suchbegriff: lich
+
+Findet z. B.:
+  königlich
+  amtlich
+  schriftlich
+
+Findet nicht:
+  lichter, weil nach lich noch weitere Buchstaben folgen.
+
+
+6) Wildcard
+------------------------------------------------------------
+Erlaubt Platzhalter.
+
+  %   = beliebig viele Zeichen
+  _   = genau ein Zeichen
+
+Beispiele:
+
+  könig%
+  findet z. B. königlich, königlichen, Königreich
+
+  %lich
+  findet z. B. königlich, amtlich, schriftlich
+
+  k_nig%
+  findet z. B. könig..., wenn genau ein Zeichen zwischen
+  k und nig steht
+
+
+TREFFERBLÖCKE / PAGINIERUNG
+============================================================
+
+Die OCR-Suche lädt Treffer blockweise.
+
+Standardmäßig werden bis zu 1000 Treffer angezeigt.
+
+Gibt es weitere Treffer, wird in der Statuszeile die Schaltfläche
+„Weitere Treffer“ aktiv.
+
+Damit wird der nächste Trefferblock geladen, zum Beispiel:
+
+  Treffer 1–1000 für: könig
+  Treffer 1001–2000 für: könig
+  Treffer 2001–3000 für: könig
+
+Mit „Vorherige Treffer“ kann man wieder zum vorherigen Trefferblock zurückblättern.
+
+Wenn weniger als 1000 Treffer im aktuellen Block gefunden werden,
+gibt es keinen weiteren Trefferblock und „Weitere Treffer“
+bleibt deaktiviert.
+
+
+STATUSANZEIGE
+============================================================
+
+Die Statuszeile unterhalb der Arbeitsbereiche zeigt an, welcher Bereich
+gerade angezeigt wird.
+
+Beispiele:
+
+  Noch keine Suche gestartet.
+
+  Treffer 1–555 für: könig
+
+  Treffer 1–1000 für: könig
+
+  Treffer 1001–1800 für: könig
+
+  Keine Treffer für: könig
+
+  Keine weiteren Treffer ab Treffer 1001 für: könig
+
+
+WICHTIGE HINWEISE
+============================================================
+
+• Bei Wildcard werden % und _ bewusst als Platzhalter verwendet.
+
+• Bei den anderen Sucharten werden % und _ wie normaler Text
+  behandelt.
+
+• Die Trefferliste zeigt, ob der Treffer im Original-OCR,
+  in der korrigierten Fassung oder in beiden Fassungen gefunden wurde.
+
+• Ein Einfachklick zeigt den Trefferkontext mit allen markierten
+  Fundstellen und die Originalseite in der Vorschau.
+
+• Ein Doppelklick oder die Eingabetaste springt im Hauptfenster
+  zur Seite und markiert den gefundenen Begriff im OCR-Feld.
+
+• Bei Treffern aus anderen Gebieten oder Bänden wechselt Ordinata
+  automatisch in den passenden Kontext.
+
+• Mit den Pfeilbuttons im OCR-Bereich kann man bei mehreren
+  Treffern auf einer Seite vor- und zurückspringen.

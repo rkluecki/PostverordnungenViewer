@@ -278,6 +278,7 @@ public class SeitenOCRRepository {
         String begriff = suchbegriff.trim();
         String muster = sqlMuster(begriff, suchart);
         return suche(LeseAbfrage.OCRSUCHE_BAND.sql(), position, limit, abbruch, begriff, suchart, false,
+                null, null,
                 (stmt, off, lim) -> {
                     stmt.setInt(1, bandId);
                     stmt.setString(2, muster);
@@ -327,7 +328,8 @@ public class SeitenOCRRepository {
         String sql = alleWoerter
                 ? OcrGebietssuche.alleWoerter(wortmuster.size()).sql()
                 : OcrGebietssuche.einzelmuster().sql();
-        return suche(sql, position, limit, abbruch, begriff, suchart, true, (stmt, off, lim) -> {
+        // Der Jahrbereich wirkt hier bereits im SQL (registrierte Form); kein zusätzlicher Nachfilter.
+        return suche(sql, position, limit, abbruch, begriff, suchart, true, null, null, (stmt, off, lim) -> {
             int i = 1;
             stmt.setString(i++, land);
             stmt.setObject(i++, jahrVon);
@@ -362,12 +364,23 @@ public class SeitenOCRRepository {
 
     public Trefferblock sucheOcrTextAlleGebieteBlock(String suchbegriff, String suchart, int position, int limit,
                                                      OcrSuchabbruch abbruch) {
+        return sucheOcrTextAlleGebieteBlock(suchbegriff, suchart, null, null, position, limit, abbruch);
+    }
+
+    /**
+     * ORD-R05.2 (E4): Jahrbereich auch gebietsübergreifend. Die registrierte Abfrage bleibt unverändert; der
+     * Jahrbereich wirkt als Nachfilter mit derselben Regel wie die Gebietssuche ({@link #imJahrbereich}).
+     */
+    public Trefferblock sucheOcrTextAlleGebieteBlock(String suchbegriff, String suchart, Integer jahrVon,
+                                                     Integer jahrBis, int position, int limit,
+                                                     OcrSuchabbruch abbruch) {
         if (suchbegriff == null || suchbegriff.trim().isBlank()) {
             return leer(position);
         }
         String begriff = suchbegriff.trim();
         String muster = sqlMuster(begriff, suchart);
         return suche(LeseAbfrage.OCRSUCHE_ALLE_GEBIETE.sql(), position, limit, abbruch, begriff, suchart, true,
+                jahrVon, jahrBis,
                 (stmt, off, lim) -> {
                     stmt.setString(1, muster);
                     stmt.setString(2, muster);
@@ -410,7 +423,8 @@ public class SeitenOCRRepository {
     }
 
     private Trefferblock suche(String sql, int position, int limit, OcrSuchabbruch abbruch, String begriff,
-                               String suchart, boolean mitGebiet, Parametrierung parameter) {
+                               String suchart, boolean mitGebiet, Integer jahrVon, Integer jahrBis,
+                               Parametrierung parameter) {
         int lim = bereinigeLimit(limit);
         abbruch.pruefe();
         try (Connection conn = DatabaseConnection.getConnection();
@@ -423,7 +437,7 @@ public class SeitenOCRRepository {
                 try (ResultSet rs = stmt.executeQuery()) {
                     while (rs.next()) {
                         abbruch.pruefe();
-                        zeilen.add(treffer(rs, begriff, suchart, mitGebiet));
+                        zeilen.add(treffer(rs, begriff, suchart, mitGebiet, jahrVon, jahrBis));
                     }
                 }
                 return zeilen;
@@ -438,8 +452,13 @@ public class SeitenOCRRepository {
     }
 
     /** Nachfilter einer Zeile; null, wenn weder Original- noch korrigierter Text fachlich passt. */
-    private SeitenOCRSuchtreffer treffer(ResultSet rs, String begriff, String suchart, boolean mitGebiet)
-            throws SQLException {
+    private SeitenOCRSuchtreffer treffer(ResultSet rs, String begriff, String suchart, boolean mitGebiet,
+                                         Integer jahrVon, Integer jahrBis) throws SQLException {
+        if ((jahrVon != null || jahrBis != null)
+                && !imJahrbereich((Integer) rs.getObject("Jahr"), (Integer) rs.getObject("JahrVon"),
+                        (Integer) rs.getObject("JahrBis"), jahrVon, jahrBis)) {
+            return null;
+        }
         String ocrText = rs.getString("OCRText");
         String ocrTextKorrigiert = rs.getString("OCRTextKorrigiert");
         boolean trefferOriginal = passtSuchbegriff(ocrText, begriff, suchart);
@@ -477,6 +496,25 @@ public class SeitenOCRRepository {
         t.setSuchart(suchart);
         t.setTextAusschnitt(erstelleTextAusschnitt(textFuerAusschnitt, begriff, suchart));
         return t;
+    }
+
+    /**
+     * ORD-R05.2 (E4): dieselbe Regel wie die registrierte Gebietssuche ({@code OcrGebietssuche}):
+     * {@code COALESCE(JahrBis, Jahr, JahrVon) >= von} und {@code COALESCE(JahrVon, Jahr, JahrBis) <= bis};
+     * ein Band ohne Jahresangabe fällt bei gesetzter Grenze heraus (SQL: NULL-Vergleich ist nicht wahr).
+     */
+    public static boolean imJahrbereich(Integer jahr, Integer bandVon, Integer bandBis, Integer von, Integer bis) {
+        if (von != null) {
+            Integer ende = bandBis != null ? bandBis : jahr != null ? jahr : bandVon;
+            if (ende == null || ende < von) {
+                return false;
+            }
+        }
+        if (bis != null) {
+            Integer anfang = bandVon != null ? bandVon : jahr != null ? jahr : bandBis;
+            return anfang != null && anfang <= bis;
+        }
+        return true;
     }
 
     private String baueBandAnzeige(Integer jahr, Integer jahrVon, Integer jahrBis) {

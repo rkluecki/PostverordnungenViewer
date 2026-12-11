@@ -33,7 +33,8 @@ public final class Symbole {
     public enum Linie {
         FOLDER_OPEN, SEARCH, PENCIL, SAVE, TRASH_2, ZOOM_IN, ZOOM_OUT, MAXIMIZE, ROTATE_CW,
         ROTATE_CCW, REFRESH_CW, BOOK_OPEN, COLUMNS_2, ALIGN_LEFT, FILTER, SETTINGS, BOOKMARK,
-        NOTEBOOK_PEN, PLUS, X, CHEVRON_LEFT, CHEVRON_RIGHT, CHEVRONS_LEFT, CHEVRONS_RIGHT, COPY, UPLOAD;
+        NOTEBOOK_PEN, PLUS, X, CHEVRON_LEFT, CHEVRON_RIGHT, CHEVRONS_LEFT, CHEVRONS_RIGHT, COPY, UPLOAD,
+        LIST, FILE_TEXT, INFO;
 
         public String bezeichnung() {
             return name().toLowerCase(java.util.Locale.ROOT).replace('_', '-');
@@ -73,7 +74,16 @@ public final class Symbole {
         symbolflaeche.setPrefSize(16, 16);
         symbolflaeche.setMaxSize(16, 16);
         symbolflaeche.setMouseTransparent(true);
+        symbolflaeche.getProperties().put(Linie.class, symbol);
         return symbolflaeche;
+    }
+
+    /**
+     * ORD-143: eigene Instanz desselben Symbols für ein weiteres Element (ein JavaFX-Knoten hat nur einen
+     * Elternknoten). Liefert {@code null}, wenn {@code grafik} kein Lucide-Symbol ist.
+     */
+    public static Region kopie(javafx.scene.Node grafik) {
+        return grafik != null && grafik.getProperties().get(Linie.class) instanceof Linie symbol ? linie(symbol) : null;
     }
 
     /** Ein Symbol mit der Beschriftung koppeln, auch wenn nur das Symbol sichtbar ist. */

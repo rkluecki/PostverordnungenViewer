@@ -243,4 +243,53 @@ class RechercheLesefehlerTest {
             assertTrue(s.matches("(?s).*ORDER BY.*SeitenOCRID\\s+OFFSET.*"), "eindeutige Sortierung fuer OFFSET: " + s);
         }
     }
+
+    // ------------------------------------------------------------------ ORD-R05.2 (E4)
+
+    private static Map<String, Object> band(int id, Integer jahr, Integer von, Integer bis) {
+        Map<String, Object> z = seite(id, "Postamt");
+        z.put("Jahr", jahr);
+        z.put("JahrVon", von);
+        z.put("JahrBis", bis);
+        return z;
+    }
+
+    @Test
+    void jahrbereichGiltAuchUeberAlleGebieteMitDerRegelDerGebietssuche() {
+        treiber.mehrzeilig.put(LeseAbfrage.OCRSUCHE_ALLE_GEBIETE.sql(), List.of(
+                band(1, 1850, null, null),      // vor dem Bereich
+                band(2, 1853, null, null),      // im Bereich
+                band(3, null, 1850, 1854),      // Zeitraum überschneidet den Bereich
+                band(4, null, 1856, 1860),      // nach dem Bereich
+                band(5, null, null, null)));    // ohne Jahresangabe: fällt wie im SQL heraus
+        int vorher = treiber.bindungen.size();
+        var block = repo.sucheOcrTextAlleGebieteBlock("Postamt", "enthält", 1853, 1855, 0, 1000, new OcrSuchabbruch());
+        assertEquals(List.of(2, 3), block.treffer().stream().map(t -> t.getSeitenOCRID()).toList());
+        assertFalse(bindungenAb(vorher).stream().anyMatch(b -> b.contains("=1853") || b.contains("=1855")),
+                "registrierte Abfrage unverändert: Jahre nur im Nachfilter, nicht als SQL-Parameter");
+
+        var ohne = repo.sucheOcrTextAlleGebieteBlock("Postamt", "enthält", 0, 1000, new OcrSuchabbruch());
+        assertEquals(5, ohne.treffer().size(), "ohne Jahrbereich unverändert alle Treffer");
+
+        var nurVon = repo.sucheOcrTextAlleGebieteBlock("Postamt", "enthält", 1854, null, 0, 1000, new OcrSuchabbruch());
+        assertEquals(List.of(3, 4), nurVon.treffer().stream().map(t -> t.getSeitenOCRID()).toList());
+
+        var ueberDenArbeitsablauf = de.kluecki.ocr.OcrSuche.suche(repo, de.kluecki.ocr.OcrSuche.Anfrage.erste(
+                "Postamt", "enthält", de.kluecki.ocr.OcrSuche.ALLE_GEBIETE, 1853, 1855), 0, null, null,
+                new OcrSuchabbruch());
+        assertEquals(2, ueberDenArbeitsablauf.treffer().size(), "der Arbeitsplatz gibt den Jahrbereich weiter");
+    }
+
+    @Test
+    void jahrbereichsregelEntsprichtDerRegistriertenGebietsabfrage() {
+        // COALESCE(JahrBis, Jahr, JahrVon) >= von  und  COALESCE(JahrVon, Jahr, JahrBis) <= bis
+        assertTrue(SeitenOCRRepository.imJahrbereich(1850, null, null, null, null));
+        assertTrue(SeitenOCRRepository.imJahrbereich(1850, null, null, 1850, 1850));
+        assertFalse(SeitenOCRRepository.imJahrbereich(1849, null, null, 1850, null));
+        assertFalse(SeitenOCRRepository.imJahrbereich(1851, null, null, null, 1850));
+        assertTrue(SeitenOCRRepository.imJahrbereich(1840, 1840, 1860, 1855, 1856), "Zeitraum hat Vorrang vor Jahr");
+        assertTrue(SeitenOCRRepository.imJahrbereich(null, 1850, null, 1850, 1850), "nur JahrVon");
+        assertFalse(SeitenOCRRepository.imJahrbereich(null, null, null, 1850, null));
+        assertFalse(SeitenOCRRepository.imJahrbereich(null, null, null, null, 1850));
+    }
 }
