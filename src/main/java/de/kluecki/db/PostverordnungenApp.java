@@ -475,7 +475,8 @@ public class PostverordnungenApp extends Application {
                 hinweis.show();
                 return;
             }
-            if (!ocrArbeitsplatz.wechselErlaubt()) {
+            if (!ocrArbeitsplatz.wechselErlaubt(() -> stage.fireEvent(
+                    new javafx.stage.WindowEvent(stage, javafx.stage.WindowEvent.WINDOW_CLOSE_REQUEST)))) {
                 ereignis.consume();
                 return;
             }

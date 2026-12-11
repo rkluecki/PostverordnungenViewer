@@ -12,11 +12,15 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 
 import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
 final class OcrHistorienansicht extends Bereich {
+    private static final DateTimeFormatter ZEITFORMAT = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss");
     private final TableView<Ereignis> tabelle = new TableView<>();
     private final TextArea vorher = anzeige();
     private final TextArea nachher = anzeige();
@@ -27,7 +31,7 @@ final class OcrHistorienansicht extends Bereich {
 
     OcrHistorienansicht(Consumer<Ereignis> wiederherstellung) {
         super("Korrekturhistorie", null);
-        tabelle.getColumns().setAll(List.of(spalte("Zeitpunkt (UTC)", e -> zeit(e.zeitpunkt())),
+        tabelle.getColumns().setAll(List.of(spalte("Zeitpunkt (Ortszeit)", e -> zeit(e.zeitpunkt()), e -> utc(e.zeitpunkt())),
                 spalte("SQL-Anmeldung", Ereignis::sqlAnmeldung),
                 spalte("Aktion", e -> OcrArbeitsplatz.lesbar(e.aktion().name()).replace("geaendert", "geändert"))));
         tabelle.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
@@ -57,6 +61,7 @@ final class OcrHistorienansicht extends Bereich {
         tabelle.getItems().clear();
         tabelle.setPlaceholder(platzhalter);
         ableitung.setText("");
+        ableitung.setTooltip(null);
         ableitung.setManaged(false);
         erlaubnis(false);
     }
@@ -66,7 +71,8 @@ final class OcrHistorienansicht extends Bereich {
         tabelle.setPlaceholder(Listenzustand.leer("Keine protokollierten Vorgänge."));
         boolean abgeleitet = ereignisse.stream().noneMatch(OcrHistorienansicht::istFassung)
                 && stand.korrigiertAm() != null;
-        ableitung.setText(abgeleitet ? "Abgeleitet aus Korrekturzeitstempel (UTC): " + zeit(stand.korrigiertAm()) : "");
+        ableitung.setText(abgeleitet ? "Abgeleitet aus Korrekturzeitstempel (Ortszeit): " + zeit(stand.korrigiertAm()) : "");
+        ableitung.setTooltip(abgeleitet ? new Tooltip(utc(stand.korrigiertAm())) : null);
         ableitung.setManaged(abgeleitet);
         erlaubnis(kannWiederherstellen);
         if (!ereignisse.isEmpty()) tabelle.getSelectionModel().selectFirst();
@@ -94,7 +100,12 @@ final class OcrHistorienansicht extends Bereich {
     }
 
     static String zeit(LocalDateTime zeit) {
-        return zeit == null ? "–" : zeit.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss"));
+        return zeit == null ? "–" : zeit.atOffset(ZoneOffset.UTC).atZoneSameInstant(ZoneId.systemDefault())
+                .format(ZEITFORMAT);
+    }
+
+    static String utc(LocalDateTime zeit) {
+        return zeit == null ? null : zeit.format(ZEITFORMAT) + " UTC";
     }
 
     TableView<Ereignis> tabelle() { return tabelle; }
@@ -109,13 +120,20 @@ final class OcrHistorienansicht extends Bereich {
     }
 
     private static TableColumn<Ereignis, String> spalte(String titel, Function<Ereignis, String> wert) {
+        return spalte(titel, wert, wert);
+    }
+
+    private static TableColumn<Ereignis, String> spalte(String titel, Function<Ereignis, String> wert,
+                                                       Function<Ereignis, String> hinweis) {
         var spalte = new TableColumn<Ereignis, String>(titel);
         spalte.setCellValueFactory(e -> new ReadOnlyStringWrapper(wert.apply(e.getValue())));
         spalte.setCellFactory(c -> new TableCell<>() {
             @Override protected void updateItem(String text, boolean leer) {
                 super.updateItem(text, leer);
                 setText(leer ? null : text);
-                setTooltip(leer || text == null ? null : new Tooltip(text));
+                var zeile = getTableRow() == null ? null : getTableRow().getItem();
+                String tooltip = leer || zeile == null ? null : hinweis.apply(zeile);
+                setTooltip(tooltip == null ? null : new Tooltip(tooltip));
             }
         });
         return spalte;

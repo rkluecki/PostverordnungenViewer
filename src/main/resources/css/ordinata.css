@@ -111,9 +111,24 @@
 .ord-ocr-statistik, .ord-ocr-vergleich {
     -fx-padding: 7;
 }
-.ord-ocr-ring {
+.ord-ocr-navigation {
+    -fx-padding: 5 8;
+    -fx-background-color: -ord-creme;
+}
+.ord-ocr-ring, .ord-ocr-ring-grund {
     -fx-fill: transparent;
-    -fx-stroke-width: 13;
+    -fx-stroke-width: 17;
+    -fx-stroke-line-cap: butt;
+}
+.ord-ocr-ring-grund {
+    -fx-stroke: -ord-creme-dunkel;
+}
+.ord-ocr-ring-anzahl {
+    -fx-font-size: 19px;
+    -fx-font-weight: bold;
+}
+.ord-ocr-statistik-hinweis {
+    -fx-text-fill: -ord-text-gedaempft;
 }
 .ord-ocr-status-0 { -fx-fill: -ord-dokumentgrau; -ord-segment: -ord-dokumentgrau; }
 .ord-ocr-status-1 { -fx-fill: -ord-text-gedaempft; -ord-segment: -ord-text-gedaempft; }

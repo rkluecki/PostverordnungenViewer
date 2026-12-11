@@ -30,6 +30,8 @@ final class OcrVergleichsansicht extends VBox implements AutoCloseable {
 
     boolean gespeichert() { return gespeichert.isSelected(); }
 
+    void verwerfeBerechnung() { lauf.verwerfe(); }
+
     void leere() {
         lauf.verwerfe();
         inhalt.getChildren().setAll(Listenzustand.keineAuswahl("OCR-Seite auswählen."));

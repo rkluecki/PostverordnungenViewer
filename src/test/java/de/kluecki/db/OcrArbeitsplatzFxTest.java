@@ -48,14 +48,17 @@ class OcrArbeitsplatzFxTest {
 
     @AfterEach void schliesse() throws Exception {
         dienst.freigeben.countDown();
+        dienst.schreibenFreigeben.countDown();
         fx(platz::close);
     }
 
     @Test void filterHeftNavigationUndHauptfensterBenutzenDieAktuelleMappingSeite() throws Exception {
         oeffne();
         fx(() -> {
-            platz.filter.setValue(OcrStatus.Filter.OHNE_OCR);
+            filtersegment("Ohne OCR (1)").fire();
+            assertTrue(filtersegment("Ohne OCR (1)").isSelected());
             assertEquals(List.of(DREI), platz.liste.getItems());
+            assertEquals("Alle (3)", filtersegment("Alle (3)").getText());
             platz.hauptOeffnen.fire();
             assertEquals(List.of(new OcrArbeitsplatz.Ziel("Baden", 7, "3.jpg")), spruenge);
             platz.filter.setValue(OcrStatus.Filter.ALLE);
@@ -63,6 +66,13 @@ class OcrArbeitsplatzFxTest {
         });
         warte(() -> platz.liste.getItems().equals(List.of(ZWEI)));
         fx(() -> assertEquals(2, platz.liste.getSelectionModel().getSelectedItem().bildIndex()));
+    }
+
+    private javafx.scene.control.ToggleButton filtersegment(String text) {
+        return platz.fenster().getScene().getRoot().lookupAll(".ord-segment").stream()
+                .map(javafx.scene.control.ToggleButton.class::cast)
+                .filter(taste -> taste.getText().equals(text))
+                .findFirst().orElseThrow(() -> new AssertionError("Filtersegment fehlt: " + text));
     }
 
     @Test void UebernehmenOhneTextaenderungSpeichertNullUndWechseltErstNachErfolg() throws Exception {
@@ -74,13 +84,21 @@ class OcrArbeitsplatzFxTest {
         fx(() -> {
             dienst.fehler = true;
             platz.weiter.fire();
+        });
+        warte(() -> platz.meldung.getText().contains("inzwischen geändert"));
+        fx(() -> {
             assertEquals(EINS, platz.liste.getSelectionModel().getSelectedItem());
-            assertTrue(platz.meldung.getText().contains("inzwischen geändert"));
             assertTrue(aktualisiert.isEmpty());
             dienst.fehler = false;
             platz.weiter.fire();
+        });
+        warte(() -> aktualisiert.equals(List.of(21)));
+        fx(() -> {
             assertNull(dienst.gespeicherterText);
             assertTrue(findetText(platz.statistik, "1 von 3 abgeschlossen"));
+            assertTrue(findetText(platz.statistik, "OCR-Prüffortschritt: 1 von 2"));
+            assertTrue(filtersegment("Offen (1)").isSelected());
+            filtersegment("Abgeschlossen (1)");
             assertEquals(List.of(21), aktualisiert);
             assertEquals(ZWEI, platz.liste.getSelectionModel().getSelectedItem());
         });
@@ -88,8 +106,9 @@ class OcrArbeitsplatzFxTest {
         fx(() -> {
             platz.leerfassung.fire();
             platz.speichern.fire();
-            assertEquals("", dienst.gespeicherterText);
         });
+        warte(() -> aktualisiert.equals(List.of(21, 22)));
+        fx(() -> assertEquals("", dienst.gespeicherterText));
     }
 
     @Test void abbruchVerwerfenUndSpeichernSchuetzenEntwurfBeiWechselnUndSchliessen() throws Exception {
@@ -99,8 +118,9 @@ class OcrArbeitsplatzFxTest {
             assertTrue(platz.fenster().getTitle().endsWith("*"));
             platz.naechste.fire();
             assertEquals(EINS, platz.liste.getSelectionModel().getSelectedItem());
-            platz.filter.setValue(OcrStatus.Filter.OHNE_OCR);
+            filtersegment("Ohne OCR (1)").fire();
             assertEquals(OcrStatus.Filter.ALLE, platz.filter.getValue());
+            assertTrue(filtersegment("Alle (3)").isSelected());
             platz.fenster().fireEvent(new WindowEvent(platz.fenster(), WindowEvent.WINDOW_CLOSE_REQUEST));
             assertTrue(platz.fenster().isShowing());
             platz.rueck.fire();
@@ -108,18 +128,89 @@ class OcrArbeitsplatzFxTest {
             platz.text.appendText(" Entwurf");
             antwort.set(OcrArbeitsplatz.Wechsel.SPEICHERN);
             platz.naechste.fire();
-            assertEquals(List.of(21), aktualisiert);
-            assertEquals(ZWEI, platz.liste.getSelectionModel().getSelectedItem());
         });
-        warte(() -> platz.text.isEditable());
+        warte(() -> platz.text.isEditable() && aktualisiert.equals(List.of(21)));
+        fx(() -> assertEquals(ZWEI, platz.liste.getSelectionModel().getSelectedItem()));
         fx(() -> {
             platz.auffaelligkeit.setValue(Auffaelligkeit.SONSTIGES);
             platz.speichern.fire();
-            assertTrue(platz.meldung.getText().contains("Bemerkung"));
+        });
+        warte(() -> platz.meldung.getText().contains("Bemerkung"));
+        fx(() -> {
             antwort.set(OcrArbeitsplatz.Wechsel.VERWERFEN);
             platz.vorige.fire();
             assertEquals(1, platz.liste.getSelectionModel().getSelectedItem().bildIndex());
         });
+    }
+
+    @Test void bewertungsrechtSpeichertAsynchronUndSperrtKonkurrierendeWechsel() throws Exception {
+        dienst.rechte = java.util.EnumSet.of(OcrArbeitsplatz.Aktion.BEWERTEN);
+        dienst.schreibenBlockieren = true;
+        fx(() -> platz.zeige(ZIEL));
+        warte(() -> !platz.qualitaet.isDisabled());
+        fx(() -> {
+            assertFalse(platz.text.isEditable());
+            assertTrue(platz.weiter.isDisabled());
+            platz.qualitaet.setValue(Qualitaet.GUT);
+            platz.speichern.fire();
+        });
+        assertTrue(dienst.schreibenBegonnen.await(10, TimeUnit.SECONDS));
+        fx(() -> {
+            assertTrue(platz.speichern.isDisabled());
+            platz.naechste.fire();
+            platz.filter.setValue(OcrStatus.Filter.OHNE_OCR);
+            platz.fenster().fireEvent(new WindowEvent(platz.fenster(), WindowEvent.WINDOW_CLOSE_REQUEST));
+            assertTrue(platz.fenster().isShowing());
+            assertEquals(OcrStatus.Filter.ALLE, platz.filter.getValue());
+            assertEquals(EINS, platz.liste.getSelectionModel().getSelectedItem());
+        });
+        dienst.schreibenFreigeben.countDown();
+        warte(() -> aktualisiert.equals(List.of(21)));
+        fx(() -> {
+            assertEquals(OcrArbeitsplatz.Aktion.BEWERTEN, dienst.gespeicherteAktion);
+            assertNull(dienst.gespeicherterText);
+            assertEquals(Qualitaet.GUT, platz.qualitaet.getValue());
+            assertFalse(platz.ungespeichert());
+        });
+    }
+
+    @Test void korrekturrechtAlleinErlaubtKeineBewertung() throws Exception {
+        dienst.rechte = java.util.EnumSet.of(OcrArbeitsplatz.Aktion.SPEICHERN);
+        oeffne();
+        fx(() -> {
+            assertTrue(platz.qualitaet.isDisabled());
+            assertTrue(platz.auffaelligkeit.isDisabled());
+            assertFalse(platz.bemerkung.isEditable());
+            platz.text.appendText(" Korrektur");
+            platz.speichern.fire();
+        });
+        warte(() -> aktualisiert.equals(List.of(21)));
+        fx(() -> assertEquals(OcrArbeitsplatz.Aktion.SPEICHERN, dienst.gespeicherteAktion));
+    }
+
+    @Test void uhrzeitWirdAusUtcInDieSystemzoneUmgerechnet() {
+        var utc = LocalDateTime.of(2026, 12, 11, 23, 30);
+        var lokal = utc.atOffset(java.time.ZoneOffset.UTC).atZoneSameInstant(java.time.ZoneId.systemDefault());
+        assertEquals(lokal.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss")),
+                OcrHistorienansicht.zeit(utc));
+        assertEquals("11.12.2026 23:30:00 UTC", OcrHistorienansicht.utc(utc));
+        assertEquals("–", OcrHistorienansicht.zeit(null));
+        assertNull(OcrHistorienansicht.utc(null));
+    }
+
+    @Test void entwurfsvergleichAktualisiertSichNachEingabepause() throws Exception {
+        oeffne();
+        fx(() -> {
+            var register = platz.fenster().getScene().getRoot().lookupAll(".tab-pane").stream()
+                    .map(javafx.scene.control.TabPane.class::cast)
+                    .filter(t -> t.getTabs().stream().anyMatch(tab -> tab.getContent() == platz.vergleich))
+                    .findFirst().orElseThrow();
+            register.getTabs().stream().filter(tab -> tab.getContent() == platz.vergleich)
+                    .findFirst().ifPresent(register.getSelectionModel()::select);
+            platz.text.setText("Original 21 Zusatz");
+        });
+        warte(() -> platz.vergleich.lookupAll(".ord-diff-ergaenzt").stream()
+                .map(javafx.scene.text.Text.class::cast).anyMatch(t -> t.getText().contains("Zusatz")));
     }
 
     @Test void editorSucheUndoUndBildSindAuchBei900PixelnBedienbar() throws Exception {
@@ -258,6 +349,9 @@ class OcrArbeitsplatzFxTest {
 
             antwort.set(OcrArbeitsplatz.Wechsel.VERWERFEN);
             platz.historie.wiederherstellenTaste().fire();
+        });
+        warte(() -> aktualisiert.equals(List.of(21)));
+        fx(() -> {
             assertEquals(List.of(41L), dienst.wiederherstellungen);
             assertEquals("Ältere Fassung", platz.text.getText());
             assertEquals(List.of(21), aktualisiert);
@@ -362,6 +456,11 @@ class OcrArbeitsplatzFxTest {
         final Heft heft = new Heft();
         final CountDownLatch gestartet = new CountDownLatch(1);
         final CountDownLatch freigeben = new CountDownLatch(1);
+        final CountDownLatch schreibenBegonnen = new CountDownLatch(1);
+        final CountDownLatch schreibenFreigeben = new CountDownLatch(1);
+        boolean schreibenBlockieren;
+        java.util.Set<OcrArbeitsplatz.Aktion> rechte = java.util.EnumSet.allOf(OcrArbeitsplatz.Aktion.class);
+        OcrArbeitsplatz.Aktion gespeicherteAktion;
         boolean fehler;
         boolean bandfehler;
         boolean langsam;
@@ -390,7 +489,7 @@ class OcrArbeitsplatzFxTest {
                     null, Bewertung.LEER);
         }
         public List<File> bilder(String g, int b) { return bilder; }
-        public boolean erlaubt(OcrArbeitsplatz.Aktion a) { return true; }
+        public boolean erlaubt(OcrArbeitsplatz.Aktion a) { return rechte.contains(a); }
         public List<Ereignis> historie(int id) { return ereignisse; }
         public boolean darfWiederherstellen() { return !ereignisse.isEmpty(); }
         public OcrSeitenstand wiederherstellen(OcrSeitenstand s, long id) {
@@ -398,9 +497,23 @@ class OcrArbeitsplatzFxTest {
             return stand(s.id(), s.mappingId(), "Ältere Fassung", "in_bearbeitung", null, s.bewertung());
         }
         public OcrSeitenstand speichern(OcrArbeitsplatz.Aktion a, OcrSeitenstand s, String t, Bewertung b) {
+            assertFalse(Platform.isFxApplicationThread());
+            if (schreibenBlockieren) {
+                schreibenBegonnen.countDown();
+                try {
+                    assertTrue(schreibenFreigeben.await(10, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                }
+            }
             if (fehler) throw new IllegalStateException("Diese Seite wurde inzwischen geändert.");
             gespeicherterText = t;
+            gespeicherteAktion = a;
             boolean abschluss = a == OcrArbeitsplatz.Aktion.ABSCHLIESSEN;
+            if (a == OcrArbeitsplatz.Aktion.BEWERTEN) {
+                return stand(s.id(), s.mappingId(), s.korrektur(), s.status(), s.geprueftAm(), b);
+            }
             return stand(s.id(), s.mappingId(), t, abschluss ? "geprueft" : "in_bearbeitung",
                     abschluss ? LocalDateTime.now() : null, b);
         }

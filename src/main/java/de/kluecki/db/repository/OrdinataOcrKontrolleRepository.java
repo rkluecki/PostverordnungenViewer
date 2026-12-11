@@ -255,7 +255,7 @@ public class OrdinataOcrKontrolleRepository {
 
         } catch (Exception e) {
             throw new RuntimeException(
-                    "OCR-Kontrolllisteneintrag konnte nicht gespeichert werden.",
+                    "Eintrag der OCR-Bestandsliste konnte nicht gespeichert werden.",
                     e
             );
         }
@@ -354,13 +354,13 @@ public class OrdinataOcrKontrolleRepository {
 
             if (geaenderteZeilen == 0) {
                 throw new RuntimeException(
-                        "Der OCR-Kontrolllisteneintrag wurde nicht gefunden."
+                        "Der Eintrag der OCR-Bestandsliste wurde nicht gefunden."
                 );
             }
 
         } catch (Exception e) {
             throw new RuntimeException(
-                    "OCR-Kontrolllisteneintrag konnte nicht aktualisiert werden.",
+                    "Eintrag der OCR-Bestandsliste konnte nicht aktualisiert werden.",
                     e
             );
         }
@@ -387,13 +387,13 @@ public class OrdinataOcrKontrolleRepository {
 
             if (geloeschteZeilen == 0) {
                 throw new RuntimeException(
-                        "Der OCR-Kontrolllisteneintrag wurde nicht gefunden."
+                        "Der Eintrag der OCR-Bestandsliste wurde nicht gefunden."
                 );
             }
 
         } catch (Exception e) {
             throw new RuntimeException(
-                    "OCR-Kontrolllisteneintrag konnte nicht gelöscht werden.",
+                    "Eintrag der OCR-Bestandsliste konnte nicht gelöscht werden.",
                     e
             );
         }

@@ -34,7 +34,7 @@ public final class Symbole {
         FOLDER_OPEN, SEARCH, PENCIL, SAVE, TRASH_2, ZOOM_IN, ZOOM_OUT, MAXIMIZE, ROTATE_CW,
         ROTATE_CCW, REFRESH_CW, BOOK_OPEN, COLUMNS_2, ALIGN_LEFT, FILTER, SETTINGS, BOOKMARK,
         NOTEBOOK_PEN, PLUS, X, CHEVRON_LEFT, CHEVRON_RIGHT, CHEVRONS_LEFT, CHEVRONS_RIGHT, COPY, UPLOAD,
-        LIST, FILE_TEXT, INFO;
+        LIST, FILE_TEXT, INFO, CHECK;
 
         public String bezeichnung() {
             return name().toLowerCase(java.util.Locale.ROOT).replace('_', '-');

@@ -30,7 +30,7 @@ public class OrdinataOcrKontrolleBearbeitenDialog {
 
         if (vorhandenerEintrag == null) {
             throw new IllegalArgumentException(
-                    "Der zu bearbeitende OCR-Kontrolllisteneintrag darf nicht null sein."
+                    "Der zu bearbeitende Eintrag der OCR-Bestandsliste darf nicht null sein."
             );
         }
 
@@ -51,14 +51,14 @@ public class OrdinataOcrKontrolleBearbeitenDialog {
 
         dialog.setTitle(
                 istBearbeiten
-                        ? "OCR-Kontrolllisteneintrag bearbeiten"
-                        : "OCR-Kontrolllisteneintrag anlegen"
+                        ? "Eintrag der OCR-Bestandsliste bearbeiten"
+                        : "Eintrag der OCR-Bestandsliste anlegen"
         );
 
         dialog.setHeaderText(
                 istBearbeiten
-                        ? "Vorhandenen Eintrag der OCR-Kontrollliste bearbeiten"
-                        : "Neuen Eintrag für die OCR-Kontrollliste erfassen"
+                        ? "Vorhandenen Eintrag der OCR-Bestandsliste bearbeiten"
+                        : "Neuen Eintrag für die OCR-Bestandsliste erfassen"
         );
 
         if (ownerStage != null) {
@@ -762,8 +762,8 @@ public class OrdinataOcrKontrolleBearbeitenDialog {
                         zeigeFehler(
                                 "Speicherfehler",
                                 istBearbeiten
-                                        ? "Der OCR-Kontrolllisteneintrag konnte nicht aktualisiert werden."
-                                        : "Der OCR-Kontrolllisteneintrag konnte nicht gespeichert werden."
+                                        ? "Der Eintrag der OCR-Bestandsliste konnte nicht aktualisiert werden."
+                                        : "Der Eintrag der OCR-Bestandsliste konnte nicht gespeichert werden."
                         );
 
                         event.consume();

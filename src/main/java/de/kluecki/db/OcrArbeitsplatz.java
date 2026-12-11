@@ -9,7 +9,10 @@ import de.kluecki.db.model.OcrSeitenstand.*;
 import de.kluecki.db.repository.*;
 import de.kluecki.ocr.*;
 import de.kluecki.ordinata.security.*;
+import javafx.animation.PauseTransition;
 import javafx.application.Platform;
+import javafx.concurrent.Task;
+import javafx.util.Duration;
 import javafx.collections.ListChangeListener;
 import javafx.geometry.Rectangle2D;
 import javafx.scene.Scene;
@@ -31,7 +34,7 @@ final class OcrArbeitsplatz implements AutoCloseable {
     static final String TITEL = "Ordinata – OCR-Korrektur- und Qualitätsarbeitsplatz";
     record Ziel(String gebiet, int band, String datei) {}
     record Bandinhalt(List<Heft> hefte, OcrBereich bereich) {}
-    enum Aktion { SPEICHERN, ABSCHLIESSEN, WIEDERAUFNEHMEN }
+    enum Aktion { SPEICHERN, BEWERTEN, ABSCHLIESSEN, WIEDERAUFNEHMEN }
     enum Wechsel { SPEICHERN, VERWERFEN, ABBRECHEN }
 
     interface Dienst {
@@ -71,12 +74,16 @@ final class OcrArbeitsplatz implements AutoCloseable {
                     return daten.wiederherstellen(stand, id);
                 }
                 public boolean erlaubt(Aktion a) {
-                    return Schreibschutz.istErlaubt(a == Aktion.ABSCHLIESSEN
-                            ? Schreibeinstieg.OCR_PRUEFUNG_ABSCHLIESSEN : Schreibeinstieg.OCR_KORREKTUR_SPEICHERN);
+                    return Schreibschutz.istErlaubt(switch (a) {
+                        case ABSCHLIESSEN -> Schreibeinstieg.OCR_PRUEFUNG_ABSCHLIESSEN;
+                        case BEWERTEN -> Schreibeinstieg.OCR_BEWERTUNG_SPEICHERN;
+                        case SPEICHERN, WIEDERAUFNEHMEN -> Schreibeinstieg.OCR_KORREKTUR_SPEICHERN;
+                    });
                 }
                 public OcrSeitenstand speichern(Aktion a, OcrSeitenstand s, String t, Bewertung b) {
                     return switch (a) {
                         case SPEICHERN -> daten.speichereKorrektur(s, t, b);
+                        case BEWERTEN -> daten.speichereBewertung(s, b);
                         case ABSCHLIESSEN -> daten.abschliessen(s, t, b);
                         case WIEDERAUFNEHMEN -> daten.wiederaufnehmen(s);
                     };
@@ -102,11 +109,18 @@ final class OcrArbeitsplatz implements AutoCloseable {
     final ComboBox<String> gebiet = new ComboBox<>();
     final ComboBox<BandNavigationEintrag> band = new ComboBox<>();
     final ComboBox<Heft> heft = new ComboBox<>();
-    final ComboBox<OcrStatus.Filter> filter = auswahl(OcrStatus.Filter.values(), f -> switch (f) {
-        case AUFFAELLIG -> "Auffällig";
-        case OHNE_OCR -> "Ohne OCR";
-        default -> lesbar(f.name());
-    });
+    final javafx.beans.property.ObjectProperty<OcrStatus.Filter> filter =
+            new javafx.beans.property.SimpleObjectProperty<>(OcrStatus.Filter.ALLE);
+    private final java.util.Map<OcrStatus.Filter, ToggleButton> filtertasten =
+            new java.util.EnumMap<>(OcrStatus.Filter.class);
+
+    private static String filtertext(OcrStatus.Filter f) {
+        return switch (f) {
+            case AUFFAELLIG -> "Auffällig";
+            case OHNE_OCR -> "Ohne OCR";
+            default -> lesbar(f.name());
+        };
+    }
     final ListView<OcrBereich.Seite> liste = new ListView<>();
     final TableView<OcrBereich.Seite> kontrollliste = new TableView<>();
     final OcrStatistik statistik = new OcrStatistik();
@@ -150,6 +164,8 @@ final class OcrArbeitsplatz implements AutoCloseable {
     private boolean maximiert;
     private boolean intern;
     private boolean beendet;
+    private boolean schreibt;
+    private final PauseTransition vergleichspause = new PauseTransition(Duration.millis(250));
     private OcrBereich umfang = new OcrBereich(List.of());
     private boolean bereichGeladen;
     private OcrBereich.Seite seite;
@@ -166,6 +182,7 @@ final class OcrArbeitsplatz implements AutoCloseable {
         this.sprung = sprung;
         this.aktualisiert = aktualisiert;
         this.nachfrage = nachfrage == null ? this::frageUngespeichert : nachfrage;
+        vergleichspause.setOnFinished(e -> aktualisiereVergleich());
         baueAnsicht();
         Screen.getScreens().addListener(monitore);
     }
@@ -180,15 +197,36 @@ final class OcrArbeitsplatz implements AutoCloseable {
         var ganz = taste("Ganzer Band", Linie.LIST);
         ganz.disableProperty().bind(heft.valueProperty().isNull());
         ganz.setOnAction(e -> heft.setValue(null));
-        filter.setValue(OcrStatus.Filter.ALLE);
-        wurzel.setTop(new ToolBar(feld("Gebiet", gebiet), feld("Band", band), feld("Heft", heft),
-                ganz, feld("Ansicht", filter)));
+        var ansichten = new HBox(3);
+        ansichten.setAccessibleText("Ansicht");
+        var gruppe = new ToggleGroup();
+        for (var wert : OcrStatus.Filter.values()) {
+            var taste = new ToggleButton(filtertext(wert));
+            taste.getStyleClass().add("ord-segment");
+            taste.setToggleGroup(gruppe);
+            taste.setOnAction(e -> {
+                filter.setValue(wert);
+                gruppe.selectToggle(filtertasten.get(filter.getValue()));
+            });
+            filtertasten.put(wert, taste);
+            ansichten.getChildren().add(taste);
+        }
+        gruppe.selectToggle(filtertasten.get(filter.getValue()));
+        filter.addListener((o, a, n) -> gruppe.selectToggle(filtertasten.get(n)));
+        var bereichswahl = new HBox(6, feld("Gebiet", gebiet), feld("Band", band), feld("Heft", heft), ganz);
+        bereichswahl.setAlignment(javafx.geometry.Pos.BOTTOM_LEFT);
+        var kopf = new FlowPane(12, 4, bereichswahl, ansichten);
+        kopf.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
+        kopf.getStyleClass().add("ord-ocr-navigation");
+        wurzel.setTop(kopf);
         suche.setPromptText("Im Editor suchen");
         suche.setPrefColumnCount(12);
         suche.setAccessibleText("Im OCR-Editor suchen");
-        bemerkung.setPrefRowCount(5);
+        bemerkung.setPrefRowCount(2);
+        wiederaufnahme.visibleProperty().bind(wiederaufnahme.disableProperty().not());
+        wiederaufnahme.managedProperty().bind(wiederaufnahme.visibleProperty());
         bemerkung.setWrapText(true);
-        var pruefung = new VBox(8, status, feld("Original-OCR-Qualität", qualitaet),
+        var pruefung = new VBox(4, status, feld("Original-OCR-Qualität", qualitaet),
                 feld("Hauptauffälligkeit", auffaelligkeit), feld("Bemerkung", bemerkung), wiederaufnahme);
         pruefung.getStyleClass().add("ord-ocr-pruefung");
         var rollen = new ScrollPane(pruefung);
@@ -200,7 +238,10 @@ final class OcrArbeitsplatz implements AutoCloseable {
                 vergleichTab, new Tab("Metadaten", new ScrollPane(meta)));
         register.getSelectionModel().selectedItemProperty().addListener((o, a, n) -> {
             if (n == vergleichTab) aktualisiereVergleich();
-            else if (a == vergleichTab) vergleich.leere();
+            else if (a == vergleichTab) {
+                vergleichspause.stop();
+                vergleich.leere();
+            }
         });
         register.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
         var bild = new Bereich("Originalseite", vorschau);
@@ -217,33 +258,41 @@ final class OcrArbeitsplatz implements AutoCloseable {
         rechts.setOrientation(javafx.geometry.Orientation.VERTICAL);
         pruefbereich.setMinHeight(0);
         historie.setMinHeight(0);
-        rechts.setDividerPositions(0.53);
+        rechts.setDividerPositions(0.72);
         var mitte = new SplitPane(seiten, dokument, rechts);
-        seiten.setMinWidth(120);
-        rechts.setMinWidth(190);
-        mitte.setDividerPositions(0.16, 0.73);
+        seiten.setMinWidth(142);
+        rechts.setMinWidth(224);
+        mitte.setDividerPositions(0.15, 0.72);
         baueKontrollliste();
         var unten = new SplitPane(new Bereich("OCR-Kontrollliste", kontrollliste), statistik);
-        unten.setDividerPositions(0.55);
-        unten.setPrefHeight(220);
-        SplitPane.setResizableWithParent(unten, false);
+        unten.setDividerPositions(0.51);
+        unten.setMinHeight(0);
         var arbeitsflaechen = new SplitPane(mitte, unten);
         arbeitsflaechen.setOrientation(javafx.geometry.Orientation.VERTICAL);
-        arbeitsflaechen.setDividerPositions(0.62);
+        arbeitsflaechen.setDividerPositions(0.53);
         var uebersicht = new ToggleButton("Kontrollliste und Statistik");
         Symbole.beschrifte(uebersicht, Linie.LIST, "Kontrollliste und Statistik ein- oder ausblenden");
         uebersicht.setSelected(true);
         uebersicht.selectedProperty().addListener((o, a, n) -> {
             if (n) {
                 arbeitsflaechen.getItems().add(unten);
-                arbeitsflaechen.setDividerPositions(0.62);
+                arbeitsflaechen.setDividerPositions(0.53);
             } else arbeitsflaechen.getItems().remove(unten);
         });
         wurzel.setCenter(arbeitsflaechen);
         speichern.getStyleClass().add("ord-primaer");
         weiter.getStyleClass().add("ord-primaer");
         meldung.setWrapText(true);
-        wurzel.setBottom(new VBox(new ToolBar(vorige, naechste, sichtbar, uebersicht, hauptOeffnen, speichern, rueck, weiter), new HBox(12, entwurfHinweis, meldung)));
+        for (var taste : List.of(vorige, naechste, sichtbar, uebersicht, hauptOeffnen)) {
+            taste.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
+        }
+        var abstand = new javafx.scene.layout.Region();
+        HBox.setHgrow(abstand, Priority.ALWAYS);
+        var aktionen = new HBox(5, vorige, naechste, sichtbar, uebersicht, hauptOeffnen,
+                abstand, speichern, rueck, weiter);
+        aktionen.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
+        aktionen.getStyleClass().add("ord-ocr-navigation");
+        wurzel.setBottom(new VBox(aktionen, new HBox(12, entwurfHinweis, meldung)));
         wurzel.getStyleClass().add("ord-ocr-arbeitsplatz");
 
         vorschaubilder.setSelected(true);
@@ -256,28 +305,35 @@ final class OcrArbeitsplatz implements AutoCloseable {
             liste.setFixedCellSize(n ? 66 : 46);
             liste.refresh();
         });
-        beobachten(gebiet, g -> ladeBaende(g, null));
-        beobachten(band, b -> ladeBand(b, null));
-        beobachten(heft, this::ladeHeft);
+        beobachten(gebiet.valueProperty(), g -> ladeBaende(g, null));
+        beobachten(band.valueProperty(), b -> ladeBand(b, null));
+        beobachten(heft.valueProperty(), this::ladeHeft);
         beobachten(filter, f -> zeigeListe(seite == null ? null : seite.dateiname(), true));
         liste.getSelectionModel().selectedItemProperty().addListener((o, a, n) -> wechsleSeite(n));
         kontrollliste.getSelectionModel().selectedItemProperty().addListener((o, a, n) -> wechsleSeite(n));
         qualitaet.valueProperty().addListener(o -> bedienung());
         auffaelligkeit.valueProperty().addListener(o -> bedienung());
         bemerkung.textProperty().addListener(o -> bedienung());
-        leerfassung.selectedProperty().addListener(o -> bedienung());
-        speichern.setOnAction(e -> speichere(Aktion.SPEICHERN));
+        leerfassung.selectedProperty().addListener(o -> {
+            bedienung();
+            planeVergleich();
+        });
+        speichern.setOnAction(e -> speichere(speicheraktion(), () -> {}));
         rueck.setOnAction(e -> zeigeStand(stand));
-        wiederaufnahme.setOnAction(e -> speichere(Aktion.WIEDERAUFNEHMEN));
+        wiederaufnahme.setOnAction(e -> speichere(Aktion.WIEDERAUFNEHMEN, () -> {}));
         weiter.setOnAction(e -> {
             var ziel = nachbar(true);
-            if (speichere(Aktion.ABSCHLIESSEN) && ziel != null)
-                liste.getItems().stream().filter(s -> s.mappingId() == ziel.mappingId()).findFirst()
-                        .ifPresent(liste.getSelectionModel()::select);
+            speichere(Aktion.ABSCHLIESSEN, () -> {
+                if (ziel != null) wechsleZurMappingSeite(ziel.mappingId());
+            });
         });
         vorige.setOnAction(e -> waehleNachbar(false));
         naechste.setOnAction(e -> waehleNachbar(true));
-        hauptOeffnen.setOnAction(e -> { if (seite != null && wechselErlaubt()) sprung.accept(aktuelleSeite()); });
+        hauptOeffnen.setOnAction(e -> {
+            if (seite == null) return;
+            Runnable oeffnen = () -> sprung.accept(aktuelleSeite());
+            if (wechselErlaubt(oeffnen)) oeffnen.run();
+        });
         zeigeStand(null);
     }
 
@@ -290,13 +346,19 @@ final class OcrArbeitsplatz implements AutoCloseable {
                 spalte("Auffälligkeit", s -> s.ocrId() == null ? "–"
                         : auffaelligkeit.getConverter().toString(s.auffaelligkeit()), 135),
                 spalte("Bemerkung", s -> Objects.toString(s.bemerkung(), "–"), 140),
-                spalte("Bearbeitung / Prüfung (UTC)", s -> s.geprueftAm() != null
+                spalte("Bearbeitung / Prüfung (Ortszeit)", s -> s.geprueftAm() != null
                         ? "Geprüft · " + OcrHistorienansicht.zeit(s.geprueftAm())
-                        : OcrHistorienansicht.zeit(s.bearbeitetAm()), 165)));
+                        : OcrHistorienansicht.zeit(s.bearbeitetAm()), 165,
+                        s -> OcrHistorienansicht.utc(s.geprueftAm() != null ? s.geprueftAm() : s.bearbeitetAm()))));
     }
 
     private static TableColumn<OcrBereich.Seite, String> spalte(String titel,
             Function<OcrBereich.Seite, String> wert, int breite) {
+        return spalte(titel, wert, breite, wert);
+    }
+
+    private static TableColumn<OcrBereich.Seite, String> spalte(String titel,
+            Function<OcrBereich.Seite, String> wert, int breite, Function<OcrBereich.Seite, String> hinweis) {
         var spalte = new TableColumn<OcrBereich.Seite, String>(titel);
         spalte.setCellValueFactory(e -> new javafx.beans.property.ReadOnlyStringWrapper(wert.apply(e.getValue())));
         spalte.setPrefWidth(breite);
@@ -305,7 +367,9 @@ final class OcrArbeitsplatz implements AutoCloseable {
             @Override protected void updateItem(String text, boolean leer) {
                 super.updateItem(text, leer);
                 setText(leer ? null : text);
-                setTooltip(leer || text == null ? null : new Tooltip(text));
+                var zeile = getTableRow() == null ? null : getTableRow().getItem();
+                String tooltip = leer || zeile == null ? null : hinweis.apply(zeile);
+                setTooltip(tooltip == null ? null : new Tooltip(tooltip));
             }
         });
         return spalte;
@@ -313,10 +377,21 @@ final class OcrArbeitsplatz implements AutoCloseable {
 
     private void wechsleSeite(OcrBereich.Seite ziel) {
         if (intern || Objects.equals(ziel, seite)) return;
-        if (wechselErlaubt()) {
+        Runnable danach = () -> {
+            if (ziel == null) {
+                gleicheAuswahl(null);
+                ladeSeite(null);
+            } else wechsleZurMappingSeite(ziel.mappingId());
+        };
+        if (wechselErlaubt(danach)) danach.run();
+        else gleicheAuswahl(seite);
+    }
+
+    private void wechsleZurMappingSeite(int mappingId) {
+        liste.getItems().stream().filter(s -> s.mappingId() == mappingId).findFirst().ifPresent(ziel -> {
             gleicheAuswahl(ziel);
             ladeSeite(ziel);
-        } else gleicheAuswahl(seite);
+        });
     }
 
     private void gleicheAuswahl(OcrBereich.Seite ziel) {
@@ -334,7 +409,15 @@ final class OcrArbeitsplatz implements AutoCloseable {
         });
     }
 
+    private void planeVergleich() {
+        if (!intern && vergleichTab.isSelected() && !vergleich.gespeichert()) {
+            vergleich.verwerfeBerechnung();
+            vergleichspause.playFromStart();
+        }
+    }
+
     private void aktualisiereVergleich() {
+        vergleichspause.stop();
         if (stand == null) {
             vergleich.leere();
             return;
@@ -352,19 +435,13 @@ final class OcrArbeitsplatz implements AutoCloseable {
     }
 
     private void wiederherstellen(Ereignis auswahl) {
-        if (stand == null || !dienst.darfWiederherstellen() || !wechselErlaubt()) return;
-        int id = stand.id();
-        try {
-            var gespeichert = dienst.wiederherstellen(stand, auswahl.id());
-            uebernehmeGespeichert(gespeichert);
-            meldung("Frühere Korrekturfassung wiederhergestellt.", Meldungsstil.Art.ERFOLG);
-        } catch (RuntimeException e) {
-            meldung(Objects.toString(e.getMessage(), "Wiederherstellen fehlgeschlagen."), Meldungsstil.Art.FEHLER);
-            if (SchreibfehlerAnzeige.istGespeichert(e)) {
-                aktualisiert.accept(id);
-                ladeSeite(seite);
-            }
-        }
+        if (stand == null || !dienst.darfWiederherstellen()) return;
+        Runnable wiederherstellung = () -> {
+            var aktuell = stand;
+            starteSchreibvorgang(() -> dienst.wiederherstellen(aktuell, auswahl.id()),
+                    "Frühere Korrekturfassung wiederhergestellt.", "Wiederherstellen fehlgeschlagen.", () -> {});
+        };
+        if (wechselErlaubt(wiederherstellung)) wiederherstellung.run();
     }
 
     private static String bildschluessel(String dateiname) {
@@ -377,7 +454,8 @@ final class OcrArbeitsplatz implements AutoCloseable {
 
         Seitenzelle() {
             setWrapText(true);
-            prefWidthProperty().bind(liste.widthProperty().subtract(20));
+            setMinWidth(0);
+            setPrefWidth(0);
             miniatur.setFitWidth(52);
             miniatur.setFitHeight(52);
             miniatur.setPreserveRatio(true);
@@ -400,7 +478,7 @@ final class OcrArbeitsplatz implements AutoCloseable {
                 return;
             }
             setText(eintrag.bildIndex() + " · " + eintrag.dateiname() + "\n" + statustext(eintrag.status()));
-            var symbol = Symbole.linie(eintrag.status().abgeschlossen() ? Linie.BOOKMARK : switch (eintrag.status()) {
+            var symbol = Symbole.linie(eintrag.status().abgeschlossen() ? Linie.CHECK : switch (eintrag.status()) {
                 case OHNE_OCR -> Linie.X;
                 case OFFEN -> Linie.FILE_TEXT;
                 case NACHPRUEFEN -> Linie.INFO;
@@ -422,21 +500,26 @@ final class OcrArbeitsplatz implements AutoCloseable {
         }
     }
 
-    private <T> void beobachten(ComboBox<T> box, Consumer<T> wechsel) {
-        box.valueProperty().addListener((o, alt, neu) -> {
+    private <T> void beobachten(javafx.beans.property.ObjectProperty<T> auswahl, Consumer<T> wechsel) {
+        auswahl.addListener((o, alt, neu) -> {
             if (intern || Objects.equals(alt, neu)) return;
-            if (wechselErlaubt()) wechsel.accept(neu);
-            else intern(() -> box.setValue(alt));
+            Runnable danach = () -> {
+                intern(() -> auswahl.setValue(neu));
+                wechsel.accept(neu);
+            };
+            if (wechselErlaubt(danach)) wechsel.accept(neu);
+            else intern(() -> auswahl.setValue(alt));
         });
     }
 
     void zeige(Ziel ziel) {
-        if (beendet) return;
+        if (beendet || schreibt) return;
         if (sichtbar()) {
             fenster.setIconified(false);
             fenster.toFront();
             fenster.requestFocus();
-            if (ziel == null || ziel.equals(aktuelleSeite()) || !wechselErlaubt()) return;
+            if (ziel == null || ziel.equals(aktuelleSeite())
+                    || !wechselErlaubt(() -> ladeGebiete(ziel))) return;
         } else {
             if (fenster == null) baueFenster();
             platziere();
@@ -462,7 +545,7 @@ final class OcrArbeitsplatz implements AutoCloseable {
         fenster.yProperty().addListener(merke);
         fenster.widthProperty().addListener(merke);
         fenster.heightProperty().addListener(merke);
-        fenster.setOnCloseRequest(e -> { if (!wechselErlaubt()) e.consume(); });
+        fenster.setOnCloseRequest(e -> { if (!wechselErlaubt(fenster::hide)) e.consume(); });
         fenster.setOnHiding(e -> {
             merkeLage();
             letzteSeite = aktuelleSeite();
@@ -558,6 +641,7 @@ final class OcrArbeitsplatz implements AutoCloseable {
             liste.getItems().clear();
             kontrollliste.getItems().clear();
         });
+        aktualisiereFilterzaehler(null);
         statistik.laden(hinweis);
         kontrollliste.setPlaceholder(hinweis == null ? Listenzustand.keineAuswahl("Bitte einen Band auswählen.")
                 : Listenzustand.laedt(hinweis));
@@ -587,9 +671,25 @@ final class OcrArbeitsplatz implements AutoCloseable {
         });
         liste.setPlaceholder(Listenzustand.leer("Keine Seiten im gewählten Filter."));
         kontrollliste.setPlaceholder(Listenzustand.leer("Keine Seiten im gewählten Filter."));
-        statistik.zeige(umfang);
+        var zahlen = umfang.statistik();
+        aktualisiereFilterzaehler(zahlen);
+        statistik.zeige(umfang, zahlen);
         seiten.setAnzahl(sichtbar.size());
         if (laden) ladeSeite(ziel);
+    }
+
+    private void aktualisiereFilterzaehler(OcrBereich.Statistik zahlen) {
+        filtertasten.forEach((wert, taste) -> {
+            String name = filtertext(wert);
+            if (zahlen != null) {
+                int anzahl = wert == OcrStatus.Filter.AUFFAELLIG ? zahlen.auffaellig()
+                        : zahlen.status().entrySet().stream()
+                        .filter(e -> wert.passt(e.getKey(), false))
+                        .mapToInt(java.util.Map.Entry::getValue).sum();
+                name += " (" + anzahl + ")";
+            }
+            taste.setText(name);
+        });
     }
 
     private void ladeSeite(OcrBereich.Seite ziel) {
@@ -671,6 +771,10 @@ final class OcrArbeitsplatz implements AutoCloseable {
             leerfassung.setSelected(neu != null && "".equals(neu.korrektur()));
             status.setText(seite == null ? "Keine Seite ausgewählt" : statustext(neu == null ? seite.status() : neu.gruppe()));
             meta.setText(metadaten(seite, neu));
+            meta.setTooltip(neu == null ? null : new Tooltip(
+                    "OCR zuletzt geändert: " + Objects.toString(OcrHistorienansicht.utc(neu.geaendertAm()), "–")
+                    + "\nKorrekturfassung: " + Objects.toString(OcrHistorienansicht.utc(neu.korrigiertAm()), "–")
+                    + "\nFachlich geprüft: " + Objects.toString(OcrHistorienansicht.utc(neu.geprueftAm()), "–")));
             suche.clear();
             editor.getChildren().clear();
             if (neu != null) baueEditorwerkzeuge();
@@ -678,6 +782,7 @@ final class OcrArbeitsplatz implements AutoCloseable {
             text.textProperty().addListener((o, alt, wert) -> {
                 if (!intern && !wert.isEmpty()) leerfassung.setSelected(false);
                 bedienung();
+                planeVergleich();
             });
         });
         bedienung();
@@ -717,10 +822,13 @@ final class OcrArbeitsplatz implements AutoCloseable {
     }
 
     boolean ungespeichert() {
-        return stand != null && (!Objects.equals(entwurf(), stand.korrektur())
-                || qualitaet.getValue() != stand.bewertung().qualitaet()
-                || auffaelligkeit.getValue() != stand.bewertung().auffaelligkeit()
-                || !bemerkung.getText().equals(Objects.toString(stand.bewertung().bemerkung(), "")));
+        return stand != null && (!Objects.equals(entwurf(), stand.korrektur()) || bewertungGeaendert());
+    }
+
+    private boolean bewertungGeaendert() {
+        var wert = stand.bewertung();
+        return qualitaet.getValue() != wert.qualitaet() || auffaelligkeit.getValue() != wert.auffaelligkeit()
+                || !bemerkung.getText().equals(Objects.toString(wert.bemerkung(), ""));
     }
 
     private String entwurf() {
@@ -729,10 +837,14 @@ final class OcrArbeitsplatz implements AutoCloseable {
         return text.getText().equals(ausgangstext) ? stand.korrektur() : text.getText();
     }
 
-    boolean wechselErlaubt() {
+    boolean wechselErlaubt(Runnable nachSpeichern) {
+        if (schreibt) return false;
         if (!ungespeichert()) return true;
         return switch (nachfrage.get()) {
-            case SPEICHERN -> speichere(Aktion.SPEICHERN);
+            case SPEICHERN -> {
+                speichere(speicheraktion(), nachSpeichern);
+                yield false;
+            }
             case VERWERFEN -> { zeigeStand(stand); yield true; }
             case ABBRECHEN -> false;
         };
@@ -742,7 +854,8 @@ final class OcrArbeitsplatz implements AutoCloseable {
         var sichern = new ButtonType("Speichern", ButtonBar.ButtonData.YES);
         var weg = new ButtonType("Verwerfen", ButtonBar.ButtonData.NO);
         var dialog = new Alert(Alert.AlertType.CONFIRMATION, "Die aktuelle Seite enthält ungespeicherte Änderungen.",
-                sichern, weg, ButtonType.CANCEL);
+                weg, ButtonType.CANCEL);
+        if (speicheraktion() != null) dialog.getButtonTypes().addFirst(sichern);
         dialog.initOwner(fenster);
         dialog.setTitle(TITEL);
         dialog.setHeaderText("Änderungen an der OCR-Seite");
@@ -750,28 +863,74 @@ final class OcrArbeitsplatz implements AutoCloseable {
         return wahl == sichern ? Wechsel.SPEICHERN : wahl == weg ? Wechsel.VERWERFEN : Wechsel.ABBRECHEN;
     }
 
-    private boolean speichere(Aktion aktion) {
-        if (stand == null || !dienst.erlaubt(aktion)) return false;
-        if (aktion == Aktion.WIEDERAUFNEHMEN && ungespeichert()) return false;
+    private Aktion speicheraktion() {
+        if (stand == null) return null;
+        if (Objects.equals(entwurf(), stand.korrektur()) && dienst.erlaubt(Aktion.BEWERTEN)
+                && (bewertungGeaendert() || !dienst.erlaubt(Aktion.SPEICHERN))) {
+            return Aktion.BEWERTEN;
+        }
+        return dienst.erlaubt(Aktion.SPEICHERN) ? Aktion.SPEICHERN : null;
+    }
+
+    private Bewertung bewertung() {
+        String alt = stand.bewertung().bemerkung();
+        String kommentar = bemerkung.getText().equals(Objects.toString(alt, "")) ? alt : bemerkung.getText();
+        return new Bewertung(qualitaet.getValue(), auffaelligkeit.getValue(), kommentar);
+    }
+
+    private void speichere(Aktion aktion, Runnable danach) {
+        if (schreibt || stand == null || aktion == null || !dienst.erlaubt(aktion)) return;
+        if (aktion == Aktion.WIEDERAUFNEHMEN && ungespeichert()) return;
+        if (bewertungGeaendert() && !dienst.erlaubt(Aktion.BEWERTEN)) {
+            meldung("Keine Berechtigung zum Speichern der OCR-Bewertung.", Meldungsstil.Art.FEHLER);
+            return;
+        }
         var aktuell = stand;
-        OcrSeitenstand gespeichert;
+        var korrektur = entwurf();
+        Bewertung wert;
         try {
-            String kommentar = bemerkung.getText().equals(Objects.toString(aktuell.bewertung().bemerkung(), ""))
-                    ? aktuell.bewertung().bemerkung() : bemerkung.getText();
-            var wert = new Bewertung(qualitaet.getValue(), auffaelligkeit.getValue(), kommentar);
-            gespeichert = dienst.speichern(aktion, aktuell, entwurf(), wert);
-        } catch (RuntimeException e) {
-            meldung(Objects.toString(e.getMessage(), "Speichern fehlgeschlagen."), Meldungsstil.Art.FEHLER);
-            if (SchreibfehlerAnzeige.istGespeichert(e)) {
-                aktualisiert.accept(aktuell.id());
+            wert = bewertung();
+        } catch (IllegalArgumentException e) {
+            meldung(e.getMessage(), Meldungsstil.Art.FEHLER);
+            return;
+        }
+        starteSchreibvorgang(() -> dienst.speichern(aktion, aktuell, korrektur, wert),
+                aktion == Aktion.ABSCHLIESSEN ? "Prüfung abgeschlossen." : "OCR-Arbeitsstand gespeichert.",
+                "Speichern fehlgeschlagen.", danach);
+    }
+
+    private void starteSchreibvorgang(Supplier<OcrSeitenstand> vorgang, String erfolg, String fehler,
+                                      Runnable danach) {
+        int id = stand.id();
+        schreibt = true;
+        wurzel.setDisable(true);
+        meldung("OCR-Arbeitsstand wird gespeichert …", Meldungsstil.Art.NEUTRAL);
+        var auftrag = new Task<OcrSeitenstand>() {
+            @Override protected OcrSeitenstand call() { return vorgang.get(); }
+        };
+        auftrag.setOnSucceeded(e -> {
+            beendeSchreibvorgang();
+            if (beendet) return;
+            uebernehmeGespeichert(auftrag.getValue());
+            meldung(erfolg, Meldungsstil.Art.ERFOLG);
+            danach.run();
+        });
+        auftrag.setOnFailed(e -> {
+            beendeSchreibvorgang();
+            if (beendet) return;
+            Throwable ursache = auftrag.getException();
+            meldung(Objects.toString(ursache.getMessage(), fehler), Meldungsstil.Art.FEHLER);
+            if (SchreibfehlerAnzeige.istGespeichert(ursache)) {
+                aktualisiert.accept(id);
                 ladeSeite(seite);
             }
-            return false;
-        }
-        uebernehmeGespeichert(gespeichert);
-        meldung(aktion == Aktion.ABSCHLIESSEN ? "Prüfung abgeschlossen." : "OCR-Arbeitsstand gespeichert.",
-                Meldungsstil.Art.ERFOLG);
-        return true;
+        });
+        Thread.ofVirtual().name("OCR-Schreibvorgang").start(auftrag);
+    }
+
+    private void beendeSchreibvorgang() {
+        schreibt = false;
+        wurzel.setDisable(false);
     }
 
     private void uebernehmeGespeichert(OcrSeitenstand gespeichert) {
@@ -794,10 +953,16 @@ final class OcrArbeitsplatz implements AutoCloseable {
         boolean abschliessbar = stand != null && dienst.erlaubt(Aktion.ABSCHLIESSEN);
         text.setEditable(schreibbar || abschliessbar);
         leerfassung.setDisable(!text.isEditable());
-        qualitaet.setDisable(!text.isEditable());
-        auffaelligkeit.setDisable(!text.isEditable());
-        bemerkung.setEditable(text.isEditable());
-        speichern.setDisable(!schreibbar);
+        boolean bewertbar = stand != null && dienst.erlaubt(Aktion.BEWERTEN);
+        qualitaet.setDisable(!bewertbar);
+        auffaelligkeit.setDisable(!bewertbar);
+        bemerkung.setEditable(bewertbar);
+        var speicheraktion = speicheraktion();
+        String speichertext = speicheraktion == Aktion.BEWERTEN ? "Bewertung speichern" : "Korrektur speichern";
+        speichern.setText(speichertext);
+        speichern.setAccessibleText(speichertext);
+        speichern.getTooltip().setText(speichertext);
+        speichern.setDisable(speicheraktion == null);
         weiter.setDisable(!abschliessbar);
         rueck.setDisable(!ungespeichert());
         wiederaufnahme.setDisable(!schreibbar || !stand.gruppe().abgeschlossen() || ungespeichert());
@@ -836,6 +1001,7 @@ final class OcrArbeitsplatz implements AutoCloseable {
     }
 
     private void verwerfe() {
+        vergleichspause.stop();
         listenlauf.verwerfe();
         textlauf.verwerfe();
         bildlauf.verwerfe();
@@ -846,6 +1012,7 @@ final class OcrArbeitsplatz implements AutoCloseable {
 
     @Override public void close() {
         beendet = true;
+        vergleichspause.stop();
         Screen.getScreens().removeListener(monitore);
         if (fenster != null) {
             fenster.setOnCloseRequest(null);
@@ -918,8 +1085,8 @@ final class OcrArbeitsplatz implements AutoCloseable {
         return text + "\nOCR-Quelle: " + Objects.toString(stand.quelle(), "–")
                 + "\nFormat: " + Objects.toString(stand.format(), "–")
                 + "\nOriginalzeichen: " + Objects.toString(stand.original(), "").length()
-                + "\nOCR zuletzt geändert (UTC): " + Objects.toString(stand.geaendertAm(), "–")
-                + "\nKorrekturfassung laut Datenstand (UTC): " + Objects.toString(stand.korrigiertAm(), "–")
-                + "\nFachlich geprüft (UTC): " + Objects.toString(stand.geprueftAm(), "–");
+                + "\nOCR zuletzt geändert (Ortszeit): " + OcrHistorienansicht.zeit(stand.geaendertAm())
+                + "\nKorrekturfassung laut Datenstand (Ortszeit): " + OcrHistorienansicht.zeit(stand.korrigiertAm())
+                + "\nFachlich geprüft (Ortszeit): " + OcrHistorienansicht.zeit(stand.geprueftAm());
     }
 }
