@@ -42,6 +42,7 @@ final class Seitenvorschau extends VBox {
     private final Button links = Symbole.taste(Linie.ROTATE_CCW, "Nach links drehen");
     private final Button rechts = Symbole.taste(Linie.ROTATE_CW, "Nach rechts drehen");
     private final Function<File, Image> lader;
+    private final boolean blaettern;
     private List<File> bilder = List.of();
     private int index = -1;
     private double zoom = 1;
@@ -54,8 +55,17 @@ final class Seitenvorschau extends VBox {
         this(datei -> new Image(datei.toURI().toString(), true));
     }
 
+    Seitenvorschau(boolean blaettern) {
+        this(datei -> new Image(datei.toURI().toString(), true), blaettern);
+    }
+
     Seitenvorschau(Function<File, Image> lader) {
+        this(lader, true);
+    }
+
+    private Seitenvorschau(Function<File, Image> lader, boolean blaettern) {
         this.lader = lader;
+        this.blaettern = blaettern;
         getStyleClass().add("ord-seitenvorschau");
         bild.setPreserveRatio(true);
         bild.setSmooth(true);
@@ -81,7 +91,11 @@ final class Seitenvorschau extends VBox {
         rechts.setOnAction(e -> drehe(90));
         Region abstand = new Region();
         javafx.scene.layout.HBox.setHgrow(abstand, Priority.ALWAYS);
-        ToolBar leiste = new ToolBar(zurueck, seite, weiter, abstand, anpassen, kleiner, groesser, links, rechts);
+        ToolBar leiste = new ToolBar(seite, abstand, anpassen, kleiner, groesser, links, rechts);
+        if (blaettern) {
+            leiste.getItems().addFirst(zurueck);
+            leiste.getItems().add(2, weiter);
+        }
         leiste.getStyleClass().add("ord-vorschau-leiste");
         javafx.scene.layout.HBox.setHgrow(seite, Priority.SOMETIMES);
         VBox.setVgrow(inhalt, Priority.ALWAYS);
@@ -228,8 +242,8 @@ final class Seitenvorschau extends VBox {
 
     private void aktualisiereLeiste() {
         boolean mitBild = index >= 0 && index < bilder.size();
-        seite.setText(mitBild ? "Bild " + (index + 1) + " / " + bilder.size() + " · " + bilder.get(index).getName()
-                : "");
+        String position = blaettern ? "Bild " + (index + 1) + " / " + bilder.size() + " · " : "";
+        seite.setText(mitBild ? position + bilder.get(index).getName() : "");
         zurueck.setDisable(!mitBild || index == 0);
         weiter.setDisable(!mitBild || index >= bilder.size() - 1);
         for (Button taste : List.of(anpassen, groesser, kleiner, links, rechts)) {

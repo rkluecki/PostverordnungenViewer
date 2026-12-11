@@ -586,6 +586,39 @@ public enum LeseAbfrage {
                 WHERE SeitenOCRID = ?
                 """),
 
+    OCR_ARBEITSSTAND("OCR.ARBEITSSTAND", List.of(GANZZAHL), """
+            SELECT s.SeitenOCRID, s.MappingID, s.OCRText, s.OCRTextKorrigiert, s.OCRQuelle, s.OCRFormat,
+                   s.OCRKorrekturStatus, s.GeprueftAm, s.KorrigiertAm, s.GeaendertAm,
+                   b.Qualitaet, b.Auffaelligkeit, b.Bemerkung, b.GeaendertAm AS BewertetAm,
+                   (SELECT MAX(h.HistorieID) FROM dbo.OcrSeitenHistorie h
+                    WHERE h.SeitenOCRID = s.SeitenOCRID) AS LetzteHistorieID
+            FROM dbo.SeitenOCR s
+            LEFT JOIN dbo.OcrSeitenbewertung b ON b.SeitenOCRID = s.SeitenOCRID
+            WHERE s.SeitenOCRID = ?
+            """),
+    OCR_ARBEITSBEREICH("OCR.ARBEITSBEREICH", List.of(GANZZAHL), """
+            SELECT m.MappingID, m.BildIndex, m.Dateiname, s.SeitenOCRID, s.OCRText, s.OCRTextKorrigiert,
+                   s.OCRKorrekturStatus, s.GeprueftAm, b.Qualitaet, b.Auffaelligkeit, b.Bemerkung,
+                   s.GeaendertAm, s.KorrigiertAm, b.GeaendertAm AS BewertetAm
+            FROM dbo.SeitenMapping m
+            LEFT JOIN dbo.SeitenOCR s ON s.MappingID = m.MappingID
+            LEFT JOIN dbo.OcrSeitenbewertung b ON b.SeitenOCRID = s.SeitenOCRID
+            WHERE m.BandID = ?
+            ORDER BY m.BildIndex, m.MappingID
+            """),
+    OCR_HEFTGRENZEN("OCR.HEFTGRENZEN", List.of(GANZZAHL, GANZZAHL), """
+            SELECT MappingIDVon, MappingIDBis FROM dbo.Heft WHERE BandID = ? AND HeftID = ?
+            """),
+    OCR_HISTORISCHE_FASSUNG("OCR.HISTORISCHE_FASSUNG", List.of(GANZZAHL, TEXT), """
+            SELECT WertVorher FROM dbo.OcrSeitenHistorie
+            WHERE SeitenOCRID = ? AND HistorieID = ?
+              AND Aktion IN (N'KORREKTUR_GESPEICHERT', N'KORREKTUR_WIEDERHERGESTELLT')
+            """),
+    OCR_HISTORIE("OCR.HISTORIE", List.of(GANZZAHL), """
+            SELECT HistorieID, Zeitpunkt, SqlAnmeldung, Aktion, WertVorher, WertNachher, WiederhergestelltAus
+            FROM dbo.OcrSeitenHistorie WHERE SeitenOCRID = ? ORDER BY HistorieID DESC
+            """),
+
     /** SeitenOCRRepository#sucheOcrText */
     OCRSUCHE_BAND("OCRSUCHE.BAND", List.of(GANZZAHL, TEXT, TEXT, GANZZAHL, GANZZAHL), """
             SELECT

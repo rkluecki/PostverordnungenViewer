@@ -94,6 +94,43 @@
     -fx-font-style: italic;
 }
 
+.ord-ocr-arbeitsplatz {
+    -fx-background-color: -ord-creme;
+}
+.ord-ocr-arbeitsplatz .ord-ocr-pruefung,
+.ord-ocr-arbeitsplatz > .vbox > .label {
+    -fx-padding: 8;
+}
+.ord-ocr-arbeitsplatz .split-pane {
+    -fx-padding: 0;
+}
+.ord-ocr-miniatur {
+    -fx-background-color: -ord-creme-dunkel;
+    -fx-background-radius: 3;
+}
+.ord-ocr-statistik, .ord-ocr-vergleich {
+    -fx-padding: 7;
+}
+.ord-ocr-ring {
+    -fx-fill: transparent;
+    -fx-stroke-width: 13;
+}
+.ord-ocr-status-0 { -fx-fill: -ord-dokumentgrau; -ord-segment: -ord-dokumentgrau; }
+.ord-ocr-status-1 { -fx-fill: -ord-text-gedaempft; -ord-segment: -ord-text-gedaempft; }
+.ord-ocr-status-2 { -fx-fill: -ord-info; -ord-segment: -ord-info; }
+.ord-ocr-status-3 { -fx-fill: -ord-warnung; -ord-segment: -ord-warnung; }
+.ord-ocr-status-4 { -fx-fill: -ord-erfolg; -ord-segment: -ord-erfolg; }
+.ord-ocr-status-5 { -fx-fill: -ord-dunkelgruen; -ord-segment: -ord-dunkelgruen; }
+.ord-ocr-status-6 { -fx-fill: -ord-auswahlgruen; -ord-segment: -ord-auswahlgruen; }
+.ord-ocr-ring.ord-ocr-ring { -fx-fill: transparent; -fx-stroke: -ord-segment; }
+.ord-ocr-vergleichstext { -fx-padding: 6; }
+.ord-ocr-vergleichstext Text {
+    -fx-font-family: "Consolas";
+    -fx-font-size: 13px;
+    -fx-fill: -ord-text;
+}
+.ord-ocr-vergleichstext .ord-diff-entfernt { -fx-strikethrough: true; -fx-fill: -ord-fehler; }
+.ord-ocr-vergleichstext .ord-diff-ergaenzt { -fx-underline: true; -fx-fill: -ord-erfolg; }
 .ord-ocr-text {
     -fx-font-family: "Consolas";
     -fx-font-size: 13px;

@@ -109,6 +109,7 @@ public class PostverordnungenApp extends Application {
     private String angezeigteLogischeSeite;
     private ExplorerFenster explorerFenster;
     private Recherchearbeitsplatz recherche;
+    private OcrArbeitsplatz ocrArbeitsplatz;
     private final javafx.beans.property.BooleanProperty explorerSynchron = new javafx.beans.property.SimpleBooleanProperty(true);
     /** ORD-R04b.6: Auswahlverdrahtung des Quellenexplorers (Typfilter, Rückwärtssynchronisierung, Laden). */
     private Explorersteuerung explorerSteuerung;
@@ -350,6 +351,17 @@ public class PostverordnungenApp extends Application {
         Quellenexplorer explorer = createNavigationPane(() -> explorerFenster.wechsle(ExplorerFenster.Modus.AUSGEBLENDET));
         explorerFenster = new ExplorerFenster(stage, documentPane, explorer);
         recherche = new Recherchearbeitsplatz(stage, rechercheKontext(), Recherchearbeitsplatz.Suchdienst.produktiv());
+        ocrArbeitsplatz = new OcrArbeitsplatz(stage,
+                OcrArbeitsplatz.Dienst.produktiv(this::leseOcrGebiete, quelleRepository, heftRepository),
+                this::oeffneOcrArbeitsseite, id -> {
+                    if (aktuelleSeitenOCR != null && aktuelleSeitenOCR.getSeitenOCRID() == id) {
+                        try {
+                            aktualisiereOcrAnzeige();
+                        } catch (RuntimeException fehler) {
+                            Lesefehler.melde("OCR-Anzeige nach Speicherung", fehler);
+                        }
+                    }
+                }, null);
         explorerSteuerung = new Explorersteuerung(quellenAuswahl, explorerSynchron, heftListView, tblHeftEintraege,
                 lstInhalteDetail, cmbTypFilter, new Explorersteuerung.Quellen() {
                     @Override
@@ -420,6 +432,7 @@ public class PostverordnungenApp extends Application {
             dokumentansichten.waehle(zustand.ansicht());
             explorerFenster.ladeLage(zustand.andockhoehe(), zustand.explorerLage(), zustand.explorerMaximiert());
             recherche.ladeLage(zustand.rechercheLage(), zustand.rechercheMaximiert());
+            ocrArbeitsplatz.ladeLage(zustand.ocrLage(), zustand.ocrMaximiert());
         });
         javafx.beans.InvalidationListener merkeNormalgroesse = ignoriert -> Platform.runLater(() -> {
             if (stage.isShowing() && !stage.isMaximized() && !stage.isIconified()) {
@@ -462,16 +475,22 @@ public class PostverordnungenApp extends Application {
                 hinweis.show();
                 return;
             }
+            if (!ocrArbeitsplatz.wechselErlaubt()) {
+                ereignis.consume();
+                return;
+            }
             explorerFenster.merkeLage();
             recherche.merkeLage();
+            ocrArbeitsplatz.merkeLage();
             var hauptlage = stage.isMaximized() || stage.isIconified()
                     ? normaleHauptlage.get() : ExplorerFenster.rechteck(stage);
             zustandSpeicher.speichere(new FensterzustandSpeicher.Zustand(hauptlage, stage.isMaximized(),
                     explorerFenster.modus(), explorerFenster.fensterlage(), explorerFenster.maximiert(),
                     explorerFenster.andockhoehe(), dokumentansichten.ansicht(),
-                    recherche.lage(), recherche.maximiert()));
+                    recherche.lage(), recherche.maximiert(), ocrArbeitsplatz.lage(), ocrArbeitsplatz.maximiert()));
             explorerFenster.close();
             recherche.close();
+            ocrArbeitsplatz.close();
             stage.xProperty().removeListener(merkeNormalgroesse);
             stage.yProperty().removeListener(merkeNormalgroesse);
             stage.widthProperty().removeListener(merkeNormalgroesse);
@@ -528,8 +547,9 @@ public class PostverordnungenApp extends Application {
 
         miOcrPruefen.setOnAction(e -> oeffneOcrPruefungDialog());
 
-        MenuItem miOcrKontrollliste =
-                new MenuItem("OCR-Kontrollliste...");
+        MenuItem miArbeitsplatz = new MenuItem("OCR-Korrektur- und Qualitätsarbeitsplatz …");
+        miArbeitsplatz.setOnAction(e -> oeffneOcrArbeitsplatz());
+        MenuItem miOcrKontrollliste = new MenuItem("OCR-Bestandsliste …");
 
         miOcrKontrollliste.setOnAction(e -> {
 
@@ -547,7 +567,7 @@ public class PostverordnungenApp extends Application {
                 new SeparatorMenuItem(),
                 miOcrPruefen,
                 new SeparatorMenuItem(),
-                miOcrKontrollliste
+                miArbeitsplatz, miOcrKontrollliste
         );
 
         Menu menuHilfe = new Menu("Hilfe");
@@ -637,7 +657,7 @@ public class PostverordnungenApp extends Application {
 
         if (quelleId == null || quelleId <= 0) {
             showAlert(
-                    "OCR-Kontrollliste",
+                    "OCR-Bestandsliste",
                     "Für diesen Kontrolllisteneintrag ist noch kein Ordinata-Band angelegt."
             );
             return;
@@ -647,7 +667,7 @@ public class PostverordnungenApp extends Application {
 
         if (gebiet == null || gebiet.isBlank()) {
             showAlert(
-                    "OCR-Kontrollliste",
+                    "OCR-Bestandsliste",
                     "Für diesen Kontrolllisteneintrag ist kein Gebiet angegeben."
             );
             return;
@@ -667,7 +687,7 @@ public class PostverordnungenApp extends Application {
 
             if (aktuelleBildliste.isEmpty()) {
                 showAlert(
-                        "OCR-Kontrollliste",
+                        "OCR-Bestandsliste",
                         "Für den ausgewählten Band wurden keine Bildseiten gefunden."
                 );
                 return;
@@ -679,7 +699,7 @@ public class PostverordnungenApp extends Application {
             ladeAktuellesBild();
 
             zeigeStatusKurz(
-                    "Band aus OCR-Kontrollliste geöffnet: "
+                    "Band aus OCR-Bestandsliste geöffnet: "
                             + gebiet
                             + " – "
                             + eintrag.getBandJahrAnzeige()
@@ -744,6 +764,12 @@ public class PostverordnungenApp extends Application {
             return;
         }
 
+        if (!springeZurBildseite(treffer.getGebiet(), treffer.getBandID(), dateiname)) return;
+        zeigeOcrSuchfundstelle(treffer, fundstelle);
+        zeigeStatusKurz("OCR-Treffer geöffnet: " + dateiname + " / logische Seite " + treffer.getLogischeSeite());
+    }
+
+    private boolean springeZurBildseite(String zielGebiet, int bandId, String dateiname) {
         int aktuellerBandId = 0;
 
         if (aktuellesGebiet != null && !aktuellesGebiet.isBlank()
@@ -751,32 +777,12 @@ public class PostverordnungenApp extends Application {
             aktuellerBandId = ermittleBandId(aktuellesGebiet, aktuellesBand);
         }
 
-        if (treffer.getBandID() > 0 && treffer.getBandID() != aktuellerBandId) {
-
-            String zielGebiet = treffer.getGebiet();
-            String zielBand = treffer.getBandAnzeige();
-
-            if (zielGebiet == null || zielGebiet.isBlank()
-                    || zielBand == null || zielBand.isBlank()) {
-
-                showAlert(
-                        "OCR-Suche",
-                        "Der Treffer liegt in einem anderen Band, aber Gebiet oder Bandangabe fehlen."
-                );
-                return;
+        if (bandId > 0 && bandId != aktuellerBandId) {
+            if (zielGebiet == null || zielGebiet.isBlank()) {
+                showAlert("OCR", "Die Zielseite liegt in einem anderen Band, aber das Gebiet fehlt.");
+                return false;
             }
-
-            boolean gewechselt =
-                    waehleGebietUndBandAus(
-                            zielGebiet,
-                            treffer.getBandID()
-                    );
-
-            if (!gewechselt) {
-                return;
-            }
-
-            // Der synchrone Bandwechsel hat die Bildliste bereits aktualisiert.
+            if (!waehleGebietUndBandAus(zielGebiet, bandId)) return false;
         }
 
         Path bildPfad = findeBildPfadInAktuellerListe(dateiname);
@@ -784,10 +790,10 @@ public class PostverordnungenApp extends Application {
         if (bildPfad == null) {
             showAlert(
                     "OCR-Suche",
-                    "Die Bilddatei zum OCR-Treffer wurde in der aktuellen Bildliste nicht gefunden:\n"
+                    "Die ausgewählte Bilddatei wurde in der aktuellen Bildliste nicht gefunden:\n"
                             + dateiname
             );
-            return;
+            return false;
         }
 
         int index = aktuelleBildliste.indexOf(bildPfad);
@@ -798,22 +804,14 @@ public class PostverordnungenApp extends Application {
                     "Die Bilddatei wurde gefunden, konnte aber nicht in der Bildliste positioniert werden:\n"
                             + dateiname
             );
-            return;
+            return false;
         }
 
         wechsleAufBandEbeneFuerFreieNavigation();
 
         aktuellerBildIndex = index;
         ladeAktuellesBild();
-
-        zeigeOcrSuchfundstelle(treffer, fundstelle);
-
-        zeigeStatusKurz(
-                "OCR-Treffer geöffnet: "
-                        + dateiname
-                        + " / logische Seite "
-                        + treffer.getLogischeSeite()
-        );
+        return true;
     }
 
     private void zeigeOcrSuchfundstelle(SeitenOCRSuchtreffer treffer, int fundstelle) {
@@ -1014,7 +1012,7 @@ public class PostverordnungenApp extends Application {
     }
 
     /** ORD-DATA-01b.13: vorbereiteter TXT-Import (Ersetzen nur nach bestaetigter Rueckfrage). */
-    private record OcrTxtImport(SeitenOCR ocr, boolean ersetzen) {
+    private record OcrTxtImport(SeitenOCR ocr, OcrSeitenstand ersatzgrundlage) {
     }
 
     /**
@@ -1098,7 +1096,13 @@ public class PostverordnungenApp extends Application {
                 && vorhandenesOcr.getOcrText() != null
                 && !vorhandenesOcr.getOcrText().isBlank();
 
+        OcrSeitenstand ersatzgrundlage = null;
         if (originalOcrVorhanden) {
+            ersatzgrundlage = new OcrArbeitsstandRepository().lade(vorhandenesOcr.getSeitenOCRID());
+            if (ersatzgrundlage == null || !java.util.Objects.equals(ersatzgrundlage.original(), vorhandenesOcr.getOcrText())) {
+                showAlert("OCR-Import", "Das Original wurde inzwischen geändert. Bitte neu laden.");
+                return Optional.empty();
+            }
             Alert bestaetigung = new Alert(Alert.AlertType.CONFIRMATION);
 
             bestaetigung.setTitle("OCR ersetzen");
@@ -1106,8 +1110,7 @@ public class PostverordnungenApp extends Application {
             bestaetigung.setContentText(
                     "Soll das vorhandene Original-OCR wirklich "
                             + "durch die ausgewählte TXT-Datei ersetzt werden?"
-                            + (vorhandenesOcr.getOcrTextKorrigiert() != null
-                            && !vorhandenesOcr.getOcrTextKorrigiert().isBlank()
+                            + (ersatzgrundlage.korrektur() != null
                             ? "\n\nDie vorhandene manuelle Korrektur bleibt erhalten und wird "
                             + "als überprüfungsbedürftig gekennzeichnet." : ""));
 
@@ -1119,7 +1122,7 @@ public class PostverordnungenApp extends Application {
             }
         }
 
-        return Optional.of(new OcrTxtImport(neuesOcr, originalOcrVorhanden));
+        return Optional.of(new OcrTxtImport(neuesOcr, ersatzgrundlage));
     }
 
     private void oeffneOcrDownloadDialog() {
@@ -2662,12 +2665,12 @@ public class PostverordnungenApp extends Application {
                 SeitenOCR neuesOcr = vorbereitet.get().ocr();
                 String dateiname = neuesOcr.getDateiname();
 
-                if (vorbereitet.get().ersetzen()) {
+                if (vorbereitet.get().ersatzgrundlage() != null) {
 
                     // ORD-SEC-02b (E7): manuelle Korrektur bleibt erhalten und wird gekennzeichnet
                     boolean korrekturGekennzeichnet;
                     try {
-                        korrekturGekennzeichnet = seitenOCRRepository.ersetzeOriginalOcr(neuesOcr);
+                        korrekturGekennzeichnet = seitenOCRRepository.ersetzeOriginalOcr(neuesOcr, vorbereitet.get().ersatzgrundlage());
                     } catch (RuntimeException schreibfehler) {
                         SchreibfehlerAnzeige.zeige(null, "OCR-Import", schreibfehler);
                         aktualisiereOcrAnzeige();
@@ -2707,9 +2710,8 @@ public class PostverordnungenApp extends Application {
             }
         });
 
-        Button btnOcrKorrigieren = new Button("Korrigierte Fassung bearbeiten...");
-        btnOcrKorrigieren.setTooltip(new Tooltip("Korrigierte OCR-Fassung der aktuellen Seite bearbeiten"));
-        btnOcrKorrigieren.setDisable(istGesperrt(Schreibeinstieg.OCR_KORREKTUR_SPEICHERN));
+        Button btnOcrKorrigieren = new Button("OCR-Arbeitsplatz öffnen …");
+        btnOcrKorrigieren.setTooltip(new Tooltip("Aktuelle Seite im OCR-Arbeitsplatz öffnen"));
 
         btnOcrTrefferZurueck = Symbole.taste(Linie.CHEVRON_LEFT, "Vorheriger OCR-Treffer");
         btnOcrTrefferWeiter = Symbole.taste(Linie.CHEVRON_RIGHT, "Nächster OCR-Treffer");
@@ -2746,12 +2748,7 @@ public class PostverordnungenApp extends Application {
 
         btnOcrKorrigieren.setOnAction(e -> {
 
-            if (aktuelleSeitenOCR == null || aktuelleSeitenOCR.getSeitenOCRID() <= 0) {
-                zeigeStatusKurz("Keine OCR-Daten zum Bearbeiten vorhanden.");
-                return;
-            }
-
-            zeigeOcrKorrekturDialog(aktuelleSeitenOCR);
+            oeffneOcrArbeitsplatz();
         });
 
         lblOcrInfo = new Label("Keine OCR-Daten geladen");
@@ -2771,7 +2768,7 @@ public class PostverordnungenApp extends Application {
 
         Symbole.beschrifte(btnOcrKopieren, Linie.COPY, "OCR kopieren");
         Symbole.beschrifte(btnOcrImportieren, Linie.UPLOAD, "OCR importieren");
-        Symbole.beschrifte(btnOcrKorrigieren, Linie.PENCIL, "Korrigierte Fassung bearbeiten");
+        Symbole.beschrifte(btnOcrKorrigieren, Linie.PENCIL, "OCR-Arbeitsplatz öffnen");
         return gestalteOcrPane(lblOcrTitel, lblOcrInfo, lblOcrTrefferInfo, txtOcrText,
                 btnOcrTrefferZurueck, btnOcrTrefferWeiter, btnOcrKopieren, btnOcrImportieren, btnOcrKorrigieren);
     }
@@ -2807,105 +2804,27 @@ public class PostverordnungenApp extends Application {
         return ocrPane;
     }
 
-    private void zeigeOcrKorrekturDialog(SeitenOCR ocr) {
-        if (!schreibenErlaubt(Schreibeinstieg.OCR_KORREKTUR_SPEICHERN)) {
-            return;
+    private List<String> leseOcrGebiete() {
+        try {
+            return leseGebietsordner();
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
         }
+    }
 
-        if (ocr == null || ocr.getSeitenOCRID() <= 0) {
-            zeigeStatusKurz("Keine OCR-Daten zum Bearbeiten vorhanden.");
-            return;
+    private void oeffneOcrArbeitsplatz() {
+        int bandId = ermittleBandId(aktuellesGebiet, aktuellesBand);
+        ocrArbeitsplatz.zeige(aktuellesGebiet == null ? null
+                : new OcrArbeitsplatz.Ziel(aktuellesGebiet, bandId, getAktuellerDateinameAusListe()));
+    }
+
+    private void oeffneOcrArbeitsseite(OcrArbeitsplatz.Ziel ziel) {
+        if (imageScrollPane.getScene() != null && imageScrollPane.getScene().getWindow() instanceof Stage stage) {
+            stage.setIconified(false);
+            stage.toFront();
+            stage.requestFocus();
         }
-
-        Stage dialog = new Stage();
-        dialog.setTitle("OCR-Korrektur bearbeiten");
-        dialog.initModality(Modality.APPLICATION_MODAL);
-
-        Label lblOriginal = new Label("Original-OCR");
-        lblOriginal.getStyleClass().add(Stilklassen.FELDTITEL);
-
-        TextArea txtOriginal = new TextArea();
-        txtOriginal.setEditable(false);
-        txtOriginal.setWrapText(true);
-        txtOriginal.setText(ocr.getOcrText() != null ? ocr.getOcrText() : "");
-        txtOriginal.getStyleClass().add(Stilklassen.OCR_TEXT);
-
-        Label lblKorrigiert = new Label("Korrigierte Fassung");
-        lblKorrigiert.getStyleClass().add(Stilklassen.FELDTITEL);
-
-        TextArea txtKorrigiert = new TextArea();
-        txtKorrigiert.setWrapText(true);
-        txtKorrigiert.setText(
-                ocr.getOcrTextKorrigiert() != null && !ocr.getOcrTextKorrigiert().isBlank()
-                        ? ocr.getOcrTextKorrigiert()
-                        : (ocr.getOcrText() != null ? ocr.getOcrText() : "")
-        );
-        txtKorrigiert.getStyleClass().add(Stilklassen.OCR_TEXT);
-
-        VBox originalBox = new VBox(5, lblOriginal, txtOriginal);
-        VBox korrigiertBox = new VBox(5, lblKorrigiert, txtKorrigiert);
-
-        HBox textBereich = new HBox(10, originalBox, korrigiertBox);
-
-        originalBox.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
-        korrigiertBox.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
-        textBereich.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
-
-        HBox.setHgrow(originalBox, Priority.ALWAYS);
-        HBox.setHgrow(korrigiertBox, Priority.ALWAYS);
-
-        VBox.setVgrow(txtOriginal, Priority.ALWAYS);
-        VBox.setVgrow(txtKorrigiert, Priority.ALWAYS);
-        VBox.setVgrow(textBereich, Priority.ALWAYS);
-        Button btnSpeichern = new Button("Speichern");
-        Symbole.beschrifte(btnSpeichern, Linie.SAVE, "Speichern");
-        Button btnAbbrechen = new Button("Abbrechen");
-
-        btnSpeichern.setOnAction(e -> {
-            // ORD-SEC-02b (ORD-020): Modell und Erfolgsmeldung erst nach nachgewiesener Speicherung;
-            // bei Fehler bleibt der Dialog mit der ungespeicherten Fassung offen.
-            String neueFassung = txtKorrigiert.getText();
-            try {
-                seitenOCRRepository.updateKorrigiertenText(ocr.getSeitenOCRID(), neueFassung);
-            } catch (RuntimeException fehler) {
-                SchreibfehlerAnzeige.zeige(dialog, "OCR-Korrektur", fehler);
-                if (!SchreibfehlerAnzeige.istGespeichert(fehler)) {
-                    return;
-                }
-            }
-
-            ocr.setOcrTextKorrigiert(neueFassung);
-            ocr.setOcrKorrekturStatus(neueFassung == null || neueFassung.isBlank() ? "leer" : "korrigiert");
-            aktuelleSeitenOCR = ocr;
-
-            aktualisiereOcrAnzeige();
-
-            zeigeStatusKurz("Korrigierte OCR-Fassung wurde gespeichert.");
-            dialog.close();
-        });
-
-        btnAbbrechen.setOnAction(e -> dialog.close());
-
-        HBox buttonLeiste = new HBox(
-                8,
-                btnSpeichern,
-                btnAbbrechen
-        );
-        buttonLeiste.setAlignment(Pos.CENTER_RIGHT);
-
-        VBox root = new VBox(10, textBereich, buttonLeiste);
-        root.setPadding(new Insets(10));
-        root.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
-
-        Scene scene = new Scene(root, 1000, 650);
-        dialog.setScene(scene);
-
-        dialog.setOnShown(e -> {
-            txtKorrigiert.requestFocus();
-            txtKorrigiert.positionCaret(0);
-        });
-
-        dialog.showAndWait();
+        springeZurBildseite(ziel.gebiet(), ziel.band(), ziel.datei());
     }
 
     /** Aufrufer, die unmittelbar im Baum weiternavigieren, erhalten weiterhin den synchronen Ablauf. */

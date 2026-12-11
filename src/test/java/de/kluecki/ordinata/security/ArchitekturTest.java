@@ -138,7 +138,8 @@ class ArchitekturTest {
         }
         // ORD-SEC-02b.1: 32 (Mapping-Bereinigung atomar; Neuaufbau in privatem Helfer mit Schreibvorgang-Parameter)
         // ORD-DATA-01d.2: 31 (updateLogischeSeite entfernt, E-D1)
-        assertEquals(31, gepruefteMethoden, "Anzahl schreibender Repository-Methoden hat sich geaendert - "
+        // ORD-R06.2: OCR-Korrektur läuft über den gemeinsamen Arbeitsstand-Transaktionspfad (SchreibArchitekturTest).
+        assertEquals(30, gepruefteMethoden, "Anzahl schreibender Repository-Methoden hat sich geaendert - "
                 + "neue Methoden in Schreibeinstieg eintragen und absichern");
         assertTrue(verstoesse.isEmpty(), "Ohne vorgelagerten Schreibschutz: " + verstoesse);
     }

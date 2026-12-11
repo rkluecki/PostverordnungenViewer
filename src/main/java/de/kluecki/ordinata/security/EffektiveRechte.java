@@ -97,7 +97,7 @@ public record EffektiveRechte(
     static final List<String> SOLL_TABELLEN = List.of(
             "Heft", "HeftEintrag", "HeftEintragTyp", "HilfeHinweis", "HilfeSchritt", "HilfeThema",
             "Inhaltseinheit", "Inhaltstyp", "OcrPruefentscheidung", "OrdinataOcrKontrolle", "Quelle",
-            "SeitenMapping", "SeitenOCR");
+            "SeitenMapping", "SeitenOCR", "OcrSeitenbewertung", "OcrSeitenHistorie");
 
     static final String ABFRAGE = """
             WITH Soll AS (
@@ -107,6 +107,7 @@ public record EffektiveRechte(
                 UNION ALL SELECT N'Inhaltstyp' UNION ALL SELECT N'OcrPruefentscheidung'
                 UNION ALL SELECT N'OrdinataOcrKontrolle' UNION ALL SELECT N'Quelle'
                 UNION ALL SELECT N'SeitenMapping' UNION ALL SELECT N'SeitenOCR'
+                UNION ALL SELECT N'OcrSeitenbewertung' UNION ALL SELECT N'OcrSeitenHistorie'
             ),
             Lesen AS (
                 SELECT CASE WHEN COUNT(*) = SUM(CASE WHEN HAS_PERMS_BY_NAME(N'dbo.' + QUOTENAME(s.Name),
@@ -320,6 +321,8 @@ public record EffektiveRechte(
         m.put("Quelle", List.of("INSERT", "DELETE"));
         m.put("SeitenMapping", List.of("INSERT", "UPDATE", "DELETE"));
         m.put("SeitenOCR", List.of("INSERT", "UPDATE"));
+        m.put("OcrSeitenbewertung", List.of("INSERT", "UPDATE"));
+        m.put("OcrSeitenHistorie", List.of("INSERT"));
         m.put("OcrPruefentscheidung", List.of("INSERT", "UPDATE"));
         m.put("OrdinataOcrKontrolle", List.of("INSERT", "UPDATE", "DELETE"));
         m.put("HilfeThema", List.of("INSERT", "DELETE"));

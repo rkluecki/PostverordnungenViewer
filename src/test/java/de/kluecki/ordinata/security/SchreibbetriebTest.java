@@ -35,6 +35,25 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Schreibjournal mit Wiederanlaufschutz, Transaktionsrahmen, Schreibverbindung und Repository-Pfad.
  */
 class SchreibbetriebTest {
+    static de.kluecki.db.model.OcrSeitenstand ocrStand(int id, int mapping, String original, String korrektur) {
+        return new de.kluecki.db.model.OcrSeitenstand(id, mapping, original, korrektur, null, null,
+                null, null, null, null, de.kluecki.db.model.OcrSeitenstand.Bewertung.LEER, 0);
+    }
+
+    static void arbeitsstand(SchreibFake f, de.kluecki.db.model.OcrSeitenstand stand) {
+        Map<String, Object> zeile = new HashMap<>();
+        zeile.put("MappingID", stand.mappingId());
+        zeile.put("OCRText", stand.original());
+        zeile.put("OCRTextKorrigiert", stand.korrektur());
+        zeile.put("OCRKorrekturStatus", stand.status());
+        zeile.put("GeprueftAm", stand.geprueftAm());
+        zeile.put("Qualitaet", stand.bewertung().qualitaet().name());
+        zeile.put("Auffaelligkeit", stand.bewertung().auffaelligkeit().name());
+        zeile.put("Bemerkung", stand.bewertung().bemerkung());
+        zeile.put("LetzteHistorieID", stand.letzteHistorieId());
+        f.zeilen.put(LeseAbfrage.OCR_ARBEITSSTAND.sql(), List.of(zeile));
+        f.zeilen.put("SELECT * FROM dbo.SeitenOCR ", List.of(zeile));
+    }
 
     static final String SCHREIBER = "Schreiber";
     static final String ZIEL_SCHREIBEN = "Ordinata/TestDB/Schreiber";
@@ -349,21 +368,23 @@ class SchreibbetriebTest {
     @Test
     void ocrKorrekturfehlerWerdenWeitergegebenUndVorherWerteProtokolliert() throws Exception {
         SchreibFake f = SchreibFake.gueltig(SCHREIBER, 1, 0);
-        f.zeilen.put("SELECT * FROM dbo.SeitenOCR ", List.of(ocrZeile("alte Korrektur")));
+        var alt = ocrStand(5, 2, "Original", "alte Korrektur");
+        arbeitsstand(f, alt);
+        var arbeit = new de.kluecki.db.repository.OcrArbeitsstandRepository();
         SicherheitsKontext k = starteKorrektur(f, "OCR_KORREKTUR_SPEICHERN,OCR_ORIGINAL_ERSETZEN");
         SeitenOCRRepository repo = new SeitenOCRRepository();
 
         f.updateFehler = new SQLException("Deadlock");
-        SchreibFehler sf = assertThrows(SchreibFehler.class, () -> repo.updateKorrigiertenText(5, "neue Korrektur"));
+        SchreibFehler sf = assertThrows(SchreibFehler.class, () -> arbeit.speichereKorrektur(alt, "neue Korrektur", alt.bewertung()));
         assertEquals(SchreibFehler.Art.NICHT_GESPEICHERT, sf.art(), "ORD-020: nicht verschluckt");
 
         f.updateFehler = null;
         f.aenderungen = sql -> 0;
         assertEquals(SchreibFehler.Art.ZEILENZAHL,
-                assertThrows(SchreibFehler.class, () -> repo.updateKorrigiertenText(5, "neue Korrektur")).art());
+                assertThrows(SchreibFehler.class, () -> arbeit.speichereKorrektur(alt, "neue Korrektur", alt.bewertung())).art());
 
         f.aenderungen = sql -> 1;
-        repo.updateKorrigiertenText(5, "neue Korrektur");
+        arbeit.speichereKorrektur(alt, "neue Korrektur", alt.bewertung());
         String journal = Files.readString(k.schreibjournal().aktuelleDatei());
         assertTrue(journal.contains("| VORHER |") && journal.contains("alte Korrektur"), "Vorher-Wert gesichert");
 
@@ -378,9 +399,9 @@ class SchreibbetriebTest {
         neu.setBandID(1);
         neu.setDateiname("a.jpg");
         neu.setOcrText("neues Original");
-        assertTrue(repo.ersetzeOriginalOcr(neu));
+        assertTrue(repo.ersetzeOriginalOcr(neu, alt));
         assertTrue(f.sqlTexte.stream().anyMatch(s -> s.startsWith("UPDATE dbo.SeitenOCR")
-                && s.contains("OCRKorrekturStatus = CASE") && !s.contains("OCRTextKorrigiert = ")),
+                && s.contains("OCRKorrekturStatus = ?") && !s.contains("OCRTextKorrigiert = ")),
                 "OCRTextKorrigiert wird nie ueberschrieben");
         assertFalse(k.schreibjournal().istGesperrt());
     }
@@ -455,6 +476,54 @@ class SchreibbetriebTest {
     }
 
     @Test
+    void ocrArbeitsstandErkenntBewertungskonfliktUndRolltNachSpaetemHistorienfehlerZurueck() throws Exception {
+        var f = SchreibFake.gueltig(SCHREIBER, 1, 0);
+        starteKorrektur(f, "OCR_KORREKTUR_SPEICHERN,OCR_BEWERTUNG_SPEICHERN,OCR_PRUEFUNG_ABSCHLIESSEN");
+        var repo = new de.kluecki.db.repository.OcrArbeitsstandRepository();
+        var alt = ocrStand(5, 2, "Original", null);
+        var bewertung = new de.kluecki.db.model.OcrSeitenstand.Bewertung(
+                de.kluecki.db.model.OcrSeitenstand.Qualitaet.MITTEL,
+                de.kluecki.db.model.OcrSeitenstand.Auffaelligkeit.SONSTIGES, "ä".repeat(900));
+        var andererStand = new de.kluecki.db.model.OcrSeitenstand(5, 2, "Original", null, null, null,
+                null, null, null, null, bewertung, 0);
+        arbeitsstand(f, andererStand);
+        f.ereignisse.clear();
+        assertThrows(SchreibFehler.class, () -> repo.speichereKorrektur(alt, "Korrektur", bewertung));
+        assertTrue(f.ausfuehrungen.isEmpty());
+        assertTrue(f.ereignisse.contains("rollback"));
+        assertFalse(f.ereignisse.contains("commit"));
+
+        arbeitsstand(f, alt);
+        f.ereignisse.clear();
+        f.aenderungen = sql -> sql.contains("INSERT INTO dbo.OcrSeitenHistorie")
+                && f.ausfuehrungen.getLast().contains("BEMERKUNG_GEAENDERT") ? SchreibFake.SQL_FEHLER : 1;
+        assertThrows(SchreibFehler.class, () -> repo.abschliessen(alt, "", bewertung));
+        assertTrue(f.ausfuehrungen.stream().anyMatch(x -> x.contains("[, leer, true, true, 5]")));
+        assertTrue(f.ausfuehrungen.stream().anyMatch(x -> x.contains("BEMERKUNG_GEAENDERT")
+                && x.contains(bewertung.bemerkung())));
+        assertTrue(f.ereignisse.contains("rollback"));
+        assertFalse(f.ereignisse.contains("commit"));
+    }
+
+    @Test
+    void unveraenderterSpeichervorgangIstLeerUndWiederherstellungProtokolliertNullfassung() throws Exception {
+        var f = SchreibFake.gueltig(SCHREIBER, 1, 0);
+        starteKorrektur(f, "OCR_KORREKTUR_SPEICHERN,OCR_FASSUNG_WIEDERHERSTELLEN");
+        var repo = new de.kluecki.db.repository.OcrArbeitsstandRepository();
+        var alt = ocrStand(5, 2, "Original", "");
+        arbeitsstand(f, alt);
+        repo.speichereKorrektur(alt, "", alt.bewertung());
+        assertTrue(f.ausfuehrungen.isEmpty());
+
+        Map<String, Object> historischeFassung = new HashMap<>();
+        historischeFassung.put("WertVorher", null);
+        f.zeilen.put(LeseAbfrage.OCR_HISTORISCHE_FASSUNG.sql(), List.of(historischeFassung));
+        repo.wiederherstellen(alt, 17);
+        assertTrue(f.ausfuehrungen.stream().anyMatch(x -> x.contains("[null, in_bearbeitung, true, false, 5]")));
+        assertTrue(f.ausfuehrungen.stream().anyMatch(x -> x.contains("[5, KORREKTUR_WIEDERHERGESTELLT, , null, 17]")));
+    }
+
+    @Test
     void txtImportUebernimmtBildIndexAusMappingFuerErsteUndWeitereSeitenSowieVorhandeneOcr() throws Exception {
         SchreibFake f = ocrFake();
         SicherheitsKontext k = starteKorrektur(f, "OCR_IMPORT,OCR_ORIGINAL_ERSETZEN");
@@ -468,6 +537,7 @@ class SchreibbetriebTest {
         assertEquals("INSERT INTO dbo.SeitenOCR [1, 1, s1.jpg, 1, Text, Extern, TXT, 1]",
                 letzteAusfuehrung(f, "INSERT INTO dbo.SeitenOCR"));
 
+        assertTrue(letzteAusfuehrung(f, "INSERT INTO dbo.OcrSeitenHistorie").endsWith("[Text, 1]"));
         // weitere Bildseite: Oberflaeche 2, Mapping 3
         bestand(f, band, List.of(band.get(1)), List.of(), List.of());
         repo.importiereTxt(txtSeite("s3.jpg", 2));
@@ -477,7 +547,9 @@ class SchreibbetriebTest {
         // ORD-DATA-01b.1: Aktualisierung laesst BildIndex/LogischeSeite unveraendert, adressiert ueber die SeitenOCRID
         bestand(f, band, List.of(band.get(1)), List.of(ocrZeile(10, "S3.JPG")), List.of(ocrZeile(10, "S3.JPG")));
         f.zeilen.put("SELECT OCRText FROM dbo.SeitenOCR", List.of(zeile("OCRText", "Original")));
+        long historieVorher = f.ausfuehrungen.stream().filter(s -> s.startsWith("INSERT INTO dbo.OcrSeitenHistorie")).count();
         assertEquals(SeitenOCRRepository.ImportErgebnis.ORIGINAL_BEHALTEN, repo.importiereTxt(txtSeite("s3.jpg", 2)));
+        assertEquals(historieVorher, f.ausfuehrungen.stream().filter(s -> s.startsWith("INSERT INTO dbo.OcrSeitenHistorie")).count());
         assertEquals("UPDATE dbo.SeitenOCR [Text, Extern, TXT, 10]", letzteAusfuehrung(f, "UPDATE dbo.SeitenOCR"));
         assertTrue(f.sqlTexte.stream().filter(s -> s.startsWith("UPDATE dbo.SeitenOCR"))
                 .noneMatch(s -> s.contains("BildIndex") || s.contains("LogischeSeite")), "Seitenzuordnung bleibt");
@@ -485,16 +557,17 @@ class SchreibbetriebTest {
                 && !s.contains("Dateiname = ?")), "Aktualisierung nur ueber SeitenOCRID");
 
         // Originalersetzung: eindeutiges Mapping erforderlich, Seitenzuordnung bleibt, Aenderung nur fuer SeitenOCRID 10
-        f.zeilen.put("UPDATE dbo.SeitenOCR", List.of(Map.of("Gekennzeichnet", 0)));
+        var alt = ocrStand(10, 3, "Original", null);
+        arbeitsstand(f, alt);
         int vorher = f.sqlTexte.size();
-        assertFalse(repo.ersetzeOriginalOcr(txtSeite("s3.jpg", 2)));
+        assertFalse(repo.ersetzeOriginalOcr(txtSeite("s3.jpg", 2), alt));
         List<String> neu = f.sqlTexte.subList(vorher, f.sqlTexte.size());
         assertTrue(neu.stream().anyMatch(s -> s.startsWith(MAPPING_BAND)), "Originalersetzung prueft das Mapping");
-        assertTrue(neu.stream().filter(s -> s.contains("OCRKorrekturStatus = CASE"))
+        assertTrue(neu.stream().filter(s -> s.contains("OCRKorrekturStatus = ?"))
                 .noneMatch(s -> s.contains("BildIndex = ?") || s.contains("LogischeSeite = ?")), "Seitenzuordnung bleibt");
         assertTrue(neu.stream().anyMatch(s -> s.equals("SELECT * FROM dbo.SeitenOCR" + GESPERRT + "SeitenOCRID = ?")),
                 "Vorher-Wert nur fuer die identische Zeile");
-        assertTrue(neu.stream().anyMatch(s -> s.contains("OCRKorrekturStatus = CASE") && s.contains("WHERE SeitenOCRID = ?")
+        assertTrue(neu.stream().anyMatch(s -> s.contains("OCRKorrekturStatus = ?") && s.contains("WHERE SeitenOCRID = ?")
                 && !s.contains("Dateiname = ?")), "Aenderung nur ueber SeitenOCRID");
         assertTrue(f.ereignisse.contains("commit"));
         assertFalse(k.schreibjournal().istGesperrt());
@@ -561,7 +634,7 @@ class SchreibbetriebTest {
         f.ereignisse.clear();
         SchreibFehler sf = assertThrows(SchreibFehler.class, () -> {
             if (ersetzen) {
-                repo.ersetzeOriginalOcr(txtSeite(datei, 0));
+                repo.ersetzeOriginalOcr(txtSeite(datei, 0), null);
             } else {
                 repo.importiereTxt(txtSeite(datei, 0));
             }

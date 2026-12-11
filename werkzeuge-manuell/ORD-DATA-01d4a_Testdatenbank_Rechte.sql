@@ -66,3 +66,9 @@ GRANT UPDATE ON OBJECT::dbo.[OcrPruefentscheidung] TO [Ordinata_TMP_D4A_Schreibe
 GRANT UPDATE ON OBJECT::dbo.[OrdinataOcrKontrolle] TO [Ordinata_TMP_D4A_Schreiben];
 GRANT UPDATE ON OBJECT::dbo.[SeitenMapping] TO [Ordinata_TMP_D4A_Schreiben];
 GRANT UPDATE ON OBJECT::dbo.[SeitenOCR] TO [Ordinata_TMP_D4A_Schreiben];
+GRANT SELECT ON OBJECT::dbo.OcrSeitenbewertung TO [Ordinata_TMP_D4A_Lesen];
+GRANT SELECT ON OBJECT::dbo.OcrSeitenHistorie TO [Ordinata_TMP_D4A_Lesen];
+GRANT SELECT, INSERT, UPDATE ON OBJECT::dbo.OcrSeitenbewertung TO [Ordinata_TMP_D4A_Schreiben];
+GRANT SELECT, INSERT ON OBJECT::dbo.OcrSeitenHistorie TO [Ordinata_TMP_D4A_Schreiben];
+DENY UPDATE, DELETE ON OBJECT::dbo.OcrSeitenHistorie TO [Ordinata_TMP_D4A_Schreiben];
+DENY DELETE ON OBJECT::dbo.OcrSeitenbewertung TO [Ordinata_TMP_D4A_Schreiben];

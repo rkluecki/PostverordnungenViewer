@@ -102,13 +102,15 @@ $tmp = Verbindung $db
 try {
     [void](Ausfuehren $tmp ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ORD-SEC-02b_Testdatenbank_Schema.sql'), [Text.Encoding]::UTF8)))
     $tabellen = 'Heft', 'HeftEintrag', 'HeftEintragTyp', 'HilfeHinweis', 'HilfeSchritt', 'HilfeThema', 'Inhaltseinheit',
-                'Inhaltstyp', 'OcrPruefentscheidung', 'OrdinataOcrKontrolle', 'Quelle', 'SeitenMapping', 'SeitenOCR'
+                'Inhaltstyp', 'OcrPruefentscheidung', 'OrdinataOcrKontrolle', 'Quelle', 'SeitenMapping', 'SeitenOCR', 'OcrSeitenbewertung', 'OcrSeitenHistorie'
     $schreiben = @{ Heft = 'INSERT, UPDATE, DELETE'; HeftEintrag = 'INSERT, UPDATE'; Inhaltseinheit = 'INSERT, UPDATE, DELETE';
-                    Quelle = 'INSERT, DELETE'; SeitenMapping = 'INSERT, UPDATE, DELETE'; SeitenOCR = 'INSERT, UPDATE';
+                    Quelle = 'INSERT, DELETE'; SeitenMapping = 'INSERT, UPDATE, DELETE'; SeitenOCR = 'INSERT, UPDATE'; OcrSeitenbewertung = 'INSERT, UPDATE'; OcrSeitenHistorie = 'INSERT';
                     OcrPruefentscheidung = 'INSERT, UPDATE'; OrdinataOcrKontrolle = 'INSERT, UPDATE, DELETE';
                     HilfeThema = 'INSERT, DELETE'; HilfeSchritt = 'INSERT, UPDATE, DELETE'; HilfeHinweis = 'INSERT, UPDATE, DELETE' }
     $sql = "CREATE USER [$loginLesen] FOR LOGIN [$loginLesen]; CREATE USER [$loginSchreiben] FOR LOGIN [$loginSchreiben];"
     foreach ($t in $tabellen) { $sql += " GRANT SELECT ON OBJECT::dbo.[$t] TO [$loginLesen], [$loginSchreiben];" }
+    $sql += " DENY UPDATE, DELETE ON OBJECT::dbo.OcrSeitenHistorie TO [$loginSchreiben];"
+    $sql += " DENY DELETE ON OBJECT::dbo.OcrSeitenbewertung TO [$loginSchreiben];"
     foreach ($t in $schreiben.Keys) { $sql += " GRANT $($schreiben[$t]) ON OBJECT::dbo.[$t] TO [$loginSchreiben];" }
     [void](Ausfuehren $tmp $sql)
     # ORD-SEC-02b.1: Diagrammobjekte wie in Produktion (EXECUTE fuer public) und DENY fuer beide Test-Logins,

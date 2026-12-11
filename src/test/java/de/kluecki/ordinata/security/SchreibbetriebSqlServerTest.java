@@ -520,17 +520,44 @@ class SchreibbetriebSqlServerTest {
 
         SeitenOCR gelesen = r.findByBandIdAndDateiname(band, "s1.jpg");
         assertEquals("Original A", gelesen.getOcrText());
-        r.updateKorrigiertenText(gelesen.getSeitenOCRID(), "manuell korrigiert");
+        var arbeit = new de.kluecki.db.repository.OcrArbeitsstandRepository();
+        var stand = arbeit.lade(gelesen.getSeitenOCRID());
+        var bewertung = new de.kluecki.db.model.OcrSeitenstand.Bewertung(
+                de.kluecki.db.model.OcrSeitenstand.Qualitaet.GUT,
+                de.kluecki.db.model.OcrSeitenstand.Auffaelligkeit.SONSTIGES, "ä".repeat(900));
+        var korrigiert = arbeit.speichereKorrektur(stand, "manuell korrigiert", bewertung);
+        assertEquals(de.kluecki.ocr.OcrStatus.IN_BEARBEITUNG, korrigiert.gruppe());
+        assertEquals(bewertung, korrigiert.bewertung());
+        assertThrows(SchreibFehler.class, () -> arbeit.speichereKorrektur(stand, "veraltet", bewertung));
+        var abgeschlossen = arbeit.abschliessen(korrigiert, korrigiert.korrektur(), bewertung);
+        assertNotNull(abgeschlossen.geprueftAm());
         assertEquals(SchreibFehler.Art.ZEILENZAHL,
-                assertThrows(SchreibFehler.class, () -> r.updateKorrigiertenText(-1, "x")).art(), "ORD-020");
+                assertThrows(SchreibFehler.class, () -> arbeit.speichereKorrektur(SchreibbetriebTest.ocrStand(-1, 0, null, null), "x", stand.bewertung())).art(), "ORD-020");
 
         ocr.setOcrText("Neues Original");
-        assertTrue(r.ersetzeOriginalOcr(ocr), "E7: Korrektur gekennzeichnet");
+        assertTrue(r.ersetzeOriginalOcr(ocr, arbeit.lade(gelesen.getSeitenOCRID())), "E7: Korrektur gekennzeichnet");
         SeitenOCR nachher = r.findByBandIdAndDateiname(band, "s1.jpg");
         assertEquals("Neues Original", nachher.getOcrText());
         assertEquals("manuell korrigiert", nachher.getOcrTextKorrigiert());
         assertEquals(SeitenOCRRepository.STATUS_PRUEFEN, nachher.getOcrKorrekturStatus());
         assertEquals(1, nachher.getBildIndex(), "BildIndex unveraendert");
+        var nachpruefen = arbeit.lade(nachher.getSeitenOCRID());
+        assertNull(nachpruefen.geprueftAm());
+        assertEquals(de.kluecki.db.model.OcrSeitenstand.Qualitaet.NICHT_BEWERTET, nachpruefen.bewertung().qualitaet());
+        assertEquals(bewertung.bemerkung(), nachpruefen.bewertung().bemerkung());
+        var historie = arbeit.historie(nachpruefen.id());
+        assertTrue(historie.stream().anyMatch(e -> bewertung.bemerkung().equals(e.nachher())));
+        var fassung = historie.stream().filter(e -> e.aktion().name().equals("KORREKTUR_GESPEICHERT")).findFirst().orElseThrow();
+        assertNull(fassung.vorher());
+        assertNull(arbeit.wiederherstellen(nachpruefen, fassung.id()).korrektur());
+        try (Connection c = kontext.verbindungsFabrik().oeffneSchreibend();
+             var update = c.prepareStatement("UPDATE dbo.OcrSeitenHistorie SET WertNachher = NULL WHERE 1 = 0");
+             var delete = c.prepareStatement("DELETE FROM dbo.OcrSeitenHistorie WHERE 1 = 0")) {
+            assertThrows(SQLException.class, update::executeUpdate);
+            assertThrows(SQLException.class, delete::executeUpdate);
+        } catch (SQLException e) {
+            throw new AssertionError(e);
+        }
         assertFalse(kontext.schreibjournal().istGesperrt(), "alle Vorgaenge abgeschlossen");
     }
 
@@ -558,7 +585,8 @@ class SchreibbetriebSqlServerTest {
         assertNotNull(r.seitenabweichung(band, "t2.jpg"), "Abweichung wird gemeldet");
 
         // vorhandenes Original: ersetzen, Index bleibt
-        r.ersetzeOriginalOcr(txt(band, "t3.jpg", 99));
+        r.ersetzeOriginalOcr(txt(band, "t3.jpg", 99), new de.kluecki.db.repository.OcrArbeitsstandRepository()
+                .lade(r.findByBandIdAndDateiname(band, "t3.jpg").getSeitenOCRID()));
         assertEquals(3, r.findByBandIdAndDateiname(band, "t3.jpg").getBildIndex());
 
         // fehlendes Mapping: Abbruch ohne Datenaenderung
@@ -588,7 +616,7 @@ class SchreibbetriebSqlServerTest {
         for (boolean ersetzen : new boolean[]{false, true}) {
             SchreibFehler sf = assertThrows(SchreibFehler.class, () -> {
                 if (ersetzen) {
-                    r.ersetzeOriginalOcr(txt(bandA, "straße.jpg", 0));
+                    r.ersetzeOriginalOcr(txt(bandA, "straße.jpg", 0), null);
                 } else {
                     r.importiereTxt(txt(bandA, "straße.jpg", 0));
                 }
@@ -604,7 +632,7 @@ class SchreibbetriebSqlServerTest {
         for (boolean ersetzen : new boolean[]{false, true}) {
             SchreibFehler sf = assertThrows(SchreibFehler.class, () -> {
                 if (ersetzen) {
-                    r.ersetzeOriginalOcr(txt(bandB, "straße.jpg", 0));
+                    r.ersetzeOriginalOcr(txt(bandB, "straße.jpg", 0), null);
                 } else {
                     r.importiereTxt(txt(bandB, "straße.jpg", 0));
                 }
@@ -661,14 +689,16 @@ class SchreibbetriebSqlServerTest {
             assertEquals(angezeigt.getSeitenOCRID(), r.findByBandIdAndDateiname(band, mappingName).getSeitenOCRID(),
                     fall + ": Mapping- und Bildname bezeichnen denselben Datensatz");
 
-            r.updateKorrigiertenText(angezeigt.getSeitenOCRID(), "Korrektur " + index);
+            var arbeit = new de.kluecki.db.repository.OcrArbeitsstandRepository();
+            var stand = arbeit.lade(angezeigt.getSeitenOCRID());
+            arbeit.speichereKorrektur(stand, "Korrektur " + index, stand.bewertung());
             SeitenOCR nochmal = txt(band, bild, 0);
             nochmal.setOcrText("zweiter Import");
             assertEquals(SeitenOCRRepository.ImportErgebnis.ORIGINAL_BEHALTEN, r.importiereTxt(nochmal), fall);
 
             SeitenOCR ersatz = txt(band, bild, 99);
             ersatz.setOcrText("Ersatz " + index);
-            assertTrue(r.ersetzeOriginalOcr(ersatz), fall + ": Korrektur gekennzeichnet");
+            assertTrue(r.ersetzeOriginalOcr(ersatz, arbeit.lade(angezeigt.getSeitenOCRID())), fall + ": Korrektur gekennzeichnet");
             SeitenOCR nachher = r.findByBandIdAndDateiname(band, bild);
             assertEquals(angezeigt.getSeitenOCRID(), nachher.getSeitenOCRID(), fall);
             assertEquals("Ersatz " + index, nachher.getOcrText(), fall);
@@ -683,7 +713,7 @@ class SchreibbetriebSqlServerTest {
 
         // fehlende Zuordnung: Abbruch ohne Datenaenderung
         assertThrows(SchreibFehler.class, () -> r.importiereTxt(txt(band, "fehlt.jpg", 0)));
-        assertThrows(SchreibFehler.class, () -> r.ersetzeOriginalOcr(txt(band, "fehlt.jpg", 0)));
+        assertThrows(SchreibFehler.class, () -> r.ersetzeOriginalOcr(txt(band, "fehlt.jpg", 0), null));
         assertNull(r.findByBandIdAndDateiname(band, "fehlt.jpg"));
         assertFalse(kontext.schreibjournal().istGesperrt(), "alle Vorgaenge abgeschlossen");
     }
@@ -705,7 +735,7 @@ class SchreibbetriebSqlServerTest {
         for (boolean ersetzen : new boolean[]{false, true}) {
             SchreibFehler sf = assertThrows(SchreibFehler.class, () -> {
                 if (ersetzen) {
-                    r.ersetzeOriginalOcr(txt(band, "d.jpg", 0));
+                    r.ersetzeOriginalOcr(txt(band, "d.jpg", 0), null);
                 } else {
                     r.importiereTxt(txt(band, "d.jpg", 0));
                 }

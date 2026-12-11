@@ -8,11 +8,17 @@
   Ziel:    standardmaessig <Ordinata>\programm. Ein vorhandener Programmordner wird NICHT geloescht,
            sondern in programm_alt_<Zeitstempel> umbenannt; Aufraeumen entscheidet der Nutzer.
 
-  Aufruf:  powershell -NoProfile -ExecutionPolicy Bypass -File Ordinata_bereitstellen.ps1 [-Ziel <Ordner>]
+  Aufruf:  Ordinata_bereitstellen.ps1 -SqlServer <Instanz> -Datenbank <Name> -DatenbankGuid <GUID> [-NurPruefen]
+  R06-Zwischenstaende nur mit -Testbereitstellung und -Ziel target\r06-test-programm.
 #>
 param(
     [string]$Ziel = (Join-Path $PSScriptRoot '..\..\..\programm'),
-    [string]$Repository = (Join-Path $env:USERPROFILE '.m2\repository')
+    [string]$Repository = (Join-Path $env:USERPROFILE '.m2\repository'),
+    [string]$SqlServer,
+    [string]$Datenbank,
+    [guid]$DatenbankGuid,
+    [switch]$Testbereitstellung,
+    [switch]$NurPruefen
 )
 
 $ErrorActionPreference = 'Stop'
@@ -33,6 +39,7 @@ $zip = [IO.Compression.ZipFile]::OpenRead($jar)
 try {
     $leser = New-Object IO.StreamReader($zip.GetEntry('META-INF/MANIFEST.MF').Open())
     $manifest = $leser.ReadToEnd()
+    $hatR06 = $null -ne $zip.GetEntry('de/kluecki/db/repository/OcrArbeitsstandRepository.class')
     $leser.Close()
 } finally {
     $zip.Dispose()
@@ -41,6 +48,72 @@ $manifest = $manifest -replace "`r?`n ", ''
 $classPath = ($manifest -split "`r?`n" | Where-Object { $_.StartsWith('Class-Path: ') } | Select-Object -First 1)
 if (-not $classPath) { throw 'Das JAR-Manifest enthaelt keinen Class-Path (pom.xml, maven-jar-plugin pruefen).' }
 $eintraege = $classPath.Substring(12).Split(' ', [StringSplitOptions]::RemoveEmptyEntries)
+
+$schema = if ($hatR06) { 'R06' } else { 'R05' }
+if ($hatR06 -and $manifest -cnotmatch '(?m)^Ordinata-Schema: R06\r?$') {
+    throw 'R06-Klassen ohne passendes Schema im Manifest.'
+}
+if (!$Testbereitstellung -and $hatR06 -and $manifest -cnotmatch '(?m)^Ordinata-Freigabe: Gesamtfreigabe\r?$') {
+    throw 'R06-Zwischenstand: regulaere Bereitstellung gesperrt. Der R05-Programmordner bleibt in Betrieb.'
+}
+if ($Testbereitstellung) {
+    $testZiel = Join-Path $appDir 'target\r06-test-programm'
+    if ($Ziel -ine $testZiel -or $Datenbank -cne 'QuellenDB_TMP_R06') {
+        throw 'Testbereitstellung verlangt target\r06-test-programm und QuellenDB_TMP_R06.'
+    }
+    foreach ($pfad in $appDir, (Join-Path $appDir 'target'), $Ziel) {
+        if ((Test-Path -LiteralPath $pfad) -and ((Get-Item -LiteralPath $pfad -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Testablage verweist auf einen anderen Pfad: $pfad"
+        }
+    }
+} elseif ($Datenbank -cne 'QuellenDB') {
+    throw 'Regulaere Bereitstellung verlangt das explizite Ziel QuellenDB.'
+}
+if ([string]::IsNullOrWhiteSpace($SqlServer) -or $DatenbankGuid -eq [guid]::Empty) {
+    throw 'SQL-Instanz und Datenbank-GUID muessen explizit angegeben werden.'
+}
+$builder = New-Object System.Data.SqlClient.SqlConnectionStringBuilder
+$builder['Data Source'] = $SqlServer
+$builder['Initial Catalog'] = $Datenbank
+$builder['Integrated Security'] = $true
+$builder['Encrypt'] = $true
+$builder['TrustServerCertificate'] = $true
+$builder['Pooling'] = $false
+$verbindung = New-Object System.Data.SqlClient.SqlConnection $builder.ConnectionString
+try {
+    $verbindung.Open()
+    $abfrage = $verbindung.CreateCommand()
+    try {
+        $abfrage.CommandText = @"
+IF DB_NAME() COLLATE Latin1_General_100_BIN2 <> @Ziel
+   OR CONVERT(sysname, SERVERPROPERTY('ServerName')) COLLATE Latin1_General_100_BIN2 <> @Server
+   OR NOT EXISTS (SELECT 1 FROM sys.database_recovery_status WHERE database_id = DB_ID() AND database_guid = @Guid)
+   OR ISNULL(HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'VIEW DEFINITION'), 0) <> 1
+    THROW 50635, N'Schema-Zielidentität oder Metadatenrechte unzureichend.', 1;
+DECLARE @bewertung int = OBJECT_ID(N'dbo.OcrSeitenbewertung', N'U'),
+        @historie int = OBJECT_ID(N'dbo.OcrSeitenHistorie', N'U');
+IF OBJECT_ID(N'dbo.UQ_SeitenOCR_MappingID') IS NULL OR OBJECT_ID(N'dbo.FK_SeitenOCR_Mapping') IS NULL
+    SELECT N'Unbekannt';
+ELSE IF OBJECT_ID(N'dbo.OcrSeitenbewertung') IS NULL AND OBJECT_ID(N'dbo.OcrSeitenHistorie') IS NULL
+    SELECT N'R05';
+ELSE IF @bewertung IS NOT NULL AND @historie IS NOT NULL
+    AND EXISTS (SELECT 1 FROM sys.extended_properties WHERE class = 1 AND minor_id = 0 AND major_id = @historie
+                AND name = N'OrdinataSchema' AND CONVERT(nvarchar(16), value) = N'R06')
+    AND (SELECT COUNT(*) FROM sys.check_constraints WHERE parent_object_id IN (@bewertung, @historie)
+         AND is_disabled = 0 AND is_not_trusted = 0) = 5
+    AND (SELECT COUNT(*) FROM sys.foreign_keys WHERE parent_object_id IN (@bewertung, @historie)
+         AND is_disabled = 0 AND is_not_trusted = 0) = 3
+    SELECT N'R06';
+ELSE SELECT N'Unbekannt';
+"@
+        [void]$abfrage.Parameters.AddWithValue('@Ziel', $Datenbank)
+        [void]$abfrage.Parameters.AddWithValue('@Server', $SqlServer)
+        [void]$abfrage.Parameters.AddWithValue('@Guid', $DatenbankGuid)
+        $schemaDb = $abfrage.ExecuteScalar()
+    } finally { $abfrage.Dispose() }
+} finally { $verbindung.Dispose() }
+if ($schemaDb -cne $schema) { throw "Inkompatibel: Programm erwartet $schema, Datenbank hat $schemaDb." }
+if ($NurPruefen) { Write-Output "Kompatibel: Programm $schema und $Datenbank."; return }
 
 # In einen neuen Ordner aufbauen und erst zum Schluss an die Zielstelle setzen
 $stempel = Get-Date -Format 'yyyyMMdd-HHmmss'
@@ -75,6 +148,15 @@ $javafx = @(Get-ChildItem -LiteralPath (Join-Path $neu 'javafx') -Filter '*-win.
 if ($javafx.Count -lt 5) { throw "Unvollstaendige JavaFX-Laufzeit ($($javafx.Count) Module)." }
 
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Ordinata_starten.bat') -Destination $neu
+if ($Testbereitstellung) {
+    $launcher = Join-Path $neu 'Ordinata_starten.bat'
+    $starttext = [IO.File]::ReadAllText($launcher)
+    $regel = 'if not defined ORDINATA_KONFIGURATION set "ORDINATA_KONFIGURATION=%PROG_DIR%..\betrieb\config\ordinata.properties"'
+    if (!$starttext.Contains($regel)) { throw 'Testziel kann nicht an seine feste Konfiguration gebunden werden.' }
+    $starttext = $starttext.Replace($regel,
+        'set "ORDINATA_KONFIGURATION=%PROG_DIR%..\..\..\..\betrieb\tmp-r06\ordinata-tmp-r06.properties"')
+    [IO.File]::WriteAllText($launcher, $starttext, [Text.UTF8Encoding]::new($false))
+}
 $jdkDatei = Join-Path $appDir 'konfiguration\jdk-pfad.lokal.txt'
 if (Test-Path -LiteralPath $jdkDatei) {
     Copy-Item -LiteralPath $jdkDatei -Destination (Join-Path $neu 'jdk-pfad.lokal.txt')

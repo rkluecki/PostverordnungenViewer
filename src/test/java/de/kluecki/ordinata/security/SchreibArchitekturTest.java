@@ -69,7 +69,10 @@ class SchreibArchitekturTest {
                 }
             }
         }
-        assertEquals(33, geprueft, "Anzahl Schreibmethoden");   // ORD-DATA-01d.2: updateLogischeSeite entfernt
+        assertEquals(32, geprueft, "Anzahl Methoden mit separater Schreibschutzprüfung");
+        String arbeitsstand = Files.readString(QUELLEN.resolve("de/kluecki/db/repository/OcrArbeitsstandRepository.java"));
+        assertTrue(arbeitsstand.contains("return Schreibvorgang.ausfuehren(einstieg,"));
+        assertEquals(5, arbeitsstand.split("return aendere\\(Schreibeinstieg\\.", -1).length - 1);
         assertTrue(verstoesse.isEmpty(), verstoesse.toString());
     }
 
@@ -83,6 +86,7 @@ class SchreibArchitekturTest {
         int rechte = EffektiveRechte.SOLL_SCHREIBEN.values().stream().mapToInt(List::size).sum();
         assertEquals(rechte, EffektiveRechte.ABFRAGE_SCHREIBEN.split("UNION ALL SELECT N'", -1).length
                 - EffektiveRechte.ABFRAGE.split("UNION ALL SELECT N'", -1).length + 1);
+        assertEquals(List.of("INSERT"), EffektiveRechte.SOLL_SCHREIBEN.get("OcrSeitenHistorie"));
         assertTrue(EffektiveRechte.SOLL_TABELLEN.containsAll(EffektiveRechte.SOLL_SCHREIBEN.keySet()));
         assertTrue(Schreibvorgang.TABELLEN.stream().allMatch(t -> EffektiveRechte.SOLL_SCHREIBEN.containsKey(t.substring(4))));
     }

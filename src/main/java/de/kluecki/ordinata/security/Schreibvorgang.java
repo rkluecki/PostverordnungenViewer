@@ -47,7 +47,7 @@ public final class Schreibvorgang {
     /** Tabellen, deren Vorher-Werte protokolliert werden duerfen (Schreibbedarf von Ordinata). */
     static final Set<String> TABELLEN = Set.of(
             "dbo.Heft", "dbo.HeftEintrag", "dbo.Inhaltseinheit", "dbo.Quelle", "dbo.SeitenMapping",
-            "dbo.SeitenOCR", "dbo.OcrPruefentscheidung", "dbo.OrdinataOcrKontrolle",
+            "dbo.SeitenOCR", "dbo.OcrSeitenbewertung", "dbo.OcrPruefentscheidung", "dbo.OrdinataOcrKontrolle",
             "dbo.HilfeThema", "dbo.HilfeSchritt", "dbo.HilfeHinweis");
 
     /** Hoechstzahl protokollierter Vorher-Zeilen je Aufruf (Massenoperationen protokollieren Zusammenfassungen). */

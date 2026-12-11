@@ -156,6 +156,10 @@
                             <classpathPrefix>lib/</classpathPrefix>
                             <classpathLayoutType>repository</classpathLayoutType>
                         </manifest>
+                        <manifestEntries>
+                            <Ordinata-Schema>R06</Ordinata-Schema>
+                            <Ordinata-Freigabe>Zwischenstand</Ordinata-Freigabe>
+                        </manifestEntries>
                     </archive>
                 </configuration>
             </plugin>

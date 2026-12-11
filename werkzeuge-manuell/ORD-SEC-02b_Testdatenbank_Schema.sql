@@ -85,6 +85,48 @@ CREATE TABLE dbo.SeitenOCR (
     KorrigiertAm datetime2(7) NULL, GeprueftAm datetime2(7) NULL,
     CONSTRAINT UQ_SeitenOCR_BandID_Dateiname UNIQUE (BandID, Dateiname));
 
+CREATE TABLE dbo.OcrSeitenbewertung (
+    SeitenOCRID int NOT NULL CONSTRAINT PK_OcrSeitenbewertung PRIMARY KEY,
+    Qualitaet nvarchar(20) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    Auffaelligkeit nvarchar(40) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    Bemerkung nvarchar(1000) NULL,
+    GeaendertAm datetime2(7) NOT NULL CONSTRAINT DF_OcrSeitenbewertung_Zeit DEFAULT SYSUTCDATETIME(),
+    GeaendertVon sysname NOT NULL CONSTRAINT DF_OcrSeitenbewertung_Login DEFAULT ORIGINAL_LOGIN(),
+    CONSTRAINT FK_OcrSeitenbewertung_OCR FOREIGN KEY (SeitenOCRID) REFERENCES dbo.SeitenOCR (SeitenOCRID),
+    CONSTRAINT CK_OcrSeitenbewertung_Qualitaet CHECK (
+        Qualitaet IN (N'NICHT_BEWERTET', N'GUT', N'MITTEL', N'SCHLECHT', N'UNBRAUCHBAR')
+        AND DATALENGTH(Qualitaet) = DATALENGTH(RTRIM(Qualitaet))),
+    CONSTRAINT CK_OcrSeitenbewertung_Auffaelligkeit CHECK (
+        Auffaelligkeit IN (N'NICHT_BEURTEILT', N'KEINE', N'TABELLE_SPALTEN', N'HANDSCHRIFT',
+            N'SCHRIFTWECHSEL_FREMDSPRACHE', N'ABBILDUNG', N'BESCHAEDIGT_UNLESERLICH',
+            N'SEITENZUORDNUNG_ZWEIFELHAFT', N'SONSTIGES')
+        AND DATALENGTH(Auffaelligkeit) = DATALENGTH(RTRIM(Auffaelligkeit))),
+    CONSTRAINT CK_OcrSeitenbewertung_Sonstiges CHECK (Auffaelligkeit <> N'SONSTIGES' OR
+        (Bemerkung IS NOT NULL AND LEN(REPLACE(REPLACE(REPLACE(Bemerkung, NCHAR(9), N''), NCHAR(10), N''), NCHAR(13), N'')) > 0))
+);
+
+CREATE TABLE dbo.OcrSeitenHistorie (
+    HistorieID bigint IDENTITY(1,1) NOT NULL CONSTRAINT PK_OcrSeitenHistorie PRIMARY KEY,
+    SeitenOCRID int NOT NULL,
+    Zeitpunkt datetime2(7) NOT NULL CONSTRAINT DF_OcrSeitenHistorie_Zeit DEFAULT SYSUTCDATETIME(),
+    SqlAnmeldung sysname NOT NULL CONSTRAINT DF_OcrSeitenHistorie_Login DEFAULT ORIGINAL_LOGIN(),
+    Aktion nvarchar(40) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    WertVorher nvarchar(max) NULL,
+    WertNachher nvarchar(max) NULL,
+    WiederhergestelltAus bigint NULL,
+    CONSTRAINT FK_OcrSeitenHistorie_OCR FOREIGN KEY (SeitenOCRID) REFERENCES dbo.SeitenOCR (SeitenOCRID),
+    CONSTRAINT UQ_OcrSeitenHistorie_Seite_Ereignis UNIQUE (SeitenOCRID, HistorieID),
+    CONSTRAINT FK_OcrSeitenHistorie_Quelle FOREIGN KEY (SeitenOCRID, WiederhergestelltAus)
+        REFERENCES dbo.OcrSeitenHistorie (SeitenOCRID, HistorieID),
+    CONSTRAINT CK_OcrSeitenHistorie_Aktion CHECK (Aktion IN (N'OCR_IMPORTIERT', N'ORIGINAL_ERSETZT',
+        N'KORREKTUR_GESPEICHERT', N'KORREKTUR_WIEDERHERGESTELLT', N'STATUS_GEAENDERT', N'PRUEFUNG_ABGESCHLOSSEN',
+        N'PRUEFUNG_ZURUECKGESETZT', N'QUALITAET_GEAENDERT', N'AUFFAELLIGKEIT_GEAENDERT', N'BEMERKUNG_GEAENDERT')
+        AND DATALENGTH(Aktion) = DATALENGTH(RTRIM(Aktion))),
+    CONSTRAINT CK_OcrSeitenHistorie_Wiederherstellung CHECK (
+        (Aktion = N'KORREKTUR_WIEDERHERGESTELLT' AND WiederhergestelltAus IS NOT NULL AND WiederhergestelltAus < HistorieID)
+        OR (Aktion <> N'KORREKTUR_WIEDERHERGESTELLT' AND WiederhergestelltAus IS NULL))
+);
+
 CREATE TABLE dbo.OcrPruefentscheidung (
     OcrPruefentscheidungID int IDENTITY(1,1) NOT NULL CONSTRAINT PK_OcrPruefentscheidung PRIMARY KEY,
     BandID int NOT NULL, BildIndex int NOT NULL, Entscheidungsart nvarchar(50) NOT NULL, Bemerkung nvarchar(1000) NULL,

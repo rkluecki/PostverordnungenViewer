@@ -69,16 +69,17 @@ class SqlAbfrageKatalogTest {
             "SEITENMAPPING.LOGISCHE_SEITEN_ZU_BAND","SEITENMAPPING.DATEINAME_NACH_LOGISCHER_SEITE",
             "SEITENMAPPING.DATEINAMEN_ZU_BAND",
             "SEITENOCR.DATEINAMEN_ZU_BAND", "SEITENOCR.NACH_ID", "OCRSUCHE.BAND", "OCRSUCHE.ALLE_GEBIETE",
-            "OCRDOWNLOAD.SEITENMAPPING_ZU_BAND");
+            "OCRDOWNLOAD.SEITENMAPPING_ZU_BAND", "OCR.ARBEITSSTAND", "OCR.ARBEITSBEREICH",
+            "OCR.HEFTGRENZEN", "OCR.HISTORIE", "OCR.HISTORISCHE_FASSUNG");
 
     /** Nur aus einer gesperrten Schreibmethode erreichbar (synchronisiereMappingMitDateiliste). */
-    private static final Set<String> NUR_AUS_SCHREIBMETHODE = Set.of("OCRPRUEFUNG.BAND_ALT", "SICHERHEIT.STABILE_SEITENIDENTITAET"); // ORD-SEC-02b.1: MAX_BILDINDEX entfallen
+    private static final Set<String> NUR_AUS_SCHREIBMETHODE = Set.of("OCRPRUEFUNG.BAND_ALT", "SICHERHEIT.STABILE_SEITENIDENTITAET", "OCR.HISTORISCHE_FASSUNG"); // ORD-SEC-02b.1: MAX_BILDINDEX entfallen
 
     /** Inventar der referenzierten Datenbankobjekte (ohne Schemapraefix). */
     private static final Set<String> ERWARTET_OBJEKTE = Set.of(
             "Heft", "HeftEintrag", "HeftEintragTyp", "HilfeHinweis", "HilfeSchritt", "HilfeThema",
             "Inhaltseinheit", "Inhaltstyp", "OcrPruefentscheidung", "OrdinataOcrKontrolle", "Quelle",
-            "SeitenMapping", "SeitenOCR");
+            "SeitenMapping", "SeitenOCR", "OcrSeitenbewertung", "OcrSeitenHistorie");
 
     /** Ohne Schemapraefix referenziert: Aufloesung ueber das Standardschema der Anmeldung (E2/E3 pruefen). */
     private static final Set<String> ERWARTET_OHNE_SCHEMA = Set.of(
@@ -87,7 +88,7 @@ class SqlAbfrageKatalogTest {
 
     /** Inventar der verwendeten SQL-Funktionen. */
     private static final Set<String> ERWARTET_FUNKTIONEN = Set.of(
-            "COALESCE", "COUNT", "ISNULL", "LOWER", "LTRIM", "RTRIM"); // ORD-SEC-02b.1: MAX entfallen
+            "COALESCE", "COUNT", "ISNULL", "LOWER", "LTRIM", "MAX", "RTRIM");
 
     @TempDir
     Path tmp;
@@ -255,6 +256,11 @@ class SqlAbfrageKatalogTest {
         so.sucheOcrTextAlleGebiete("Post", "enthält", 0, 50);
         so.sucheOcrTextImGebiet("Bayern", "Post", "enthält", 1850, 1871, 0, 50);
         so.sucheOcrTextImGebiet("Bayern", "Post Amt Brief", "enthält alle Wörter", null, null, 0, 50);
+        var arbeit = new de.kluecki.db.repository.OcrArbeitsstandRepository();
+        arbeit.lade(7);
+        treiber.antwort(LeseAbfrage.OCR_HEFTGRENZEN.sql(), java.util.Map.of("MappingIDVon", 2, "MappingIDBis", 3));
+        assertThrows(IllegalArgumentException.class, () -> arbeit.ladeBereich(2, 1));
+        arbeit.historie(7);
         Method laden = OcrDownloadService.class.getDeclaredMethod("ladeSeitenMappings", int.class);
         laden.setAccessible(true);
         laden.invoke(new OcrDownloadService(), 2);
@@ -447,7 +453,7 @@ class SqlAbfrageKatalogTest {
         //               OcrPruefentscheidung mit)
         // ORD-DATA-01b.1: 38 (einheitliche OCR-Schreibregel: ein gemeinsames Update ohne Seitenangaben)
         // ORD-DATA-01d.2: 37 (UPDATE LogischeSeite entfernt, E-D1)
-        assertEquals(39, texte.size(), "Anzahl schreibender SQL-Texte in den Repositories hat sich geaendert");
+        assertEquals(43, texte.size(), "Anzahl schreibender SQL-Texte in den Repositories hat sich geaendert");
         FakeJdbc treiber = new FakeJdbc();
         Connection c = SchreibgeschuetzteVerbindung.umhuelle(treiber.verbindung(), s -> { });
         for (String sql : texte) {

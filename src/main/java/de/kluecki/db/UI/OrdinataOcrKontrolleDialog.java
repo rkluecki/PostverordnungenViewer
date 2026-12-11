@@ -42,9 +42,9 @@ public class OrdinataOcrKontrolleDialog {
 
         stage.setOnHidden(event -> offeneStage = null);
 
-        stage.setTitle("OCR-Kontrollliste");
+        stage.setTitle("OCR-Bestandsliste");
 
-        Label lblTitel = new Label("OCR-Kontrollliste");
+        Label lblTitel = new Label("OCR-Bestandsliste");
         lblTitel.setStyle("""
             -fx-font-size: 25px;
             -fx-font-weight: bold;
@@ -880,12 +880,12 @@ public class OrdinataOcrKontrolleDialog {
 
         table.setPlaceholder(
                 new Label(
-                        "Noch keine Einträge in der OCR-Kontrollliste vorhanden."
+                        "Noch keine Einträge in der OCR-Bestandsliste vorhanden."
                 )
         );
 
         Label lblStatus = new Label(
-                "OCR-Kontrollliste wird geladen …"
+                "OCR-Bestandsliste wird geladen …"
         );
 
         lblStatus.setStyle("""
@@ -1187,7 +1187,7 @@ public class OrdinataOcrKontrolleDialog {
                 alert.setTitle("Löschfehler");
                 alert.setHeaderText(null);
                 alert.setContentText(
-                        "Der OCR-Kontrolllisteneintrag konnte nicht gelöscht werden."
+                        "Der OCR-Bestandslisteneintrag konnte nicht gelöscht werden."
                 );
 
                 alert.initOwner(stage);
@@ -1291,7 +1291,7 @@ public class OrdinataOcrKontrolleDialog {
             );
         } else {
             System.err.println(
-                    "CSS-Datei für die OCR-Kontrollliste wurde nicht gefunden."
+                    "CSS-Datei für die OCR-Bestandsliste wurde nicht gefunden."
             );
         }
 
@@ -1499,7 +1499,7 @@ public class OrdinataOcrKontrolleDialog {
         } catch (Exception e) {
 
             lblStatus.setText(
-                    "OCR-Kontrollliste konnte nicht geladen werden."
+                    "OCR-Bestandsliste konnte nicht geladen werden."
             );
 
             Alert alert = new Alert(
@@ -1509,7 +1509,7 @@ public class OrdinataOcrKontrolleDialog {
             alert.setTitle("Datenbankfehler");
             alert.setHeaderText(null);
             alert.setContentText(
-                    "Die OCR-Kontrollliste konnte nicht geladen werden."
+                    "Die OCR-Bestandsliste konnte nicht geladen werden."
             );
 
             alert.showAndWait();
@@ -1560,7 +1560,7 @@ public class OrdinataOcrKontrolleDialog {
             ex.printStackTrace();
 
             System.err.println(
-                    "Die Gebiete für den OCR-Kontrolllistenfilter konnten nicht geladen werden."
+                    "Die Gebiete für den OCR-Bestandslistenfilter konnten nicht geladen werden."
             );
         }
 

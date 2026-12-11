@@ -192,8 +192,8 @@ final class SchreibFake {
                         }
                         yield ergebnis(antwort(sql));
                     }
-                    case "setInt", "setString", "setObject" -> {
-                        param.put((Integer) args[0], args[1]);
+                    case "setInt", "setString", "setNString", "setObject", "setBoolean", "setLong", "setNull" -> {
+                        param.put((Integer) args[0], m.getName().equals("setNull") ? null : args[1]);
                         yield null;
                     }
                     case "executeUpdate" -> {
@@ -253,6 +253,7 @@ final class SchreibFake {
                         return switch (m.getName()) {
                             case "getString" -> wert == null ? null : String.valueOf(wert);
                             case "getInt" -> wert == null ? 0 : ((Number) wert).intValue();
+                            case "getLong" -> wert == null ? 0L : ((Number) wert).longValue();
                             case "getTimestamp" -> wert instanceof LocalDateTime l ? Timestamp.valueOf(l) : wert;
                             default -> wert;
                         };

@@ -820,7 +820,9 @@ class SeitenzuordnungAbsicherungTest {
         SicherheitsKontext k = starteKorrektur(f, "OCR_IMPORT,OCR_ORIGINAL_ERSETZEN");
         SeitenOCRRepository repo = new SeitenOCRRepository();
         assertEquals(SeitenOCRRepository.ImportErgebnis.ORIGINAL_BEHALTEN, repo.importiereTxt(txt("7484512.jpg")));
-        assertFalse(repo.ersetzeOriginalOcr(txt("7484512.jpg")));
+        var alt = SchreibbetriebTest.ocrStand(81344, 35220, "vorhandener Text", null);
+        SchreibbetriebTest.arbeitsstand(f, alt);
+        assertFalse(repo.ersetzeOriginalOcr(txt("7484512.jpg"), alt));
         List<String> sql = f.sqlTexte.stream().filter(s -> s.startsWith("UPDATE dbo.SeitenOCR")).toList();
         assertEquals(2, sql.size(), sql.toString());
         assertTrue(sql.stream().noneMatch(s -> s.contains("BildIndex") || s.contains("LogischeSeite")), sql.toString());
@@ -1134,8 +1136,8 @@ class SeitenzuordnungAbsicherungTest {
                 .orElseThrow();
         assertEquals(11, SchreibFake.platzhalter(sql));
         List<String> merge = aenderungen(f, "MERGE dbo.OcrPruefentscheidung");
-        assertEquals(List.of("MERGE dbo.OcrPruefentscheidung AS ziel [" + BAND + ", 55, 3, GEPRUEFT, Bem, Quelle X, "
-                + "GEPRUEFT, Bem, Quelle X]"), merge);
+        assertEquals(List.of("MERGE dbo.OcrPruefentscheidung AS ziel [" + BAND + ", 55, 3, GEPRUEFT, Bem, Quelle X, true, "
+                + "GEPRUEFT, Bem, Quelle X, true]"), merge);
         assertTrue(f.ereignisse.contains("commit"), f.ereignisse.toString());
         assertFalse(f.ereignisse.contains("rollback"), f.ereignisse.toString());
     }

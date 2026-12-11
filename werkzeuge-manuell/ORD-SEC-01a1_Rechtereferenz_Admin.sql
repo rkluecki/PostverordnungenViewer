@@ -285,6 +285,7 @@ WITH Soll AS (
     UNION ALL SELECT N'Inhaltstyp' UNION ALL SELECT N'OcrPruefentscheidung'
     UNION ALL SELECT N'OrdinataOcrKontrolle' UNION ALL SELECT N'Quelle'
     UNION ALL SELECT N'SeitenMapping' UNION ALL SELECT N'SeitenOCR'
+    UNION ALL SELECT N'OcrSeitenbewertung' UNION ALL SELECT N'OcrSeitenHistorie'
 ),
 Lesen AS (
     SELECT CASE WHEN COUNT(*) = SUM(CASE WHEN HAS_PERMS_BY_NAME(N'dbo.' + QUOTENAME(s.Name),

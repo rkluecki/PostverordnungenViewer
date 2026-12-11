@@ -15,7 +15,7 @@ class FensterzustandSpeicherTest {
     private static FensterzustandSpeicher.Zustand zustand(QuellenAuswahl.Ansicht ansicht) {
         return new FensterzustandSpeicher.Zustand(new Rectangle2D(0, 0, 1000, 680), true,
                 ExplorerFenster.Modus.FENSTER, new Rectangle2D(-1200, 30, 800, 480), true, 280, ansicht,
-                new Rectangle2D(1930, 40, 1200, 720), false);
+                new Rectangle2D(1930, 40, 1200, 720), false, new Rectangle2D(-1250, 70, 1200, 680), true);
     }
 
     @Test
@@ -37,7 +37,7 @@ class FensterzustandSpeicherTest {
         assertTrue(speicher.speichere(zustand(QuellenAuswahl.Ansicht.OCR)));
         Path datei = profil.resolve("Ordinata").resolve("fensterzustand.properties");
         var text = Files.readString(datei);
-        Files.writeString(datei, text.replace("version=2", "version=3"));
+        Files.writeString(datei, text.replace("version=3", "version=4"));
         assertTrue(speicher.lade().isEmpty());
         Files.writeString(datei, text.replace("andockhoehe=280.0", "andockhoehe=NaN"));
         assertTrue(speicher.lade().isEmpty());
@@ -59,6 +59,15 @@ class FensterzustandSpeicherTest {
         var alt = speicher.lade().orElseThrow();
         assertEquals(ExplorerFenster.Modus.ANGEDOCKT, alt.explorer());
         assertNull(alt.rechercheLage(), "Bestandsdatei ohne Recherchelage bleibt gültig");
+        assertNull(alt.ocrLage());
+        assertFalse(alt.ocrMaximiert());
+        assertEquals(new Rectangle2D(-1250, 70, 1200, 680), geladen.ocrLage());
+        assertTrue(geladen.ocrMaximiert());
+        Files.writeString(datei, v1.replace("version=1", "version=2")
+                + "rechercheLage=1930,40,1200,720\nrechercheMaximiert=true\n");
+        var v2 = speicher.lade().orElseThrow();
+        assertTrue(v2.rechercheMaximiert());
+        assertNull(v2.ocrLage());
 
         Files.writeString(datei, v1.replace("version=1", "version=2"));
         assertTrue(speicher.lade().isEmpty(), "Version 2 verlangt die Recherche-Schlüssel");
