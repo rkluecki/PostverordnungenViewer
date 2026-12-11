@@ -32,6 +32,10 @@ import java.util.function.Supplier;
 
 final class OcrArbeitsplatz implements AutoCloseable {
     static final String TITEL = "Ordinata – OCR-Korrektur- und Qualitätsarbeitsplatz";
+    private static final double MINDESTBREITE = 900;
+    private static final double MINDESTHOEHE = 520;
+    private static final double STANDARDANTEIL = 0.95;
+
     record Ziel(String gebiet, int band, String datei) {}
     record Bandinhalt(List<Heft> hefte, OcrBereich bereich) {}
     enum Aktion { SPEICHERN, BEWERTEN, ABSCHLIESSEN, WIEDERAUFNEHMEN }
@@ -535,9 +539,6 @@ final class OcrArbeitsplatz implements AutoCloseable {
         var scene = new Scene(wurzel, 1200, 680);
         scene.getStylesheets().add(Gestaltung.stylesheetUrl());
         fenster.setScene(scene);
-        double[] min = Fensterregeln.zulaessigeMindestgroesse(900, 520);
-        fenster.setMinWidth(min[0]);
-        fenster.setMinHeight(min[1]);
         javafx.beans.InvalidationListener merke = o -> Platform.runLater(() -> {
             if (sichtbar() && !fenster.isMaximized() && !fenster.isIconified()) merkeLage();
         });
@@ -562,8 +563,28 @@ final class OcrArbeitsplatz implements AutoCloseable {
     private void platziere() {
         boolean max = maximiert;
         fenster.setMaximized(false);
-        ExplorerFenster.platziere(fenster, lage, haupt);
+        var flaechen = Screen.getScreens().stream().map(Screen::getVisualBounds).toList();
+        var hauptlage = haupt == null ? null : ExplorerFenster.rechteck(haupt);
+        var flaeche = Fensterregeln.arbeitsbereichFuer(lage, hauptlage, flaechen, Screen.getPrimary().getVisualBounds());
+        var ziel = fensterlage(lage, flaeche);
+        fenster.setMinWidth(Math.min(MINDESTBREITE, STANDARDANTEIL * flaeche.getWidth()));
+        fenster.setMinHeight(Math.min(MINDESTHOEHE, STANDARDANTEIL * flaeche.getHeight()));
+        fenster.setX(ziel.getMinX());
+        fenster.setY(ziel.getMinY());
+        fenster.setWidth(ziel.getWidth());
+        fenster.setHeight(ziel.getHeight());
         fenster.setMaximized(max);
+    }
+
+    static Rectangle2D fensterlage(Rectangle2D gespeichert, Rectangle2D arbeitsbereich) {
+        double breite = STANDARDANTEIL * arbeitsbereich.getWidth();
+        double hoehe = STANDARDANTEIL * arbeitsbereich.getHeight();
+        if (gespeichert != null && gespeichert.getWidth() >= Math.min(MINDESTBREITE, breite)
+                && gespeichert.getHeight() >= Math.min(MINDESTHOEHE, hoehe)) {
+            return Fensterregeln.inArbeitsbereich(gespeichert, arbeitsbereich);
+        }
+        return new Rectangle2D(arbeitsbereich.getMinX() + (arbeitsbereich.getWidth() - breite) / 2,
+                arbeitsbereich.getMinY() + (arbeitsbereich.getHeight() - hoehe) / 2, breite, hoehe);
     }
 
     void merkeLage() {

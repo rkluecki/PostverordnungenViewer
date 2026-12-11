@@ -461,7 +461,7 @@ final class Explorersteuerung implements AutoCloseable {
 
     // ---------------------------------------------------------------- Aufrufe des Hauptfensters
 
-    /** „Zur Dokumentansicht“: ausdrücklicher Sprung zur gewählten tiefsten Ebene. */
+    /** „Im Hauptfenster öffnen“: ausdrücklicher Sprung zur gewählten tiefsten Ebene. */
     void zumDokument() {
         var inhalt = inhalte.getSelectionModel().getSelectedItem();
         var eintrag = eintraege.getSelectionModel().getSelectedItem();

@@ -903,9 +903,7 @@ final class Recherchearbeitsplatz implements AutoCloseable {
             return;
         }
         if (haupt != null) {
-            haupt.setIconified(false);
-            haupt.toFront();
-            haupt.requestFocus();
+            Fensterregeln.aktiviereHauptfenster(haupt);
         }
         if (treffer instanceof HeftEintrag eintrag) {
             kontext.oeffneTitel(eintrag);

@@ -36,6 +36,7 @@ import de.kluecki.db.UI.InhaltseinheitenWindow;
 import de.kluecki.db.UI.OrdinataOcrKontrolleDialog;
 import de.kluecki.db.UI.SchreibfehlerAnzeige;
 import de.kluecki.db.UI.SpeicherAusgang;
+import de.kluecki.db.UI.gestaltung.Fensterregeln;
 import de.kluecki.db.UI.gestaltung.Gestaltung;
 import de.kluecki.db.UI.gestaltung.Listenzustand;
 import de.kluecki.db.UI.gestaltung.Meldungsstil;
@@ -397,10 +398,7 @@ public class PostverordnungenApp extends Application {
 
                     @Override
                     public void aktiviereAnsicht() {
-                        if (dokumentansichten.ansicht() == QuellenAuswahl.Ansicht.OCR) {
-                            dokumentansichten.waehle(QuellenAuswahl.Ansicht.BEIDE);
-                        }
-                        bildFokussieren();
+                        aktiviereDokumentansicht(stage, dokumentansichten, imageScrollPane);
                     }
                 });
         root.setTop(new VBox(menue, createQuellenkopf(explorerFenster.menue())));
@@ -2111,8 +2109,8 @@ public class PostverordnungenApp extends Application {
         heftListView.setFixedCellSize(28);
         CheckBox synchronisieren = synchronisierungSchalter();
         synchronisieren.selectedProperty().bindBidirectional(explorerSynchron);
-        Button zumDokument = new Button("Zur Dokumentansicht");
-        Symbole.beschrifte(zumDokument, Linie.BOOK_OPEN, "Zur Dokumentansicht");
+        Button zumDokument = new Button("Im Hauptfenster öffnen");
+        Symbole.beschrifte(zumDokument, Linie.BOOK_OPEN, zumDokument.getText());
         zumDokument.setMinWidth(Region.USE_PREF_SIZE);
         zumDokument.setOnAction(e -> explorerSteuerung.zumDokument());
         return new Quellenexplorer(heftListView, tblHeftEintraege, lstInhalteDetail,
@@ -3085,11 +3083,12 @@ public class PostverordnungenApp extends Application {
 
 
 
-    private void bildFokussieren() {
-        if (imageScrollPane.getScene() != null) {
-            ((Stage) imageScrollPane.getScene().getWindow()).toFront();
-            imageScrollPane.requestFocus();
+    static void aktiviereDokumentansicht(Stage haupt, Dokumentansichten ansichten, ScrollPane bild) {
+        if (ansichten.ansicht() == QuellenAuswahl.Ansicht.OCR) {
+            ansichten.waehle(QuellenAuswahl.Ansicht.BEIDE);
         }
+        Fensterregeln.aktiviereHauptfenster(haupt);
+        bild.requestFocus();
     }
 
 

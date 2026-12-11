@@ -5,7 +5,9 @@ import de.kluecki.db.UI.gestaltung.Listenzustand;
 import de.kluecki.db.model.OcrSeitenstand.Qualitaet;
 import de.kluecki.ocr.OcrBereich;
 import de.kluecki.ocr.OcrStatus;
+import javafx.beans.binding.Bindings;
 import javafx.geometry.Pos;
+import javafx.scene.Group;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.layout.GridPane;
@@ -81,10 +83,14 @@ final class OcrStatistik extends Bereich {
             qualitaet.getChildren().add(new Label(OcrArbeitsplatz.lesbar(wert.name()) + " · " + statistik.qualitaet().get(wert)));
         }
         var legende = new VBox(2, kopf, basistext, zeilen);
-        var inhalt = new HBox(10, legende, ring(statistik, gesamt));
+        var grafik = ring(statistik, gesamt);
+        var inhalt = new HBox(10, legende, grafik);
         inhalt.setAlignment(Pos.TOP_LEFT);
-        HBox.setHgrow(legende, javafx.scene.layout.Priority.ALWAYS);
+        HBox.setHgrow(grafik, javafx.scene.layout.Priority.ALWAYS);
         var rollen = new ScrollPane(inhalt);
+        grafik.maxHeightProperty().bind(Bindings.createDoubleBinding(() -> Math.max(0,
+                rollen.getViewportBounds().getHeight() - inhalt.getInsets().getTop() - inhalt.getInsets().getBottom()),
+                rollen.viewportBoundsProperty(), inhalt.insetsProperty()));
         rollen.setFitToWidth(true);
         rollen.setFitToHeight(true);
         var qualitaetswerte = new ScrollPane(qualitaet);
@@ -106,11 +112,12 @@ final class OcrStatistik extends Bereich {
 
     static StackPane ring(OcrBereich.Statistik statistik, int gesamt) {
         var grafik = new StackPane();
-        grafik.setMinSize(104, 104);
-        grafik.setPrefSize(104, 104);
-        grafik.setMaxSize(104, 104);
+        double basisgroesse = 104;
+        grafik.getStyleClass().add("ord-ocr-ring-flaeche");
+        grafik.setMinSize(72, 0);
+        grafik.setPrefSize(basisgroesse, basisgroesse);
         if (gesamt <= 0) return grafik;
-        var ring = new javafx.scene.Group();
+        var ring = new Group();
         double radius = 42;
         var grundring = new javafx.scene.shape.Circle(radius);
         grundring.getStyleClass().add("ord-ocr-ring-grund");
@@ -141,7 +148,14 @@ final class OcrStatistik extends Bereich {
         var mitte = new VBox(0, anzahl, einheit);
         mitte.setAlignment(Pos.CENTER);
         mitte.setMouseTransparent(true);
-        grafik.getChildren().addAll(ring, mitte);
+        var zeichnung = new StackPane(ring, mitte);
+        zeichnung.setMinSize(basisgroesse, basisgroesse);
+        zeichnung.setPrefSize(basisgroesse, basisgroesse);
+        zeichnung.setMaxSize(basisgroesse, basisgroesse);
+        var massstab = Bindings.min(grafik.widthProperty(), grafik.heightProperty()).divide(basisgroesse);
+        zeichnung.scaleXProperty().bind(massstab);
+        zeichnung.scaleYProperty().bind(massstab);
+        grafik.getChildren().add(new Group(zeichnung));
         grafik.setAccessibleText(gesamt + " Seiten, Aufteilung siehe Legende.");
         return grafik;
     }

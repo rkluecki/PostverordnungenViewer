@@ -239,6 +239,50 @@ class OcrArbeitsplatzFxTest {
                 && platz.vorschau().angezeigtesBild().getUrl().endsWith("/3.jpg"));
     }
 
+    @Test void fensterlageNutzt95ProzentUndErhaeltBrauchbareGespeicherteGroesse() {
+        var flaeche = new Rectangle2D(-1600, 40, 1600, 1000);
+        var standard = new Rectangle2D(-1560, 65, 1520, 950);
+        assertEquals(standard, OcrArbeitsplatz.fensterlage(null, flaeche));
+        assertEquals(standard, OcrArbeitsplatz.fensterlage(new Rectangle2D(-1500, 40, 800, 700), flaeche));
+        var individuell = new Rectangle2D(-1490, 50, 1000, 650);
+        assertEquals(individuell, OcrArbeitsplatz.fensterlage(individuell, flaeche));
+        assertEquals(new Rectangle2D(20, 12, 760, 456),
+                OcrArbeitsplatz.fensterlage(null, new Rectangle2D(0, 0, 800, 480)));
+    }
+
+    @Test void statistikringReagiertAufDieTrennleisten() throws Exception {
+        oeffne();
+        var ring = new AtomicReference<javafx.scene.layout.StackPane>();
+        var unten = new AtomicReference<javafx.scene.control.SplitPane>();
+        fx(() -> {
+            var wurzel = platz.fenster().getScene().getRoot();
+            wurzel.applyCss();
+            wurzel.layout();
+            ring.set((javafx.scene.layout.StackPane) platz.statistik.lookup(".ord-ocr-ring-flaeche"));
+            unten.set(wurzel.lookupAll(".split-pane").stream().map(javafx.scene.control.SplitPane.class::cast)
+                    .filter(t -> t.getItems().contains(platz.statistik)).findFirst().orElseThrow());
+        });
+        warte(() -> ring.get().getChildren().getFirst().getBoundsInParent().getWidth() > 0);
+        var vorher = new AtomicReference<Double>();
+        fx(() -> {
+            vorher.set(ring.get().getChildren().getFirst().getBoundsInParent().getWidth());
+            var wurzel = platz.fenster().getScene().getRoot();
+            var arbeitsflaechen = (javafx.scene.control.SplitPane) wurzel.lookupAll(".split-pane").stream()
+                    .filter(n -> ((javafx.scene.control.SplitPane) n).getItems().contains(unten.get()))
+                    .findFirst().orElseThrow();
+            arbeitsflaechen.setDividerPositions(0.25);
+            unten.get().setDividerPositions(0.30);
+        });
+        warte(() -> ring.get().getChildren().getFirst().getBoundsInParent().getWidth() > vorher.get() + 10);
+        fx(() -> {
+            var flaeche = ring.get();
+            var grenzen = flaeche.getChildren().getFirst().getBoundsInParent();
+            assertEquals(grenzen.getWidth(), grenzen.getHeight(), 1);
+            assertEquals(flaeche.getWidth() / 2, grenzen.getCenterX(), 1);
+            assertEquals(flaeche.getHeight() / 2, grenzen.getCenterY(), 1);
+        });
+    }
+
     @Test void synthetischeOberflaechenansichten() throws Exception {
         String ziel = System.getProperty("ordinata.r064.nachweis");
         if (ziel == null || ziel.isBlank()) return;

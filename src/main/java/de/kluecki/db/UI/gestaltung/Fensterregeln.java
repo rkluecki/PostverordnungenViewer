@@ -21,6 +21,13 @@ public final class Fensterregeln {
     private Fensterregeln() {
     }
 
+    /** Stellt das Hauptfenster für eine ausdrückliche Navigation aus einem Nebenfenster wieder her. */
+    public static void aktiviereHauptfenster(Stage haupt) {
+        haupt.setIconified(false);
+        haupt.toFront();
+        haupt.requestFocus();
+    }
+
     /** Begrenzt eine Wunschgroesse auf den Arbeitsbereich. Ergebnis: {breite, hoehe}. */
     public static double[] begrenzteGroesse(double breite, double hoehe, Rectangle2D arbeitsbereich) {
         return new double[] {
@@ -42,13 +49,18 @@ public final class Fensterregeln {
 
     public static Rectangle2D wiederherstellen(Rectangle2D lage, Rectangle2D haupt,
             List<Rectangle2D> bildschirme, Rectangle2D standard) {
-        Rectangle2D arbeitsbereich = besterBildschirm(lage, bildschirme);
-        if (arbeitsbereich == null) arbeitsbereich = besterBildschirm(haupt, bildschirme);
-        if (arbeitsbereich == null) arbeitsbereich = standard;
+        Rectangle2D arbeitsbereich = arbeitsbereichFuer(lage, haupt, bildschirme, standard);
         Rectangle2D rechteck = lage == null
                 ? new Rectangle2D(arbeitsbereich.getMinX() + 40, arbeitsbereich.getMinY() + 60, 1080, 420)
                 : lage;
         return inArbeitsbereich(rechteck, arbeitsbereich);
+    }
+
+    public static Rectangle2D arbeitsbereichFuer(Rectangle2D lage, Rectangle2D haupt,
+            List<Rectangle2D> bildschirme, Rectangle2D standard) {
+        Rectangle2D arbeitsbereich = besterBildschirm(lage, bildschirme);
+        if (arbeitsbereich == null) arbeitsbereich = besterBildschirm(haupt, bildschirme);
+        return arbeitsbereich == null ? standard : arbeitsbereich;
     }
 
     private static Rectangle2D besterBildschirm(Rectangle2D lage, List<Rectangle2D> bildschirme) {

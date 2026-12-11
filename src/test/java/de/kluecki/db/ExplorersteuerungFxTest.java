@@ -44,6 +44,7 @@ class ExplorersteuerungFxTest {
     private int seite;
     private int seitenspruenge;
     private int aktivierungen;
+    private Runnable aktiviereHauptfenster = () -> {};
     private javafx.scene.layout.HBox explorerInhalt;
     private List<HeftEintrag> eintragsbestand;
     private final java.util.concurrent.atomic.AtomicReference<Runnable> vorRueckgabe =
@@ -118,6 +119,7 @@ class ExplorersteuerungFxTest {
                         @Override
                         public void aktiviereAnsicht() {
                             aktivierungen++;
+                            aktiviereHauptfenster.run();
                         }
                     });
             // wie im Hauptfenster: Controls in einer Szene mit Skins
@@ -380,6 +382,44 @@ class ExplorersteuerungFxTest {
                 pruefeDoppelklick(hefte, 18, 1, new QuellenAuswahl.Bereich(1, 20));
                 assertNull(auswahl.heftEintrag(), "Erneuter Heftklick kehrt zur Heftebene zurück");
                 assertEquals(aktivVorher + 3, aktivierungen);
+                assertFalse(synchron.get());
+            } finally {
+                haupt.close();
+            }
+        });
+    }
+
+    @Test
+    void zurDokumentansichtAktiviertMinimiertesHauptfensterAuchAufDerBereitsAngezeigtenSeite() throws Throwable {
+        waehleHeftUndWarte();
+        aufFx(() -> {
+            synchron.set(false);
+            var vordergrundAufrufe = new AtomicInteger();
+            var haupt = new javafx.stage.Stage() {
+                @Override public void toFront() {
+                    vordergrundAufrufe.incrementAndGet();
+                    super.toFront();
+                }
+            };
+            var bild = new javafx.scene.control.ScrollPane();
+            var ansichten = new Dokumentansichten(bild, new javafx.scene.layout.Region());
+            haupt.setScene(new javafx.scene.Scene(ansichten, 400, 250));
+            explorerInhalt.getScene().setRoot(new javafx.scene.layout.StackPane());
+            try (var explorer = new ExplorerFenster(haupt, new javafx.scene.layout.Region(), explorerInhalt)) {
+                haupt.show();
+                ansichten.waehle(QuellenAuswahl.Ansicht.OCR);
+                explorer.wechsle(ExplorerFenster.Modus.FENSTER);
+                haupt.setIconified(true);
+                int vorher = vordergrundAufrufe.get();
+                int spruengeVorher = seitenspruenge;
+                aktiviereHauptfenster = () -> PostverordnungenApp.aktiviereDokumentansicht(haupt, ansichten, bild);
+
+                steuerung.zumDokument();
+
+                assertFalse(haupt.isIconified());
+                assertEquals(vorher + 1, vordergrundAufrufe.get());
+                assertEquals(QuellenAuswahl.Ansicht.BEIDE, ansichten.ansicht());
+                assertEquals(spruengeVorher, seitenspruenge);
                 assertFalse(synchron.get());
             } finally {
                 haupt.close();
