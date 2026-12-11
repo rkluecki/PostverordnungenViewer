@@ -1,5 +1,9 @@
 package de.kluecki.ocr;
 
+import de.kluecki.db.UI.gestaltung.Dialogbausteine;
+import de.kluecki.db.UI.gestaltung.Fensterregeln;
+import de.kluecki.db.UI.gestaltung.Symbole;
+
 import de.kluecki.ocr.OcrDownloadService.OcrDownloadErgebnis;
 import javafx.application.Platform;
 import javafx.concurrent.Task;
@@ -46,21 +50,16 @@ public class OcrDownloadDialog {
         dialog.initModality(Modality.APPLICATION_MODAL);
 
         dialog.setResizable(true);
-        dialog.setMinWidth(760);
-        dialog.setMinHeight(560);
 
         Label lblTitel = new Label(startArchivAnzeige + "-OCR für Band herunterladen");
-        lblTitel.setStyle("""
-                -fx-font-size: 15px;
-                -fx-font-weight: bold;
-                """);
+        lblTitel.getStyleClass().add("ord-fenstertitel");
 
         Label lblBand = new Label("Aktueller Band:");
         Label lblBandWert = new Label(bandAnzeige != null && !bandAnzeige.isBlank()
                 ? bandAnzeige
                 : "(kein Bandname verfügbar)");
 
-        Label lblBandId = new Label("BandID:");
+        Label lblBandId = new Label("Band-ID:");
         Label lblBandIdWert = new Label(String.valueOf(bandId));
 
         Label lblArchivTyp = new Label("OCR-Quelle:");
@@ -172,10 +171,7 @@ public class OcrDownloadDialog {
                 """);
         lblHinweis.setWrapText(true);
         lblHinweis.setMaxWidth(700);
-        lblHinweis.setStyle("""
-                -fx-font-size: 12px;
-                -fx-text-fill: #555555;
-                """);
+        lblHinweis.getStyleClass().add("ord-fachhinweis");
 
         TextArea txtStatus = new TextArea();
         txtStatus.setEditable(false);
@@ -737,23 +733,21 @@ public class OcrDownloadDialog {
 
         grid.getColumnConstraints().addAll(col1, col2);
 
-        HBox buttons = new HBox(8, btnStart, btnAbbrechen);
-        buttons.setPadding(new Insets(8, 0, 0, 0));
-
-        VBox root = new VBox(12);
-        root.setPadding(new Insets(14));
-        root.getChildren().addAll(
-                lblTitel,
-                grid,
-                lblHinweis,
-                txtStatus,
-                buttons
-        );
-
+        Dialogbausteine.aktion(btnStart, Symbole.Linie.UPLOAD, true);
+        Dialogbausteine.aktion(btnAbbrechen, Symbole.Linie.X, false);
+        Dialogbausteine.aktion(btnOrdnerAuswaehlen, Symbole.Linie.FOLDER_OPEN, false);
+        grid.getStyleClass().add("ord-formular");
+        var inhalt = new VBox(10, lblTitel, grid, lblHinweis, txtStatus);
         VBox.setVgrow(txtStatus, Priority.ALWAYS);
+        var rollen = new javafx.scene.control.ScrollPane(inhalt);
+        rollen.setFitToWidth(true);
+        var root = new javafx.scene.layout.BorderPane(rollen, null, null,
+                Dialogbausteine.aktionsleiste(btnAbbrechen, btnStart), null);
+        root.getStyleClass().add("ord-fachfenster");
 
         Scene scene = new Scene(root, 760, 560);
         dialog.setScene(scene);
+        Fensterregeln.platziereStartfenster(dialog, 760, 560, 760, 560);
         dialog.showAndWait();
     }
 

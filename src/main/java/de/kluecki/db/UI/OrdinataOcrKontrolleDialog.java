@@ -1,5 +1,10 @@
 package de.kluecki.db.UI;
 
+import de.kluecki.db.UI.gestaltung.Datensatznavigation;
+import de.kluecki.db.UI.gestaltung.Dialogbausteine;
+import de.kluecki.db.UI.gestaltung.Fensterregeln;
+import de.kluecki.db.UI.gestaltung.Symbole;
+
 import de.kluecki.db.DatabaseConnection;
 import de.kluecki.db.model.OrdinataOcrKontrolle;
 import de.kluecki.db.repository.OrdinataOcrKontrolleRepository;
@@ -8,7 +13,6 @@ import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Scene;
 import javafx.scene.control.*;
-import javafx.scene.effect.DropShadow;
 import javafx.scene.input.KeyCode;
 import javafx.scene.layout.*;
 import javafx.scene.paint.Color;
@@ -16,8 +20,6 @@ import javafx.stage.Stage;
 import javafx.scene.shape.Circle;
 import javafx.scene.Node;
 import java.util.function.Consumer;
-import javafx.geometry.Rectangle2D;
-import javafx.stage.Screen;
 
 import java.sql.Connection;
 import java.util.List;
@@ -30,6 +32,15 @@ public class OrdinataOcrKontrolleDialog {
             Stage ownerStage,
             Consumer<OrdinataOcrKontrolle> beiDoppelklick) {
 
+        show(ownerStage, beiDoppelklick, OrdinataOcrKontrolleDialog::leseBestand);
+    }
+
+    @FunctionalInterface
+    public interface Bestandsdaten {
+        List<OrdinataOcrKontrolle> laden() throws java.sql.SQLException;
+    }
+
+    public static void show(Stage ownerStage, Consumer<OrdinataOcrKontrolle> beiDoppelklick, Bestandsdaten daten) {
         if (offeneStage != null && offeneStage.isShowing()) {
             offeneStage.setIconified(false);
             offeneStage.toFront();
@@ -45,19 +56,12 @@ public class OrdinataOcrKontrolleDialog {
         stage.setTitle("OCR-Bestandsliste");
 
         Label lblTitel = new Label("OCR-Bestandsliste");
-        lblTitel.setStyle("""
-            -fx-font-size: 25px;
-            -fx-font-weight: bold;
-            -fx-text-fill: #2f5f57;
-            """);
+        lblTitel.getStyleClass().add("ord-fenstertitel");
 
         Label lblUntertitel = new Label(
                 "Übersicht über Archivquellen, OCR-Status, Import und offene Arbeitsschritte"
         );
-        lblUntertitel.setStyle("""
-            -fx-font-size: 13px;
-            -fx-text-fill: #5f6f6b;
-            """);
+        lblUntertitel.getStyleClass().add("ord-fachhinweis");
 
         VBox titelBox = new VBox(4, lblTitel, lblUntertitel);
 
@@ -121,7 +125,7 @@ public class OrdinataOcrKontrolleDialog {
 
         cmbGebietsFilter.setPrefWidth(170);
 
-        ladeGebietsFilter(cmbGebietsFilter);
+        ladeGebietsFilter(daten, cmbGebietsFilter);
 
         Label lblPrioritaetsFilter =
                 new Label("Priorität:");
@@ -178,18 +182,9 @@ public class OrdinataOcrKontrolleDialog {
         Button btnFilterZuruecksetzen =
                 new Button("Filter zurücksetzen");
 
-        btnFilterZuruecksetzen.setStyle("""
-            -fx-background-color: #e6efec;
-            -fx-border-color: #9bbab2;
-            -fx-border-radius: 4;
-            -fx-background-radius: 4;
-            -fx-padding: 5 12 5 12;
-            """);
+        
 
-        chkNurOffeneEintraege.setStyle("""
-            -fx-font-size: 12px;
-            -fx-text-fill: #465e58;
-            """);
+        
 
         HBox filterLeiste =
                 new HBox(
@@ -479,13 +474,7 @@ public class OrdinataOcrKontrolleDialog {
                         inhalt.setAlignment(Pos.CENTER_LEFT);
                         inhalt.setMaxHeight(Region.USE_PREF_SIZE);
 
-                        inhalt.setStyle("""
-                    -fx-background-color: #edf5f2;
-                    -fx-border-color: #c7ddd7;
-                    -fx-border-radius: 5;
-                    -fx-background-radius: 5;
-                    -fx-padding: 2 6 2 6;
-                    """);
+                        inhalt.getStyleClass().add("ord-statuskennzeichen");
                     }
 
                     @Override
@@ -780,7 +769,7 @@ public class OrdinataOcrKontrolleDialog {
         colNaechsterSchritt.setCellFactory(column ->
                 new TableCell<>() {
 
-                    private final Label symbol = new Label();
+                    private final javafx.scene.layout.StackPane symbol = new javafx.scene.layout.StackPane();
                     private final Label text = new Label();
                     private final HBox inhalt =
                             new HBox(7, symbol, text);
@@ -815,25 +804,8 @@ public class OrdinataOcrKontrolleDialog {
                                 eintrag != null
                                         && eintrag.isIstErledigt();
 
-                        if (istErledigt) {
-
-                            symbol.setText("✓");
-                            symbol.setStyle("""
-                        -fx-font-size: 15px;
-                        -fx-font-weight: bold;
-                        -fx-text-fill: #3f9b65;
-                        """);
-
-                        } else {
-
-                            symbol.setText("→");
-                            symbol.setStyle("""
-                        -fx-font-size: 15px;
-                        -fx-font-weight: bold;
-                        -fx-text-fill: #4f8077;
-                        """);
-                        }
-
+                        symbol.getChildren().setAll(Symbole.linie(istErledigt ? Symbole.Linie.CHECK
+                                : Symbole.Linie.CHEVRON_RIGHT));
                         text.setText(item);
 
                         setText(null);
@@ -874,9 +846,7 @@ public class OrdinataOcrKontrolleDialog {
                 colBemerkung
         );
 
-        table.setColumnResizePolicy(
-                TableView.UNCONSTRAINED_RESIZE_POLICY
-        );
+        Dialogbausteine.tabelle(table);
 
         table.setPlaceholder(
                 new Label(
@@ -888,13 +858,10 @@ public class OrdinataOcrKontrolleDialog {
                 "OCR-Bestandsliste wird geladen …"
         );
 
-        lblStatus.setStyle("""
-            -fx-text-fill: #64736f;
-            -fx-font-size: 12px;
-            """);
+        lblStatus.getStyleClass().add("ord-fachhinweis");
 
         chkNurOffeneEintraege.setOnAction(event ->
-                ladeDaten(
+                ladeDaten(daten,
                         table,
                         lblGesamtWert,
                         lblOffenWert,
@@ -910,7 +877,7 @@ public class OrdinataOcrKontrolleDialog {
         );
 
         cmbGebietsFilter.setOnAction(event ->
-                ladeDaten(
+                ladeDaten(daten,
                         table,
                         lblGesamtWert,
                         lblOffenWert,
@@ -926,7 +893,7 @@ public class OrdinataOcrKontrolleDialog {
         );
 
         cmbPrioritaetsFilter.setOnAction(event ->
-                ladeDaten(
+                ladeDaten(daten,
                         table,
                         lblGesamtWert,
                         lblOffenWert,
@@ -942,7 +909,7 @@ public class OrdinataOcrKontrolleDialog {
         );
 
         cmbOcrStatusFilter.setOnAction(event ->
-                ladeDaten(
+                ladeDaten(daten,
                         table,
                         lblGesamtWert,
                         lblOffenWert,
@@ -970,7 +937,7 @@ public class OrdinataOcrKontrolleDialog {
             cmbOcrStatusFilter.getSelectionModel()
                     .selectFirst();
 
-            ladeDaten(
+            ladeDaten(daten,
                     table,
                     lblGesamtWert,
                     lblOffenWert,
@@ -986,13 +953,7 @@ public class OrdinataOcrKontrolleDialog {
         Button btnEintragAnlegen = new Button("Eintrag anlegen");
         btnEintragAnlegen.setPrefWidth(130);
 
-        btnEintragAnlegen.setStyle("""
-            -fx-background-color: #dcece7;
-            -fx-border-color: #7fa99f;
-            -fx-border-radius: 4;
-            -fx-background-radius: 4;
-            -fx-padding: 7 16 7 16;
-            """);
+        
 
         btnEintragAnlegen.setOnAction(event -> {
 
@@ -1004,7 +965,7 @@ public class OrdinataOcrKontrolleDialog {
                 return;
             }
 
-            ladeDaten(
+            ladeDaten(daten,
                     table,
                     lblGesamtWert,
                     lblOffenWert,
@@ -1022,13 +983,7 @@ public class OrdinataOcrKontrolleDialog {
         Button btnEintragBearbeiten = new Button("Eintrag bearbeiten");
         btnEintragBearbeiten.setPrefWidth(145);
 
-        btnEintragBearbeiten.setStyle("""
-            -fx-background-color: #dcece7;
-            -fx-border-color: #7fa99f;
-            -fx-border-radius: 4;
-            -fx-background-radius: 4;
-            -fx-padding: 7 16 7 16;
-            """);
+        
 
         btnEintragBearbeiten.setOnAction(event -> {
 
@@ -1046,7 +1001,7 @@ public class OrdinataOcrKontrolleDialog {
                 alert.setTitle("Kein Eintrag ausgewählt");
                 alert.setHeaderText(null);
                 alert.setContentText(
-                        "Bitte zuerst einen Kontrolllisteneintrag auswählen."
+                        "Bitte zuerst einen Eintrag der OCR-Bestandsliste auswählen."
                 );
 
                 alert.initOwner(stage);
@@ -1054,18 +1009,17 @@ public class OrdinataOcrKontrolleDialog {
                 return;
             }
 
-            boolean wurdeGespeichert =
-                    OrdinataOcrKontrolleBearbeitenDialog
-                            .zeigeZumBearbeiten(
-                                    stage,
-                                    ausgewaehlterEintrag
-                            );
+            var wurdeGespeichert = new java.util.concurrent.atomic.AtomicBoolean();
+            Datensatznavigation.Dialogwechsel.oeffne(ausgewaehlterEintrag, table::getItems,
+                    table.getSelectionModel()::select,
+                    (eintrag, wechsel) -> wurdeGespeichert.set(
+                            OrdinataOcrKontrolleBearbeitenDialog.zeigeZumBearbeiten(stage, eintrag, wechsel)));
 
-            if (!wurdeGespeichert) {
+            if (!wurdeGespeichert.get()) {
                 return;
             }
 
-            ladeDaten(
+            ladeDaten(daten,
                     table,
                     lblGesamtWert,
                     lblOffenWert,
@@ -1083,13 +1037,7 @@ public class OrdinataOcrKontrolleDialog {
         Button btnEintragLoeschen = new Button("Eintrag löschen");
         btnEintragLoeschen.setPrefWidth(130);
 
-        btnEintragLoeschen.setStyle("""
-            -fx-background-color: #f3e1de;
-            -fx-border-color: #c28f87;
-            -fx-border-radius: 4;
-            -fx-background-radius: 4;
-            -fx-padding: 7 16 7 16;
-            """);
+        
 
         btnEintragLoeschen.setOnAction(event -> {
 
@@ -1107,7 +1055,7 @@ public class OrdinataOcrKontrolleDialog {
                 alert.setTitle("Kein Eintrag ausgewählt");
                 alert.setHeaderText(null);
                 alert.setContentText(
-                        "Bitte zuerst einen Kontrolllisteneintrag auswählen."
+                        "Bitte zuerst einen Eintrag der OCR-Bestandsliste auswählen."
                 );
 
                 alert.initOwner(stage);
@@ -1121,11 +1069,11 @@ public class OrdinataOcrKontrolleDialog {
                     );
 
             bestaetigung.setTitle(
-                    "Kontrolllisteneintrag löschen"
+                    "Eintrag der OCR-Bestandsliste löschen"
             );
 
             bestaetigung.setHeaderText(
-                    "Soll der ausgewählte Kontrolllisteneintrag wirklich gelöscht werden?"
+                    "Soll der ausgewählte Eintrag der OCR-Bestandsliste wirklich gelöscht werden?"
             );
 
             bestaetigung.setContentText(
@@ -1161,7 +1109,7 @@ public class OrdinataOcrKontrolleDialog {
                                 .getOrdinataOcrKontrolleID()
                 );
 
-                ladeDaten(
+                ladeDaten(daten,
                         table,
                         lblGesamtWert,
                         lblOffenWert,
@@ -1198,16 +1146,10 @@ public class OrdinataOcrKontrolleDialog {
         Button btnAktualisieren = new Button("Aktualisieren");
         btnAktualisieren.setPrefWidth(120);
 
-        btnAktualisieren.setStyle("""
-            -fx-background-color: #dcece7;
-            -fx-border-color: #7fa99f;
-            -fx-border-radius: 4;
-            -fx-background-radius: 4;
-            -fx-padding: 7 16 7 16;
-            """);
+        
 
         btnAktualisieren.setOnAction(event ->
-                ladeDaten(
+                ladeDaten(daten,
                         table,
                         lblGesamtWert,
                         lblOffenWert,
@@ -1225,31 +1167,18 @@ public class OrdinataOcrKontrolleDialog {
         Button btnSchliessen = new Button("Schließen");
         btnSchliessen.setPrefWidth(110);
 
-        btnSchliessen.setStyle("""
-            -fx-background-color: #e6efec;
-            -fx-border-color: #9bbab2;
-            -fx-border-radius: 4;
-            -fx-background-radius: 4;
-            -fx-padding: 7 16 7 16;
-            """);
+        
 
         btnSchliessen.setOnAction(event -> stage.close());
 
-        Region untererAbstand = new Region();
-        HBox.setHgrow(untererAbstand, Priority.ALWAYS);
-
-        HBox untereLeiste = new HBox(
-                10,
-                lblStatus,
-                untererAbstand,
-                btnEintragAnlegen,
-                btnEintragBearbeiten,
-                btnEintragLoeschen,
-                btnAktualisieren,
-                btnSchliessen
-        );
-
-        untereLeiste.setAlignment(Pos.CENTER_LEFT);
+        Dialogbausteine.aktion(btnFilterZuruecksetzen, Symbole.Linie.FILTER, false);
+        Dialogbausteine.aktion(btnEintragAnlegen, Symbole.Linie.PLUS, false);
+        Dialogbausteine.aktion(btnEintragBearbeiten, Symbole.Linie.PENCIL, true);
+        Dialogbausteine.aktion(btnEintragLoeschen, Symbole.Linie.TRASH_2, false);
+        Dialogbausteine.aktion(btnAktualisieren, Symbole.Linie.REFRESH_CW, false);
+        Dialogbausteine.aktion(btnSchliessen, Symbole.Linie.X, false);
+        var untereLeiste = Dialogbausteine.aktionsleiste(lblStatus, btnEintragAnlegen, btnEintragLoeschen,
+                btnAktualisieren, btnSchliessen, btnEintragBearbeiten);
 
         VBox.setVgrow(table, Priority.ALWAYS);
 
@@ -1263,37 +1192,9 @@ public class OrdinataOcrKontrolleDialog {
 
         root.setPadding(new Insets(22));
 
-        root.setStyle("""
-            -fx-background-color: #f3f0e8;
-            -fx-border-color: #89afa5;
-            -fx-border-width: 1;
-            """);
-
-        root.setEffect(
-                new DropShadow(
-                        18,
-                        0,
-                        0,
-                        Color.rgb(0, 0, 0, 0.22)
-                )
-        );
+        root.getStyleClass().add("ord-fachfenster");
 
         Scene scene = new Scene(root, 1550, 850);
-
-        var cssUrl =
-                OrdinataOcrKontrolleDialog.class.getResource(
-                        "/css/ordinata-ocr-kontrollliste.css"
-                );
-
-        if (cssUrl != null) {
-            scene.getStylesheets().add(
-                    cssUrl.toExternalForm()
-            );
-        } else {
-            System.err.println(
-                    "CSS-Datei für die OCR-Bestandsliste wurde nicht gefunden."
-            );
-        }
 
         scene.setOnKeyPressed(event -> {
             if (event.getCode() == KeyCode.ESCAPE) {
@@ -1302,67 +1203,10 @@ public class OrdinataOcrKontrolleDialog {
             }
         });
 
-        stage.setMinWidth(1250);
-        stage.setMinHeight(700);
         stage.setScene(scene);
+        Fensterregeln.platziereStartfenster(stage, 1550, 850, 1200, 640);
 
-        stage.sizeToScene();
-
-        // FIX: feste Scene-Breite/-Höhe statt stage.getWidth()/getHeight() verwenden,
-// da diese vor dem ersten show() noch nicht zuverlässig gesetzt sind.
-        double fensterBreite = 1550;
-        double fensterHoehe = 850;
-
-        Rectangle2D sichtbarerBereich;
-
-        if (ownerStage != null) {
-
-            sichtbarerBereich =
-                    Screen.getScreensForRectangle(
-                                    ownerStage.getX(),
-                                    ownerStage.getY(),
-                                    ownerStage.getWidth(),
-                                    ownerStage.getHeight()
-                            )
-                            .stream()
-                            .findFirst()
-                            .orElse(Screen.getPrimary())
-                            .getVisualBounds();
-
-        } else {
-
-            sichtbarerBereich =
-                    Screen.getPrimary().getVisualBounds();
-        }
-
-        double zielX =
-                sichtbarerBereich.getMinX()
-                        + (sichtbarerBereich.getWidth() - fensterBreite) / 2;
-
-        double zielY =
-                sichtbarerBereich.getMinY()
-                        + (sichtbarerBereich.getHeight() - fensterHoehe) / 2;
-
-        zielX = Math.max(
-                sichtbarerBereich.getMinX(),
-                Math.min(
-                        zielX,
-                        sichtbarerBereich.getMaxX() - fensterBreite
-                )
-        );
-
-        zielY = Math.max(
-                sichtbarerBereich.getMinY(),
-                Math.min(
-                        zielY,
-                        sichtbarerBereich.getMaxY() - fensterHoehe
-                )
-        );
-
-        stage.setX(zielX);
-        stage.setY(zielY);
-
-        ladeDaten(
+        ladeDaten(daten,
                 table,
                 lblGesamtWert,
                 lblOffenWert,
@@ -1379,7 +1223,13 @@ public class OrdinataOcrKontrolleDialog {
         stage.show();
     }
 
-    private static void ladeDaten(
+    private static List<OrdinataOcrKontrolle> leseBestand() throws java.sql.SQLException {
+        try (Connection verbindung = DatabaseConnection.getConnection()) {
+            return new OrdinataOcrKontrolleRepository(verbindung).findAll();
+        }
+    }
+
+    private static void ladeDaten(Bestandsdaten daten,
             TableView<OrdinataOcrKontrolle> table,
             Label lblGesamtWert,
             Label lblOffenWert,
@@ -1390,16 +1240,8 @@ public class OrdinataOcrKontrolleDialog {
             String prioritaetsCode,
             String ocrStatusCode) {
 
-        try (Connection connection =
-                     DatabaseConnection.getConnection()) {
-
-            OrdinataOcrKontrolleRepository repository =
-                    new OrdinataOcrKontrolleRepository(
-                            connection
-                    );
-
-            List<OrdinataOcrKontrolle> eintraege =
-                    repository.findAll();
+        try {
+            var eintraege = daten.laden();
 
             List<OrdinataOcrKontrolle> angezeigteEintraege =
                     eintraege.stream()
@@ -1485,14 +1327,14 @@ public class OrdinataOcrKontrolleDialog {
                         angezeigteEintraege.size()
                                 + " von "
                                 + eintraege.size()
-                                + " Kontrolllisteneinträgen angezeigt"
+                                + " Einträgen angezeigt"
                 );
 
             } else {
 
                 lblStatus.setText(
                         eintraege.size()
-                                + " Kontrolllisteneinträge geladen"
+                                + " Einträge geladen"
                 );
             }
 
@@ -1518,7 +1360,7 @@ public class OrdinataOcrKontrolleDialog {
         }
     }
 
-    private static void ladeGebietsFilter(
+    private static void ladeGebietsFilter(Bestandsdaten daten,
             ComboBox<Auswahlwert> cmbGebietsFilter) {
 
         cmbGebietsFilter.getItems().clear();
@@ -1527,15 +1369,8 @@ public class OrdinataOcrKontrolleDialog {
                 new Auswahlwert(null, "Alle Gebiete")
         );
 
-        try (Connection connection =
-                     DatabaseConnection.getConnection()) {
-
-            OrdinataOcrKontrolleRepository repository =
-                    new OrdinataOcrKontrolleRepository(
-                            connection
-                    );
-
-            repository.findAll()
+        try {
+            daten.laden()
                     .stream()
                     .map(
                             OrdinataOcrKontrolle::getGebietBezeichnung
@@ -1574,10 +1409,7 @@ public class OrdinataOcrKontrolleDialog {
 
         Label titelLabel = new Label(titel);
 
-        titelLabel.setStyle("""
-            -fx-font-size: 11px;
-            -fx-text-fill: #60716c;
-            """);
+        titelLabel.getStyleClass().add("ord-fachhinweis");
 
         VBox karte = new VBox(
                 3,
@@ -1591,12 +1423,7 @@ public class OrdinataOcrKontrolleDialog {
                 new Insets(9, 13, 9, 13)
         );
 
-        karte.setStyle("""
-            -fx-background-color: #e2efeb;
-            -fx-border-color: #a9c5bd;
-            -fx-border-radius: 5;
-            -fx-background-radius: 5;
-            """);
+        karte.getStyleClass().add("ord-bestandskennzahl");
 
         return karte;
     }
@@ -1606,11 +1433,7 @@ public class OrdinataOcrKontrolleDialog {
 
         Label label = new Label(wert);
 
-        label.setStyle("""
-            -fx-font-size: 19px;
-            -fx-font-weight: bold;
-            -fx-text-fill: #315f57;
-            """);
+        label.getStyleClass().add("ord-bestandskennzahl-wert");
 
         return label;
     }

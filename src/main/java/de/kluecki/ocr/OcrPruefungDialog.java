@@ -1,5 +1,10 @@
 package de.kluecki.ocr;
 
+import de.kluecki.db.UI.gestaltung.Datensatznavigation;
+import de.kluecki.db.UI.gestaltung.Dialogbausteine;
+import de.kluecki.db.UI.gestaltung.Fensterregeln;
+import de.kluecki.db.UI.gestaltung.Symbole;
+
 import de.kluecki.db.model.OcrPruefungEintrag;
 import de.kluecki.db.repository.OcrPruefungRepository;
 import javafx.beans.property.SimpleIntegerProperty;
@@ -46,11 +51,7 @@ public final class OcrPruefungDialog {
                         : "BandID " + bandID
         );
 
-        lblBand.setStyle("""
-                -fx-font-size: 15px;
-                -fx-font-weight: bold;
-                -fx-text-fill: #263b2f;
-                """);
+        lblBand.getStyleClass().add("ord-feldtitel");
 
         Label lblErgebnis = new Label("Prüfung wurde noch nicht gestartet.");
 
@@ -87,16 +88,9 @@ public final class OcrPruefungDialog {
                 new Label("Keine Prüfergebnisse vorhanden")
         );
 
-        table.setColumnResizePolicy(
-                TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN
-        );
+        Dialogbausteine.tabelle(table);
 
-        table.setStyle("""
-            -fx-table-cell-border-color: #d8d2c6;
-            -fx-table-header-border-color: #b8b2a8;
-            -fx-focus-color: transparent;
-            -fx-faint-focus-color: transparent;
-            """);
+        
 
         TableColumn<OcrPruefungEintrag, Number> colBildIndex =
                 new TableColumn<>("Bildindex");
@@ -254,51 +248,14 @@ public final class OcrPruefungDialog {
             }
 
             private void aktualisiereZeilenStil() {
-
+                getStyleClass().removeAll("ord-pruefung-warnung", "ord-pruefung-zuordnung");
                 OcrPruefungEintrag item = getItem();
-
-                if (item == null || isEmpty()) {
-                    setStyle("");
-                    return;
-                }
-
-                if (isSelected()) {
-                    setStyle("""
-                    -fx-background-color: #b7d8cb;
-                    -fx-text-fill: #1f2f27;
-                    -fx-border-color: transparent transparent #8faf9f transparent;
-                    -fx-border-width: 0 0 1 0;
-                    """);
-                    return;
-                }
-
-                String status = item.getOcrStatus() == null ? "" : item.getOcrStatus();
-                // ORD-DATA-01b.1: abweichende oder mehrdeutige Zuordnung hat Vorrang in der Hervorhebung
-                boolean zuordnungAuffaellig = status.contains("abweichend") || status.contains("mehrdeutig");
-                if (!zuordnungAuffaellig && "Kein OCR-Datensatz".equals(status)) {
-                    setStyle("""
-                    -fx-background-color: #f6dfbd;
-                    -fx-text-fill: #5a3b12;
-                    -fx-border-color: transparent transparent #d8c39f transparent;
-                    -fx-border-width: 0 0 1 0;
-                    """);
-                } else if (!zuordnungAuffaellig && "OCR leer".equals(status)) {
-                    setStyle("""
-                    -fx-background-color: #f3ebc8;
-                    -fx-text-fill: #514817;
-                    -fx-border-color: transparent transparent #d6cfa8 transparent;
-                    -fx-border-width: 0 0 1 0;
-                    """);
-                } else if (zuordnungAuffaellig) {
-                    // ORD-DATA-01b: abweichende oder mehrdeutige Seitenzuordnung (fachlich zu klaeren)
-                    setStyle("""
-                    -fx-background-color: #f2cfcf;
-                    -fx-text-fill: #5a1f1f;
-                    -fx-border-color: transparent transparent #d8a9a9 transparent;
-                    -fx-border-width: 0 0 1 0;
-                    """);
-                } else {
-                    setStyle("");
+                if (item == null || isEmpty()) return;
+                String status = java.util.Objects.toString(item.getOcrStatus(), "");
+                if (status.contains("abweichend") || status.contains("mehrdeutig")) {
+                    getStyleClass().add("ord-pruefung-zuordnung");
+                } else if ("Kein OCR-Datensatz".equals(status) || "OCR leer".equals(status)) {
+                    getStyleClass().add("ord-pruefung-warnung");
                 }
             }
         });
@@ -413,102 +370,93 @@ public final class OcrPruefungDialog {
                 return;
             }
 
-            OcrPruefungEintrag eintrag =
-                    table.getSelectionModel().getSelectedItem();
+            var auswahl = table.getSelectionModel().getSelectedItem();
+            if (auswahl == null) return;
+            Datensatznavigation.Dialogwechsel.oeffne(auswahl, table::getItems,
+                    table.getSelectionModel()::select, (eintrag, wechsel) -> {
+                if (!freigabe.getAsBoolean()) return;
+                // ORD-DATA-01b.13: der Entscheidungsdialog unterbricht den Ablauf; die gemeinsame Freigabe wird danach
+                // unmittelbar vor dem Speichern erneut geprueft.
+                Optional<OcrPruefentscheidungDialog.Ergebnis> ergebnis =
+                        OcrFreigabeAblauf.freigegebenNach(() ->
+                                OcrPruefentscheidungDialog.showAndWait(
+                                        stage,
+                                        eintrag.getDateiname(),
+                                        eintrag.getOcrStatus(),
+                                        eintrag.getEntscheidungsart(),
+                                        eintrag.getPruefBemerkung(),
+                                        eintrag.getGepruefteQuelle(),
+                                        eintrag.getIstErledigt(),
+                                        wechsel::binde
+                                ), freigabe);
 
-            if (eintrag == null) {
-                return;
-            }
+                if (ergebnis.isEmpty()) {
+                    return;
+                }
 
-            // ORD-DATA-01b.13: der Entscheidungsdialog unterbricht den Ablauf; die gemeinsame Freigabe wird danach
-            // unmittelbar vor dem Speichern erneut geprueft.
-            Optional<OcrPruefentscheidungDialog.Ergebnis> ergebnis =
-                    OcrFreigabeAblauf.freigegebenNach(() ->
-                            OcrPruefentscheidungDialog.showAndWait(
-                                    stage,
-                                    eintrag.getDateiname(),
-                                    eintrag.getOcrStatus(),
-                                    eintrag.getEntscheidungsart(),
-                                    eintrag.getPruefBemerkung(),
-                                    eintrag.getGepruefteQuelle(),
-                                    eintrag.getIstErledigt()
-                            ), freigabe);
+                OcrPruefentscheidungDialog.Ergebnis entscheidung =
+                        ergebnis.get();
 
-            if (ergebnis.isEmpty()) {
-                return;
-            }
+                try {
+                    OcrPruefentscheidungRepository repository =
+                            new OcrPruefentscheidungRepository();
 
-            OcrPruefentscheidungDialog.Ergebnis entscheidung =
-                    ergebnis.get();
+                    repository.speichernOderAktualisieren(
+                            eintrag.getBandID(),
+                            eintrag.getMappingID(),
+                            entscheidung.entscheidungsart(),
+                            entscheidung.bemerkung(),
+                            entscheidung.gepruefteQuelle(),
+                            entscheidung.istErledigt()
+                    );
 
-            try {
-                OcrPruefentscheidungRepository repository =
-                        new OcrPruefentscheidungRepository();
+                    Alert alert = new Alert(
+                            Alert.AlertType.INFORMATION
+                    );
 
-                repository.speichernOderAktualisieren(
-                        eintrag.getBandID(),
-                        eintrag.getMappingID(),
-                        entscheidung.entscheidungsart(),
-                        entscheidung.bemerkung(),
-                        entscheidung.gepruefteQuelle(),
-                        entscheidung.istErledigt()
-                );
+                    alert.initOwner(stage);
+                    alert.setTitle("OCR-Prüfentscheidung");
+                    alert.setHeaderText(
+                            "Die Prüfentscheidung wurde gespeichert."
+                    );
 
-                Alert alert = new Alert(
-                        Alert.AlertType.INFORMATION
-                );
+                    alert.setContentText(
+                            eintrag.getDateiname()
+                    );
 
-                alert.initOwner(stage);
-                alert.setTitle("OCR-Prüfentscheidung");
-                alert.setHeaderText(
-                        "Die Prüfentscheidung wurde gespeichert."
-                );
+                    alert.showAndWait();
+                    pruefungLaden.run();
 
-                alert.setContentText(
-                        eintrag.getDateiname()
-                );
+                } catch (Exception ex) {
+                    ex.printStackTrace();
 
-                alert.showAndWait();
-                pruefungLaden.run();
+                    Alert alert = new Alert(
+                            Alert.AlertType.ERROR
+                    );
 
-            } catch (Exception ex) {
-                ex.printStackTrace();
+                    alert.initOwner(stage);
+                    alert.setTitle("OCR-Prüfentscheidung");
+                    alert.setHeaderText(
+                            "Die Prüfentscheidung konnte nicht gespeichert werden."
+                    );
 
-                Alert alert = new Alert(
-                        Alert.AlertType.ERROR
-                );
+                    alert.setContentText(
+                            ex.getMessage() != null
+                                    ? ex.getMessage()
+                                    : "Unbekannter Fehler"
+                    );
 
-                alert.initOwner(stage);
-                alert.setTitle("OCR-Prüfentscheidung");
-                alert.setHeaderText(
-                        "Die Prüfentscheidung konnte nicht gespeichert werden."
-                );
-
-                alert.setContentText(
-                        ex.getMessage() != null
-                                ? ex.getMessage()
-                                : "Unbekannter Fehler"
-                );
-
-                alert.showAndWait();
-            }
+                    alert.showAndWait();
+                }
+            });
         });
 
         btnSchliessen.setOnAction(e -> stage.close());
 
-        Region spacer = new Region();
-        HBox.setHgrow(spacer, Priority.ALWAYS);
-
-        HBox buttonLeiste = new HBox(
-                10,
-                btnPruefen,
-                btnEntscheidung,
-                lblErgebnis,
-                spacer,
-                btnSchliessen
-        );
-
-        buttonLeiste.setAlignment(Pos.CENTER_LEFT);
+        Dialogbausteine.aktion(btnPruefen, Symbole.Linie.REFRESH_CW, false);
+        Dialogbausteine.aktion(btnEntscheidung, Symbole.Linie.PENCIL, true);
+        Dialogbausteine.aktion(btnSchliessen, Symbole.Linie.X, false);
+        var buttonLeiste = Dialogbausteine.aktionsleiste(lblErgebnis, btnPruefen, btnSchliessen, btnEntscheidung);
 
         HBox ansichtLeiste = new HBox(
                 8,
@@ -539,13 +487,12 @@ public final class OcrPruefungDialog {
                 new Insets(10, 0, 0, 0)
         );
 
-        root.setStyle("""
-                -fx-background-color: #f7f6ef;
-                """);
+        root.getStyleClass().add("ord-fachfenster");
 
         Scene scene = new Scene(root, 950, 620);
 
         stage.setScene(scene);
+        Fensterregeln.platziereStartfenster(stage, 950, 620, 740, 460);
         stage.show();
 
         Platform.runLater(

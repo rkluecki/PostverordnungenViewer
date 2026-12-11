@@ -112,8 +112,8 @@ class ArbeitsplatzFxTest {
                 Scene szene = new Scene(root, 520, 200);
                 szene.getStylesheets().add(getClass().getResource("/css/ordinata.css").toExternalForm());
                 haupt.setScene(szene);
+                WindowsTitelleiste.installiere();
                 haupt.show();
-                WindowsTitelleiste.installiere(haupt, leiste, label);
 
                 steuerung.wechsle(ExplorerFenster.Modus.FENSTER);
                 var fenster = (javafx.stage.Stage) explorer.getScene().getWindow();

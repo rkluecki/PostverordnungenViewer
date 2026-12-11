@@ -814,3 +814,46 @@
     -fx-background-color: -ord-creme;
     -fx-padding: 14;
 }
+
+.ord-fachfenster {
+    -fx-background-color: -ord-creme;
+    -fx-padding: 12;
+}
+
+.ord-fachhinweis {
+    -fx-text-fill: -ord-text-gedaempft;
+}
+
+.ord-bestandskennzahl, .ord-statuskennzeichen {
+    -fx-background-color: -ord-elfenbein;
+    -fx-background-radius: 5;
+    -fx-border-color: -ord-creme-dunkel;
+    -fx-border-radius: 5;
+}
+
+.ord-statuskennzeichen {
+    -fx-padding: 2 6;
+}
+
+.ord-bestandskennzahl-wert {
+    -fx-font-size: 19px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -ord-dunkelgruen;
+}
+
+.table-row-cell.ord-pruefung-warnung:filled:!selected {
+    -fx-background: -ord-warnung-hell;
+    -fx-background-color: -ord-warnung-hell;
+}
+
+.table-row-cell.ord-pruefung-zuordnung:filled:!selected {
+    -fx-background: -ord-fehler-hell;
+    -fx-background-color: -ord-fehler-hell;
+}
+
+.ord-formularabschnitt {
+    -fx-font-weight: bold;
+    -fx-text-fill: -ord-dunkelgruen;
+    -fx-background-color: -ord-creme-dunkel;
+    -fx-padding: 7 9;
+}

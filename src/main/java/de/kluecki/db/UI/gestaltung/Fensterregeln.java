@@ -3,6 +3,7 @@ package de.kluecki.db.UI.gestaltung;
 import javafx.geometry.Rectangle2D;
 import javafx.stage.Screen;
 import javafx.stage.Stage;
+import javafx.stage.Window;
 
 import java.util.List;
 
@@ -13,6 +14,37 @@ import java.util.List;
  * Speicherung von Fensterlagen (ENT-R02-09: eigenes spaeteres Paket).
  */
 public final class Fensterregeln {
+
+    static Rectangle2D arbeitsflaeche(Window besitzer) {
+        var standard = Screen.getPrimary().getVisualBounds();
+        if (besitzer == null || !besitzer.isShowing()) return standard;
+        var lage = new Rectangle2D(besitzer.getX(), besitzer.getY(), besitzer.getWidth(), besitzer.getHeight());
+        var flaechen = Screen.getScreens().stream().map(Screen::getVisualBounds).toList();
+        return arbeitsbereichFuer(lage, null, flaechen, standard);
+    }
+
+    static void begrenzeAufArbeitsflaeche(Window fenster, Rectangle2D flaeche) {
+        var ort = new Rectangle2D(fenster.getX(), fenster.getY(), fenster.getWidth(), fenster.getHeight());
+        var ziel = inArbeitsbereich(ort, flaeche);
+        fenster.setWidth(ziel.getWidth());
+        fenster.setHeight(ziel.getHeight());
+        fenster.setX(ziel.getMinX());
+        fenster.setY(ziel.getMinY());
+    }
+
+    /** Positioniert ein Fenster ohne gespeicherte Lage auf dem Monitor seines Besitzers. */
+    public static void platziereStartfenster(Stage stage, double breite, double hoehe,
+                                          double mindestbreite, double mindesthoehe) {
+        var flaeche = arbeitsflaeche(stage.getOwner());
+        var groesse = begrenzteGroesse(breite, hoehe, flaeche);
+        var minimum = zulaessigeMindestgroesse(mindestbreite, mindesthoehe);
+        stage.setMinWidth(Math.min(minimum[0], groesse[0]));
+        stage.setMinHeight(Math.min(minimum[1], groesse[1]));
+        stage.setWidth(groesse[0]);
+        stage.setHeight(groesse[1]);
+        stage.setX(flaeche.getMinX() + (flaeche.getWidth() - groesse[0]) / 2);
+        stage.setY(flaeche.getMinY() + (flaeche.getHeight() - groesse[1]) / 2);
+    }
 
     /** Hoechstzulaessige Mindestgroesse eines Fensters (1920 × 1080 bei 150 %). */
     public static final double MINDESTBREITE_GRENZE = 1200;

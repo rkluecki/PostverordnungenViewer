@@ -1,5 +1,7 @@
 package de.kluecki.ocr;
 
+import de.kluecki.db.UI.gestaltung.Dialogbausteine;
+
 import javafx.geometry.Insets;
 import javafx.scene.control.*;
 import javafx.scene.layout.GridPane;
@@ -27,7 +29,8 @@ public final class OcrPruefentscheidungDialog {
             String vorhandeneEntscheidungsart,
             String vorhandeneBemerkung,
             String vorhandeneQuelle,
-            Boolean vorhandenesIstErledigt
+            Boolean vorhandenesIstErledigt,
+            java.util.function.BiConsumer<Dialog<?>, GridPane> navigation
     ) {
         Dialog<Ergebnis> dialog = new Dialog<>();
 
@@ -183,8 +186,12 @@ public final class OcrPruefentscheidungDialog {
                 true
         );
 
-        dialog.getDialogPane().setContent(grid);
-        dialog.getDialogPane().setPrefWidth(610);
+        var beschriftung = new javafx.scene.layout.ColumnConstraints(125);
+        var eingabe = new javafx.scene.layout.ColumnConstraints();
+        eingabe.setHgrow(javafx.scene.layout.Priority.ALWAYS);
+        grid.getColumnConstraints().setAll(beschriftung, eingabe);
+        Dialogbausteine.formular(dialog, grid, 610, 380, btnSpeichern, ButtonType.CANCEL);
+        navigation.accept(dialog, grid);
 
         dialog.setResultConverter(buttonType -> {
 

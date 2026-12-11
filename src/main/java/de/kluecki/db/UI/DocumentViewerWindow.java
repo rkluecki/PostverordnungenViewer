@@ -1,5 +1,7 @@
 package de.kluecki.db.UI;
 
+import de.kluecki.db.UI.gestaltung.Fensterregeln;
+
 import javafx.geometry.Pos;
 import javafx.scene.Group;
 import javafx.scene.Scene;
@@ -323,8 +325,7 @@ public class DocumentViewerWindow {
 
         Scene scene = new Scene(root, 1400, 950);
         stage.setScene(scene);
-        stage.setMinWidth(1000);
-        stage.setMinHeight(700);
+        Fensterregeln.platziereStartfenster(stage, 1400, 950, 1000, 640);
 
         stage.show();
         updateImageView.run();

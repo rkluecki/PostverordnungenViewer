@@ -1093,7 +1093,7 @@ final class Recherchearbeitsplatz implements AutoCloseable {
         inhalt.getStyleClass().add("ord-suchhilfe");
         VBox.setVgrow(text, Priority.ALWAYS);
         dialog.setScene(new Scene(inhalt, 760, 680));
-        Fensterregeln.begrenzeAufBildschirm(dialog);
+        Fensterregeln.platziereStartfenster(dialog, 760, 680, 480, 360);
         dialog.show();
     }
 

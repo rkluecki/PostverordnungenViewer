@@ -1,7 +1,7 @@
 <#
   ORD-REST-05 - Ordinata als eigenstaendigen Programmordner bereitstellen.
 
-  Quelle:  target\Postverordnungen-1.0-SNAPSHOT.jar (vorher: mvnw.cmd -B -o clean package)
+  Quelle:  target\Postverordnungen-<Version>.jar (Produktivbuild: mvnw.cmd -B -o -Pgesamtfreigabe package)
            und genau die im JAR-Manifest (Class-Path) genannten Laufzeitbibliotheken aus dem
            lokalen Maven-Repository. Kein Internet, keine Installation, keine Aenderung an Java,
            Datenbank, Konfiguration oder Zugangsdaten.
@@ -25,7 +25,8 @@ $ErrorActionPreference = 'Stop'
 
 $appDir = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $Ziel = [IO.Path]::GetFullPath($Ziel)
-$jar = Join-Path $appDir 'target\Postverordnungen-1.0-SNAPSHOT.jar'
+[xml]$pom = [IO.File]::ReadAllText((Join-Path $appDir 'pom.xml'))
+$jar = Join-Path $appDir "target\$($pom.project.artifactId)-$($pom.project.version).jar"
 if (-not (Test-Path -LiteralPath $jar)) {
     throw "Das Programm-JAR fehlt: $jar`nBitte zuerst im Ordner $appDir ausfuehren: mvnw.cmd -B -o clean package"
 }

@@ -1,5 +1,8 @@
 package de.kluecki.db.UI;
 
+import de.kluecki.db.UI.gestaltung.Datensatznavigation;
+import de.kluecki.db.UI.gestaltung.Dialogbausteine;
+
 import de.kluecki.db.DatabaseConnection;
 import de.kluecki.db.model.OrdinataOcrKontrolle;
 import de.kluecki.db.repository.OrdinataOcrKontrolleRepository;
@@ -21,12 +24,11 @@ public class OrdinataOcrKontrolleBearbeitenDialog {
     }
 
     public static boolean zeigeZumAnlegen(Stage ownerStage) {
-        return zeigeDialog(ownerStage, null);
+        return zeigeDialog(ownerStage, null, null);
     }
 
-    public static boolean zeigeZumBearbeiten(
-            Stage ownerStage,
-            OrdinataOcrKontrolle vorhandenerEintrag) {
+    public static boolean zeigeZumBearbeiten(Stage ownerStage, OrdinataOcrKontrolle vorhandenerEintrag,
+            Datensatznavigation.Dialogwechsel<OrdinataOcrKontrolle> wechsel) {
 
         if (vorhandenerEintrag == null) {
             throw new IllegalArgumentException(
@@ -34,15 +36,11 @@ public class OrdinataOcrKontrolleBearbeitenDialog {
             );
         }
 
-        return zeigeDialog(
-                ownerStage,
-                vorhandenerEintrag
-        );
+        return zeigeDialog(ownerStage, vorhandenerEintrag, wechsel);
     }
 
-    private static boolean zeigeDialog(
-            Stage ownerStage,
-            OrdinataOcrKontrolle vorhandenerEintrag) {
+    private static boolean zeigeDialog(Stage ownerStage, OrdinataOcrKontrolle vorhandenerEintrag,
+            Datensatznavigation.Dialogwechsel<OrdinataOcrKontrolle> wechsel) {
 
         boolean istBearbeiten =
                 vorhandenerEintrag != null;
@@ -503,18 +501,8 @@ public class OrdinataOcrKontrolleBearbeitenDialog {
         grid.add(new Label("Abschluss:"), 0, zeile);
         grid.add(chkIstErledigt, 1, zeile);
 
-        ScrollPane scrollPane = new ScrollPane(grid);
-
-        scrollPane.setFitToWidth(true);
-        scrollPane.setPannable(false);
-
-        scrollPane.setPrefViewportWidth(690);
-        scrollPane.setPrefViewportHeight(650);
-
-        dialog.getDialogPane().setContent(scrollPane);
-
-        dialog.getDialogPane().setPrefWidth(750);
-        dialog.getDialogPane().setPrefHeight(760);
+        Dialogbausteine.formular(dialog, grid, 750, 625, speichernButtonType, abbrechenButtonType);
+        if (wechsel != null) wechsel.binde(dialog, grid);
 
         Button btnSpeichern =
                 (Button) dialog.getDialogPane()
@@ -879,15 +867,7 @@ public class OrdinataOcrKontrolleBearbeitenDialog {
 
         label.setMaxWidth(Double.MAX_VALUE);
 
-        label.setStyle("""
-            -fx-font-size: 14px;
-            -fx-font-weight: bold;
-            -fx-text-fill: #315f57;
-            -fx-background-color: #e2efeb;
-            -fx-border-color: #a9c5bd;
-            -fx-border-width: 0 0 1 0;
-            -fx-padding: 7 9 7 9;
-            """);
+        label.getStyleClass().add("ord-formularabschnitt");
 
         GridPane.setHgrow(label, Priority.ALWAYS);
 

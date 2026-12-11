@@ -36,6 +36,8 @@ import de.kluecki.db.UI.InhaltseinheitenWindow;
 import de.kluecki.db.UI.OrdinataOcrKontrolleDialog;
 import de.kluecki.db.UI.SchreibfehlerAnzeige;
 import de.kluecki.db.UI.SpeicherAusgang;
+import de.kluecki.db.UI.gestaltung.Datensatznavigation;
+import de.kluecki.db.UI.gestaltung.Dialogbausteine;
 import de.kluecki.db.UI.gestaltung.Fensterregeln;
 import de.kluecki.db.UI.gestaltung.Gestaltung;
 import de.kluecki.db.UI.gestaltung.Listenzustand;
@@ -234,6 +236,7 @@ public class PostverordnungenApp extends Application {
     public void start(Stage stage) {
         // ORD-R03: zentrales Stylesheet fuer alle Fenster und Dialoge (vor dem ersten Fenster)
         Gestaltung.installiere();
+        WindowsTitelleiste.installiere();
         installiereFehlerbehandlung();
         installiereLesefehlerAnzeige();
 
@@ -497,7 +500,6 @@ public class PostverordnungenApp extends Application {
         });
 
         stage.show();
-        WindowsTitelleiste.installiere(stage, statusleiste, statusLabel);
         fensterzustand.ifPresent(zustand -> Platform.runLater(() -> explorerFenster.wechsle(zustand.explorer())));
 
         List<String> sicherheitsWarnungen = SicherheitsKontext.aktuell().warnungen();
@@ -1390,7 +1392,7 @@ public class PostverordnungenApp extends Application {
         grid.add(new Label("Band/Jahr:"), 0, 1);
         grid.add(cmbBand, 1, 1);
 
-        dialog.getDialogPane().setContent(grid);
+        Dialogbausteine.formular(dialog, grid, 650, 310, loeschenButtonType, abbrechenButtonType);
 
         Button btnLoeschen =
                 (Button) dialog.getDialogPane().lookupButton(loeschenButtonType);
@@ -1568,7 +1570,7 @@ public class PostverordnungenApp extends Application {
         grid.add(new Label("Gebiet:"), 0, 0);
         grid.add(cmbGebiet, 1, 0);
 
-        dialog.getDialogPane().setContent(grid);
+        Dialogbausteine.formular(dialog, grid, 570, 210, loeschenButtonType, abbrechenButtonType);
 
         Button btnLoeschen =
                 (Button) dialog.getDialogPane().lookupButton(loeschenButtonType);
@@ -1681,7 +1683,7 @@ public class PostverordnungenApp extends Application {
         grid.add(new Label("Neuer Name:"), 0, 1);
         grid.add(txtNeuerName, 1, 1);
 
-        dialog.getDialogPane().setContent(grid);
+        Dialogbausteine.formular(dialog, grid, 520, 135, speichernButtonType, abbrechenButtonType);
 
         Button btnSpeichern =
                 (Button) dialog.getDialogPane().lookupButton(speichernButtonType);
@@ -1766,7 +1768,7 @@ public class PostverordnungenApp extends Application {
         grid.add(new Label("Gebiet:"), 0, 0);
         grid.add(txtGebiet, 1, 0);
 
-        dialog.getDialogPane().setContent(grid);
+        Dialogbausteine.formular(dialog, grid, 480, 100, speichernButtonType, abbrechenButtonType);
 
         Button btnSpeichern =
                 (Button) dialog.getDialogPane().lookupButton(speichernButtonType);
@@ -2093,7 +2095,7 @@ public class PostverordnungenApp extends Application {
             HeftEintrag heftEintrag = tblHeftEintraege.getSelectionModel().getSelectedItem();
 
             if (heftEintrag == null) {
-                showAlert("Hinweis", "Bitte zuerst einen HeftEintrag auswählen.");
+                showAlert("Hinweis", "Bitte zuerst einen Hefteintrag auswählen.");
                 return;
             }
 
@@ -3877,7 +3879,7 @@ public class PostverordnungenApp extends Application {
                 tblHeftEintraege.getSelectionModel().getSelectedItem();
 
         if (selected == null) {
-            showAlert("Hinweis", "Bitte zuerst einen HeftEintrag auswählen.");
+            showAlert("Hinweis", "Bitte zuerst einen Hefteintrag auswählen.");
             return;
         }
 
@@ -3985,7 +3987,7 @@ public class PostverordnungenApp extends Application {
                 tblHeftEintraege.getSelectionModel().getSelectedItem();
 
         if (selected == null) {
-            showAlert("Hinweis", "Bitte zuerst einen HeftEintrag auswählen.");
+            showAlert("Hinweis", "Bitte zuerst einen Hefteintrag auswählen.");
             return;
         }
 
@@ -4539,8 +4541,6 @@ public class PostverordnungenApp extends Application {
                 )
         );
 
-        setzeSchwarzeTabellenZellen(colIndex);
-        setzeSchwarzeTabellenZellen(colDateiname);
 
         TableColumn<SeitenMapping, String> colLogisch = new TableColumn<>("Logische Seite");
 
@@ -4572,7 +4572,6 @@ public class PostverordnungenApp extends Application {
         );
 
         // ORD-DATA-01d.2 (E-D1): LogischeSeite ist reine Positionskopie (= BildIndex) und nicht frei bearbeitbar.
-        setzeSchwarzeTabellenZellen(colLogisch);
         colLogisch.setEditable(false);
 
         table.getColumns().addAll(colIndex, colDateiname, colLogisch);
@@ -4582,6 +4581,7 @@ public class PostverordnungenApp extends Application {
         colLogisch.setPrefWidth(140);
 
         table.setPlaceholder(new Label("Noch keine Daten geladen"));
+        Dialogbausteine.tabelle(table);
         table.setPrefHeight(400);
         table.setPrefWidth(500);
         table.setMaxWidth(500);
@@ -4758,25 +4758,6 @@ public class PostverordnungenApp extends Application {
 
         btnMappingBereinigen.setOnAction(e -> {
 
-            Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
-            confirm.setTitle("Mapping bereinigen");
-            confirm.setHeaderText("Mapping wirklich bereinigen?");
-            confirm.setContentText(
-                    "Dabei werden:\n" +
-                            "- verwaiste Einträge gelöscht\n" +
-                            "- BildIndex neu aufgebaut\n\n" +
-                            "Möchten Sie fortfahren?"
-            );
-
-            Optional<ButtonType> result = confirm.showAndWait();
-
-            if (result.isEmpty() || result.get() != ButtonType.OK) {
-                return;
-            }
-
-            zeigeInfo.accept("Bereinigung läuft ...");
-            table.refresh();
-
             // ORD-SEC-02b.1 (K3): Loeschen und Neuindizierung in einer Transaktion, Freigaben vorab geprueft
             int geloescht;
             int neuIndex;
@@ -4784,10 +4765,12 @@ public class PostverordnungenApp extends Application {
             try {
                 dateinamenAktuell = aktuelleDateinamen.get();
                 var plan = seitenMappingRepository.vorschau(bandId, dateinamenAktuell, verwaisteDateinamen, true, false);
-                if (!plan.aenderungen().isEmpty()
-                        && !zeigeBereichsplan(new Alert(Alert.AlertType.CONFIRMATION, "Bereinigung mit Neuaufbau durchführen?"), plan)) {
-                    return;
-                }
+                Alert confirm = new Alert(Alert.AlertType.CONFIRMATION,
+                        "Verwaiste Einträge löschen und Bildindex neu aufbauen?");
+                confirm.setTitle("Mapping bereinigen");
+                if (!zeigeBereichsplan(confirm, plan)) return;
+                zeigeInfo.accept("Bereinigung läuft …");
+                table.refresh();
                 if (!dateinamenAktuell.equals(aktuelleDateinamen.get())) {
                     throw new IllegalStateException("Die Bildordnerliste hat sich geändert. Bitte neu öffnen.");
                 }
@@ -4829,33 +4812,40 @@ public class PostverordnungenApp extends Application {
         Button btnSchliessen = new Button("Schließen");
         btnSchliessen.setOnAction(e -> stage.close());
 
-        Region spacer = new Region();
-        HBox.setHgrow(spacer, Priority.ALWAYS);
+        Dialogbausteine.aktion(btnBereinigen, Linie.TRASH_2, false);
+        Dialogbausteine.aktion(btnBildIndexNeuAufbauen, Linie.REFRESH_CW, false);
+        Dialogbausteine.aktion(btnMappingBereinigen, Linie.SETTINGS, true);
+        Dialogbausteine.aktion(btnSchliessen, Linie.X, false);
+        var buttonBar = Dialogbausteine.aktionsleiste(btnBereinigen, btnBildIndexNeuAufbauen,
+                btnSchliessen, btnMappingBereinigen);
 
-        HBox buttonBar = new HBox(10,
-                btnBereinigen,
-                btnBildIndexNeuAufbauen,
-                btnMappingBereinigen,
-                spacer,
-                btnSchliessen
-        );
-        buttonBar.setPadding(new Insets(0, 20, 20, 20));
-
-        VBox leftContent = new VBox(10, lblTitel, table, lblHinweis);
+        var navigation = new Datensatznavigation<>(table::getItems,
+                table.getSelectionModel()::getSelectedItem, ziel -> {
+                    table.getSelectionModel().select(ziel);
+                    table.scrollTo(ziel);
+                }, () -> true);
+        table.getSelectionModel().selectedItemProperty().addListener(o -> navigation.aktualisiere());
+        table.getItems().addListener((javafx.collections.ListChangeListener<SeitenMapping>) c ->
+                Platform.runLater(navigation::aktualisiere));
+        VBox leftContent = new VBox(10, lblTitel, table, navigation.leiste(), lblHinweis);
         leftContent.setPadding(new Insets(20));
 
         VBox rightContent = new VBox(10, lblVorschau, previewScrollPane);
         rightContent.setPadding(new Insets(20, 20, 20, 0));
 
         BorderPane root = new BorderPane();
-        HBox centerBox = new HBox(10, leftContent, rightContent);
-        HBox.setHgrow(leftContent, Priority.ALWAYS);
-        HBox.setHgrow(rightContent, Priority.NEVER);
+        var centerBox = new SplitPane(leftContent, rightContent);
+        centerBox.setDividerPositions(0.52);
+        leftContent.setMinWidth(0);
+        rightContent.setMinWidth(0);
+        VBox.setVgrow(table, Priority.ALWAYS);
+        VBox.setVgrow(previewScrollPane, Priority.ALWAYS);
         root.setCenter(centerBox);
         root.setBottom(buttonBar);
 
         Scene scene = new Scene(root, 1100, 720);
         stage.setScene(scene);
+        Fensterregeln.platziereStartfenster(stage, 1100, 720, 780, 500);
 
         if (verwaisteDateinamen.isEmpty()) {
             zeigeInfo.accept("Bereit");
@@ -4871,25 +4861,6 @@ public class PostverordnungenApp extends Application {
     public static void main(String[] args) {
         launch(args);
     }
-
-    private <T> void setzeSchwarzeTabellenZellen(TableColumn<SeitenMapping, T> column) {
-        column.setCellFactory(col -> new TableCell<>() {
-            @Override
-            protected void updateItem(T item, boolean empty) {
-                super.updateItem(item, empty);
-
-                setTextFill(javafx.scene.paint.Color.BLACK);
-
-                if (empty || item == null) {
-                    setText(null);
-                    setGraphic(null);
-                } else {
-                    setText(String.valueOf(item));
-                }
-            }
-        });
-    }
-
 
     private void updateStatusLabel(int anzahlQuellen) {
         if (statusLabel != null) {
@@ -4937,7 +4908,7 @@ public class PostverordnungenApp extends Application {
         }
 
         Dialog<ButtonType> dialog = new Dialog<>();
-        dialog.setTitle("Neuen HeftEintrag anlegen");
+        dialog.setTitle("Neuen Hefteintrag anlegen");
         dialog.setHeaderText("HeftEintrag aus markiertem Seitenbereich anlegen");
 
         ButtonType speichernButtonType = new ButtonType("Speichern", ButtonBar.ButtonData.OK_DONE);
@@ -4997,7 +4968,7 @@ public class PostverordnungenApp extends Application {
         grid.add(txtForschungsnotiz, 1, 6);
         txtForschungsnotiz.setPrefHeight(100);
 
-        dialog.getDialogPane().setContent(grid);
+        Dialogbausteine.formular(dialog, grid, 670, 470, speichernButtonType, abbrechenButtonType);
 
         // ORD-SEC-02b.1 (W9): bei Validierungs- oder Speicherfehler erneut anzeigen, Eingaben bleiben erhalten
         while (true) {
@@ -5077,13 +5048,14 @@ public class PostverordnungenApp extends Application {
         } // ORD-SEC-02b.1 (W9): Dialog bis zur erfolgreichen Speicherung bzw. zum Abbruch
     }
 
-    private void oeffneHeftEintragDialog(HeftEintrag eintrag) {
+    private void oeffneHeftEintragDialog(HeftEintrag eintrag,
+            Datensatznavigation.Dialogwechsel<HeftEintrag> wechsel) {
         if (!schreibenErlaubt(Schreibeinstieg.HEFTEINTRAG_AENDERN)) {
             return;
         }
 
         Dialog<ButtonType> dialog = new Dialog<>();
-        dialog.setTitle("HeftEintrag ändern");
+        dialog.setTitle("Hefteintrag ändern");
         dialog.setHeaderText("HeftEintrag bearbeiten");
 
         ButtonType speichernButtonType =
@@ -5164,7 +5136,8 @@ public class PostverordnungenApp extends Application {
         grid.add(new Label("Forschungsnotiz:"), 0, 6);
         grid.add(txtForschungsnotiz, 1, 6);
 
-        dialog.getDialogPane().setContent(grid);
+        Dialogbausteine.formular(dialog, grid, 670, 470, speichernButtonType, abbrechenButtonType);
+        wechsel.binde(dialog, grid);
 
         // ORD-SEC-02b.1 (W9): bei Validierungs- oder Speicherfehler erneut anzeigen, Eingaben bleiben erhalten
         while (true) {
@@ -5247,7 +5220,7 @@ public class PostverordnungenApp extends Application {
         }, () -> heftEintragRepository.update(eintrag));
 
         if (erg.fehler() != null) {
-            SchreibfehlerAnzeige.zeige(null, "HeftEintrag ändern", erg.fehler());
+            SchreibfehlerAnzeige.zeige(null, "Hefteintrag ändern", erg.fehler());
             if (erg.ausgang() == SpeicherAusgang.NICHT_GESPEICHERT) {
                 continue; // Dialog mit denselben Eingaben erneut anzeigen
             }
@@ -5288,10 +5261,10 @@ public class PostverordnungenApp extends Application {
     }
 
     private void oeffneHeftDialog() {
-        oeffneHeftDialog(null);
+        oeffneHeftDialog(null, null);
     }
 
-       private void oeffneHeftDialog(HeftEingabe eingabe) {
+    private void oeffneHeftDialog(HeftEingabe eingabe, Datensatznavigation.Dialogwechsel<Heft> wechsel) {
         if (!schreibenErlaubt(eingabe == null ? Schreibeinstieg.HEFT_ANLEGEN : Schreibeinstieg.HEFT_AENDERN)) {
             return;
         }
@@ -5318,7 +5291,7 @@ public class PostverordnungenApp extends Application {
                     markierteStartSeite + " bis " + markierteEndeSeite + ")");
         }
 
-        ButtonType btnOKType     = new ButtonType("OK", ButtonBar.ButtonData.OK_DONE);
+        ButtonType btnOKType = new ButtonType("Speichern", ButtonBar.ButtonData.OK_DONE);
         ButtonType btnCancelType = ButtonType.CANCEL;
 
         dialog.getDialogPane().getButtonTypes().addAll(btnOKType, btnCancelType);
@@ -5515,7 +5488,8 @@ public class PostverordnungenApp extends Application {
         grid.add(new Label("Seite bis:"), 0, 4);
         grid.add(txtSeiteBis, 1, 4);
 
-        dialog.getDialogPane().setContent(grid);
+        Dialogbausteine.formular(dialog, grid, 590, 330, btnOKType, btnCancelType);
+        if (wechsel != null) wechsel.binde(dialog, grid);
 
         // ResultConverter für Klick auf OK-Button
         dialog.setResultConverter(dialogBtn -> {
@@ -5727,15 +5701,10 @@ public class PostverordnungenApp extends Application {
             alert.showAndWait();
             return;
         }
-        HeftEingabe eingabe = new HeftEingabe(
-                heft.getHeftNummer(),
-                heft.getAusgabeDatum(),
-                heft.getOrt(),
-                heft.getSeiteVon(),
-                heft.getSeiteBis()
-        );
-
-        oeffneHeftDialog(eingabe);
+        Datensatznavigation.Dialogwechsel.oeffne(heft, heftListView::getItems,
+                heftListView.getSelectionModel()::select,
+                (wert, wechsel) -> oeffneHeftDialog(new HeftEingabe(wert.getHeftNummer(),
+                        wert.getAusgabeDatum(), wert.getOrt(), wert.getSeiteVon(), wert.getSeiteBis()), wechsel));
     }
 
     private void heftEintragAendern() {
@@ -5744,11 +5713,12 @@ public class PostverordnungenApp extends Application {
                 tblHeftEintraege.getSelectionModel().getSelectedItem();
 
         if (eintrag == null) {
-            showAlert("Hinweis", "Bitte zuerst einen HeftEintrag auswählen.");
+            showAlert("Hinweis", "Bitte zuerst einen Hefteintrag auswählen.");
             return;
         }
 
-        oeffneHeftEintragDialog(eintrag);
+        Datensatznavigation.Dialogwechsel.oeffne(eintrag, tblHeftEintraege::getItems,
+                tblHeftEintraege.getSelectionModel()::select, this::oeffneHeftEintragDialog);
     }
 
     private void zeigeSeitenstandLabel() {
@@ -5786,6 +5756,12 @@ public class PostverordnungenApp extends Application {
         }
 
         return false;
+    }
+
+    static void aktualisiereHauptbandauswahl(ComboBox<String> auswahl, List<String> titel) {
+        String bisher = auswahl.getValue();
+        auswahl.getItems().setAll(titel);
+        auswahl.setValue(bisher != null && titel.contains(bisher) ? bisher : null);
     }
 
     private void oeffneBandJahrDialog() {
@@ -5871,24 +5847,19 @@ public class PostverordnungenApp extends Application {
         grid.add(new Label("Unterbandtitel:"), 0, 4);
         grid.add(txtUnterbandTitel, 1, 4);
 
-        cmbGebiet.setOnAction(e -> {
-
+        Runnable aktualisiereHauptbaende = () -> {
             String gebiet = cmbGebiet.getValue();
-
-            cmbHauptband.getItems().clear();
-
-            if (gebiet != null && !gebiet.isBlank()) {
-                cmbHauptband.getItems().addAll(
-                        loadBaende(gebiet)
-                );
-            }
-        });
+            var titel = gebiet == null || gebiet.isBlank() ? List.<String>of() : loadBaende(gebiet);
+            aktualisiereHauptbandauswahl(cmbHauptband, titel);
+        };
+        cmbGebiet.setOnAction(e -> aktualisiereHauptbaende.run());
 
         cmbBandart.setOnAction(e -> {
 
             boolean istUnterband =
                     "Unterband".equals(cmbBandart.getValue());
 
+            if (istUnterband) aktualisiereHauptbaende.run();
             cmbHauptband.setDisable(!istUnterband);
             txtUnterbandTitel.setDisable(!istUnterband);
 
@@ -5900,7 +5871,7 @@ public class PostverordnungenApp extends Application {
             }
         });
 
-        dialog.getDialogPane().setContent(grid);
+        Dialogbausteine.formular(dialog, grid, 620, 310, speichernButtonType, schliessenButtonType);
 
         Button btnSpeichern =
                 (Button) dialog.getDialogPane()
@@ -6237,6 +6208,7 @@ public class PostverordnungenApp extends Application {
                         }
                         vorgang.fertig("QuelleID " + neueBandId + " und Ordner " + bandDir + " vorhanden");
 
+                        aktualisiereHauptbaende.run();
                         invalidateGebieteCache();
 
                         waehleGebietSynchron(gebiet);

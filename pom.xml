@@ -7,11 +7,13 @@
 
     <groupId>de.kluecki</groupId>
     <artifactId>Postverordnungen</artifactId>
-    <version>1.0-SNAPSHOT</version>
+    <version>0.8.0</version>
 
     <properties>
         <maven.compiler.release>21</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+
+        <ordinata.freigabe>Zwischenstand</ordinata.freigabe>
 
         <jna.version>5.17.0</jna.version>
         <junit.version>5.13.4</junit.version>
@@ -27,6 +29,12 @@
     </properties>
 
     <profiles>
+        <profile>
+            <id>gesamtfreigabe</id>
+            <properties>
+                <ordinata.freigabe>Gesamtfreigabe</ordinata.freigabe>
+            </properties>
+        </profile>
         <profile>
             <id>konfiguration-aus-umgebung</id>
             <activation>
@@ -158,7 +166,8 @@
                         </manifest>
                         <manifestEntries>
                             <Ordinata-Schema>R06</Ordinata-Schema>
-                            <Ordinata-Freigabe>Zwischenstand</Ordinata-Freigabe>
+                            <Implementation-Version>${project.version}</Implementation-Version>
+                            <Ordinata-Freigabe>${ordinata.freigabe}</Ordinata-Freigabe>
                         </manifestEntries>
                     </archive>
                 </configuration>

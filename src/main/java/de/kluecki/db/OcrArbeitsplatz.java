@@ -342,8 +342,7 @@ final class OcrArbeitsplatz implements AutoCloseable {
     }
 
     private void baueKontrollliste() {
-        kontrollliste.getStyleClass().add("ord-tabelle");
-        kontrollliste.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
+        Dialogbausteine.tabelle(kontrollliste);
         kontrollliste.getColumns().setAll(List.of(spalte("Seite", s -> Integer.toString(s.bildIndex()), 52),
                 spalte("Bearbeitungsstatus", s -> statustext(s.status()), 155),
                 spalte("Original-OCR-Qualität", s -> s.qualitaet() == null ? "–" : lesbar(s.qualitaet().name()), 110),

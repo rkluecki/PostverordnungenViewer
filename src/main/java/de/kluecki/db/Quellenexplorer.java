@@ -1,5 +1,7 @@
 package de.kluecki.db;
 
+import de.kluecki.db.UI.gestaltung.Dialogbausteine;
+
 import de.kluecki.db.UI.gestaltung.Bereich;
 import de.kluecki.db.UI.gestaltung.Stilklassen;
 import de.kluecki.db.UI.gestaltung.Symbole;
@@ -82,7 +84,7 @@ final class Quellenexplorer extends VBox {
         TableView<T> tabelle = new TableView<>();
         tabelle.setFixedCellSize(28);
         tabelle.getColumns().addAll(spalten);
-        tabelle.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
+        Dialogbausteine.tabelle(tabelle);
         for (TableColumn<T, String> spalte : spalten) {
             if ("Seiten".equals(spalte.getText()) || "Nr.".equals(spalte.getText())) {
                 kompakt(spalte, spalte.getPrefWidth());

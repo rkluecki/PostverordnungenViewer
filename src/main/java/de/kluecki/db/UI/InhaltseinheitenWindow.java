@@ -1,5 +1,10 @@
 package de.kluecki.db.UI;
 
+import de.kluecki.db.UI.gestaltung.Datensatznavigation;
+import de.kluecki.db.UI.gestaltung.Dialogbausteine;
+import de.kluecki.db.UI.gestaltung.Fensterregeln;
+import de.kluecki.db.UI.gestaltung.Symbole;
+
 import de.kluecki.db.InhaltTabellenEintrag;
 import de.kluecki.db.model.HeftEintrag;
 import de.kluecki.db.repository.InhaltseinheitRepository;
@@ -93,11 +98,11 @@ public class InhaltseinheitenWindow {
         });
 
         Stage stage = new Stage();
-        stage.setTitle("Inhalt");
+        stage.setTitle("Inhaltseinheiten");
         stage.initModality(Modality.APPLICATION_MODAL);
 
         Label lblKopf = new Label("HeftEintrag");
-        lblKopf.setStyle("-fx-font-weight: bold; -fx-font-size: 14;");
+        lblKopf.getStyleClass().add("ord-fenstertitel");
 
         Label lblBetreff = new Label(heftEintrag.getTitel());
 
@@ -114,7 +119,7 @@ public class InhaltseinheitenWindow {
         topBox.setPadding(new Insets(10));
 
         Label lblListe = new Label("Inhalt");
-        lblListe.setStyle("-fx-font-weight: bold;");
+        lblListe.getStyleClass().add("ord-feldtitel");
 
         TableView<InhaltTabellenEintrag> table = new TableView<>();
         table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY);
@@ -172,22 +177,6 @@ public class InhaltseinheitenWindow {
 
             row.setOnMouseClicked(event -> {
                 if (event.getClickCount() == 2 && !row.isEmpty()) {
-                    InhaltTabellenEintrag eintrag = row.getItem();
-
-                    txtNr.setText(eintrag.getNr() == null ? "" : eintrag.getNr());   // ORD-REST-03b: ohne Nr. = leer
-                    txtTitel.setText(eintrag.getTitel());
-
-                    txtSeiteVon.setText(String.valueOf(eintrag.getSeiteVon()));
-
-                    if (eintrag.getSeiteBis() != null) {
-                        txtSeiteBis.setText(String.valueOf(eintrag.getSeiteBis()));
-                    } else {
-                        txtSeiteBis.clear();
-                    }
-
-                    cmbTyp.setValue(eintrag.getTyp());
-                    txtBeschreibung.setText(eintrag.getBeschreibung());
-
                     txtTitel.requestFocus();
                 }
             });
@@ -195,12 +184,36 @@ public class InhaltseinheitenWindow {
             return row;
         });
 
+        Dialogbausteine.tabelle(table);
         table.setItems(daten);
 
         txtNr.setText(ermittleNaechsteNr(table));
+        java.util.function.Supplier<java.util.List<Object>> formulierterStand = () ->
+                Datensatznavigation.stand(txtNr, txtTitel, txtSeiteVon, txtSeiteBis, cmbTyp, txtBeschreibung);
+        var ausgang = new java.util.concurrent.atomic.AtomicReference<>(formulierterStand.get());
+        java.util.function.BooleanSupplier wechselErlaubt = () ->
+                ausgang.get().equals(formulierterStand.get()) || Datensatznavigation.verwerfen(stage);
+        var stelleAuswahlWiederHer = new java.util.concurrent.atomic.AtomicBoolean();
+        var navigation = new Datensatznavigation<>(table::getItems,
+                table.getSelectionModel()::getSelectedItem, ziel -> {
+                    table.getSelectionModel().select(ziel);
+                    table.scrollTo(ziel);
+                }, () -> true);
+        daten.addListener((javafx.collections.ListChangeListener<InhaltTabellenEintrag>) c ->
+                Platform.runLater(navigation::aktualisiere));
 
         table.getSelectionModel().selectedItemProperty().addListener((obs, alt, neu) -> {
-            if (neu == null) {
+            navigation.aktualisiere();
+            if (neu == null || stelleAuswahlWiederHer.get()) return;
+            if (!wechselErlaubt.getAsBoolean()) {
+                stelleAuswahlWiederHer.set(true);
+                try {
+                    if (alt == null) table.getSelectionModel().clearSelection();
+                    else table.getSelectionModel().select(alt);
+                } finally {
+                    stelleAuswahlWiederHer.set(false);
+                    navigation.aktualisiere();
+                }
                 return;
             }
 
@@ -218,6 +231,7 @@ public class InhaltseinheitenWindow {
                 txtSeiteBis.clear();
             }
 
+            ausgang.set(formulierterStand.get());
             if (onSeiteAuswaehlen != null) {
                 String seiteText = txtSeiteVon.getText().trim();
                 if (!seiteText.isEmpty()) {
@@ -231,7 +245,7 @@ public class InhaltseinheitenWindow {
         VBox.setVgrow(table, Priority.ALWAYS);
 
         Label lblBearbeitungMitte = new Label("Details");
-        lblBearbeitungMitte.setStyle("-fx-font-weight: bold;");
+        lblBearbeitungMitte.getStyleClass().add("ord-feldtitel");
 
         Label lblNr = new Label("Nr:");
         Label lblTitelFeld = new Label("Titel:");
@@ -242,7 +256,7 @@ public class InhaltseinheitenWindow {
 
         txtBeschreibung.setPrefHeight(120);
 
-        Button btnOCR = new Button("OCR Text");
+        Button btnOCR = new Button("OCR-Text");
         Button btnNeu = new Button("Neu");
         Button btnSpeichern = new Button("Speichern");
         Button btnLoeschen = new Button("Löschen");
@@ -258,7 +272,7 @@ public class InhaltseinheitenWindow {
                         de.kluecki.ordinata.security.Schreibeinstieg.INHALT_LOESCHEN));
 
         btnNeu.setOnAction(e -> {
-
+            if (!wechselErlaubt.getAsBoolean()) return;
             table.getSelectionModel().clearSelection();
 
             txtNr.setText(ermittleNaechsteNr(table));
@@ -270,6 +284,7 @@ public class InhaltseinheitenWindow {
             cmbTyp.getSelectionModel().clearSelection();
 
             txtBeschreibung.clear();
+            ausgang.set(formulierterStand.get());
 
             Platform.runLater(() -> txtTitel.requestFocus());
         });
@@ -502,6 +517,7 @@ public class InhaltseinheitenWindow {
                 }
             }
 
+            ausgang.set(formulierterStand.get());
             if (onChanged != null) {
                 onChanged.run();
             }
@@ -539,6 +555,8 @@ public class InhaltseinheitenWindow {
                 table.getSelectionModel().select(aktuellBearbeitet);
                 table.refresh();
             }
+            ausgang.set(formulierterStand.get());
+            navigation.aktualisiere();
         });
 
         btnLoeschen.setOnAction(e -> {
@@ -588,6 +606,7 @@ public class InhaltseinheitenWindow {
                     onChanged.run();
                 }
 
+                ausgang.set(formulierterStand.get());
                 daten.remove(ausgewaehlt);
                 table.getSelectionModel().clearSelection();
 
@@ -597,10 +616,15 @@ public class InhaltseinheitenWindow {
                 txtSeiteBis.clear();
                 cmbTyp.setValue(null);
                 txtBeschreibung.clear();
+                ausgang.set(formulierterStand.get());
             }
         });
 
-        HBox buttonBox = new HBox(10, btnNeu, btnSpeichern, btnLoeschen);
+        Dialogbausteine.aktion(btnNeu, Symbole.Linie.PLUS, false);
+        Dialogbausteine.aktion(btnSpeichern, Symbole.Linie.SAVE, true);
+        Dialogbausteine.aktion(btnLoeschen, Symbole.Linie.TRASH_2, false);
+        Dialogbausteine.aktion(btnOCR, Symbole.Linie.FILE_TEXT, false);
+        var buttonBox = Dialogbausteine.aktionsleiste(btnOCR, btnNeu, btnLoeschen, btnSpeichern);
 
         VBox rightBox = new VBox(
                 6,
@@ -610,15 +634,16 @@ public class InhaltseinheitenWindow {
                 lblSeiteVon, txtSeiteVon,
                 lblSeiteBis, txtSeiteBis,
                 lblTyp, cmbTyp,
-                lblBeschreibung, txtBeschreibung,
-                btnOCR,
-                buttonBox
+                lblBeschreibung, txtBeschreibung
         );
 
-        rightBox.setPadding(new Insets(10));
+        rightBox.getStyleClass().add("ord-formular");
+        var rollen = new javafx.scene.control.ScrollPane(rightBox);
+        rollen.setFitToWidth(true);
+        var bearbeitung = new BorderPane(rollen, navigation.leiste(), null, buttonBox, null);
 
         SplitPane splitPane = new SplitPane();
-        splitPane.getItems().addAll(leftBox, rightBox);
+        splitPane.getItems().addAll(leftBox, bearbeitung);
         splitPane.setDividerPositions(0.5);
 
         BorderPane root = new BorderPane();
@@ -627,13 +652,18 @@ public class InhaltseinheitenWindow {
 
         Scene scene = new Scene(root, 1100, 700);
 
+        stage.setOnCloseRequest(e -> {
+            if (!wechselErlaubt.getAsBoolean()) e.consume();
+        });
         scene.setOnKeyPressed(e -> {
             if (e.getCode() == KeyCode.ESCAPE) {
-                stage.close();
+                stage.fireEvent(new javafx.stage.WindowEvent(stage, javafx.stage.WindowEvent.WINDOW_CLOSE_REQUEST));
+                e.consume();
             }
         });
 
         stage.setScene(scene);
+        Fensterregeln.platziereStartfenster(stage, 1100, 700, 760, 500);
         stage.showAndWait();
     }
 
