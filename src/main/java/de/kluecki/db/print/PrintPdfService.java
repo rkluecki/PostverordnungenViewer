@@ -1,5 +1,14 @@
 package de.kluecki.db.print;
 
+import de.kluecki.db.UI.gestaltung.Dialogbausteine;
+import de.kluecki.db.UI.gestaltung.Meldungsdialoge;
+import de.kluecki.db.UI.gestaltung.Symbole;
+import javafx.beans.property.SimpleDoubleProperty;
+import javafx.scene.control.Button;
+import javafx.scene.control.ButtonBar;
+import javafx.scene.control.ButtonType;
+import javafx.stage.Window;
+import java.util.Optional;
 import javafx.print.PrinterJob;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
@@ -21,15 +30,13 @@ import java.io.IOException;
 import javafx.scene.control.Alert;
 import javafx.scene.control.ChoiceDialog;
 import javafx.scene.control.Label;
-import javafx.stage.Modality;
-import javafx.stage.StageStyle;
 import javafx.application.Platform;
 
 public class PrintPdfService {
 
     private static final long PDF_CACHE_BYTES = 16L * 1024 * 1024;
 
-    private final String rootPath;
+    private final Window owner;
     private final PageImageProvider pageImageProvider;
     /** ORD-REST-02: Seitendateien des angezeigten Bandes (zentrale Bildordnerauflösung) für den Bereichsdruck. */
     private final java.util.List<java.nio.file.Path> seitenDateien;
@@ -40,9 +47,18 @@ public class PrintPdfService {
 
     public PrintPdfService(String rootPath, PageImageProvider pageImageProvider,
                            java.util.List<java.nio.file.Path> seitenDateien) {
-        this.rootPath = rootPath;
+        this(rootPath, pageImageProvider, seitenDateien, null);
+    }
+
+    public PrintPdfService(String rootPath, PageImageProvider pageImageProvider,
+                           java.util.List<java.nio.file.Path> seitenDateien, Window owner) {
+        this.owner = owner;
         this.pageImageProvider = pageImageProvider;
         this.seitenDateien = seitenDateien == null ? null : java.util.List.copyOf(seitenDateien);
+    }
+
+    public PrintPdfService(Window owner) {
+        this(null, (gebiet, band, seite) -> null, null, owner);
     }
 
     /** Druckt das bereits angezeigte Einzelbild (Dokumentbetrachter). */
@@ -71,7 +87,7 @@ public class PrintPdfService {
         fileChooser.setInitialFileName(createSafeFileName(titel) + ".pdf");
 
         setzeExportStartordner(fileChooser);
-        File file = fileChooser.showSaveDialog(null);
+        File file = fileChooser.showSaveDialog(owner);
 
         if (file == null || !istErlaubtesExportziel(file)) {
             return;
@@ -85,11 +101,37 @@ public class PrintPdfService {
     // ORD-SEC-01c: PDF-Erstellung im Hintergrund
     // ------------------------------------------------------------------------------------------
 
-    private static java.util.Optional<PdfExportQualitaet> waehleExportqualitaet() {
+    public static Optional<Boolean> waehleDruckmodus(Window owner, String frage) {
+        var dialog = Meldungsdialoge.alert(Alert.AlertType.CONFIRMATION);
+        dialog.initOwner(owner);
+        dialog.setTitle("Druckmodus wählen");
+        dialog.setHeaderText(frage);
+        var original = new ButtonType("Original (Farbe)");
+        var sparmodus = new ButtonType("Sparmodus");
+        var abbrechen = new ButtonType("Abbrechen", ButtonBar.ButtonData.CANCEL_CLOSE);
+        var pane = dialog.getDialogPane();
+        pane.getButtonTypes().setAll(original, sparmodus, abbrechen);
+        Dialogbausteine.aktion((Button) pane.lookupButton(original), Symbole.Linie.PRINTER, false);
+        Dialogbausteine.aktion((Button) pane.lookupButton(sparmodus), Symbole.Linie.PRINTER, false);
+        Dialogbausteine.aktion((Button) pane.lookupButton(abbrechen), Symbole.Linie.X, false);
+        return dialog.showAndWait().filter(auswahl -> auswahl != abbrechen)
+                .map(auswahl -> auswahl == sparmodus);
+    }
+
+    private Optional<PdfExportQualitaet> waehleExportqualitaet() {
         var dialog = new ChoiceDialog<>(PdfExportQualitaet.RECHERCHE, PdfExportQualitaet.values());
         dialog.setTitle("PDF-Export");
         dialog.setHeaderText("Exportqualität wählen");
+        dialog.initOwner(owner);
         dialog.setContentText("Qualität:");
+        Meldungsdialoge.kopfsymbol(dialog, Symbole.Linie.FILE_TEXT);
+        var pane = dialog.getDialogPane();
+        var speichern = (Button) pane.lookupButton(ButtonType.OK);
+        speichern.setText("Weiter");
+        Dialogbausteine.aktion(speichern, Symbole.Linie.FILE_TEXT, true);
+        var abbrechen = (Button) pane.lookupButton(ButtonType.CANCEL);
+        abbrechen.setText("Abbrechen");
+        Dialogbausteine.aktion(abbrechen, Symbole.Linie.X, false);
         return dialog.showAndWait();
     }
 
@@ -107,11 +149,11 @@ public class PrintPdfService {
     }
 
     /** Zeigt einen Hinweis, wenn bereits ein Export laeuft. */
-    private static boolean exportBereitsAktiv() {
+    private boolean exportBereitsAktiv() {
         if (!EXPORT_LAEUFT.get()) {
             return false;
         }
-        zeigeMeldung(Alert.AlertType.INFORMATION, "PDF-Export laeuft bereits",
+        zeigeMeldung(Alert.AlertType.INFORMATION, "PDF-Export läuft bereits",
                 "Bitte warten, bis der laufende PDF-Export beendet ist.");
         return true;
     }
@@ -121,7 +163,7 @@ public class PrintPdfService {
      * den Pfadschutz geprueft. Erfolg oder Fehler werden angezeigt; bei Fehler oder Abbruch bleibt keine
      * (unvollstaendige) Zieldatei zurueck.
      */
-    private static void starteExport(File ziel, int anzahl, PdfExportQualitaet qualitaet,
+    void starteExport(File ziel, int anzahl, PdfExportQualitaet qualitaet,
                                      java.util.function.IntFunction<Image> seitenbild) {
         if (!EXPORT_LAEUFT.compareAndSet(false, true)) {
             exportBereitsAktiv();
@@ -131,7 +173,7 @@ public class PrintPdfService {
         javafx.concurrent.Task<ExportErgebnis> task = new javafx.concurrent.Task<>() {
             @Override
             protected ExportErgebnis call() throws Exception {
-                updateMessage("Vorbereitung ...");
+                updateMessage("Seiten werden vorbereitet …");
                 return schreibePdfAtomar(ziel.toPath(), anzahl, qualitaet,
                         i -> {
                             Image bild = seitenbild.apply(i);
@@ -141,16 +183,16 @@ public class PrintPdfService {
                             updateProgress(erledigt, gesamt);
                             updateMessage("Seite " + erledigt + " von " + gesamt);
                         },
-                        abbruch, abbruch::istAngefordert);
+                        () -> {
+                            updateMessage("PDF wird gespeichert …");
+                            updateProgress(-1, -1);
+                        }, abbruch, abbruch::istAngefordert);
             }
         };
 
-        javafx.scene.control.ProgressBar balken = new javafx.scene.control.ProgressBar();
-        balken.setPrefWidth(320);
-        balken.progressProperty().bind(task.progressProperty());
         Label text = new Label();
         text.textProperty().bind(task.messageProperty());
-        javafx.scene.control.Button abbrechen = new javafx.scene.control.Button("Abbrechen");
+        javafx.scene.control.Button abbrechen = new Button("Abbrechen");
         Runnable abbrechenAnfordern = () -> {
             if (abbruch.fordereAn()) {
                 abbrechen.setDisable(true);
@@ -158,13 +200,8 @@ public class PrintPdfService {
             }
         };
         abbrechen.setOnAction(e -> abbrechenAnfordern.run());
-        javafx.scene.layout.VBox inhalt = new javafx.scene.layout.VBox(10,
-                new Label("Ziel: " + ziel.getName()), balken, text, abbrechen);
-        inhalt.setPadding(new javafx.geometry.Insets(15));
-        javafx.stage.Stage dialog = new javafx.stage.Stage(StageStyle.UTILITY);
-        dialog.initModality(Modality.APPLICATION_MODAL);
-        dialog.setTitle("PDF wird erstellt");
-        dialog.setScene(new javafx.scene.Scene(inhalt));
+        var dialog = Ausgabefortschritt.fenster(owner, "PDF wird erstellt", "Ziel: " + ziel.getName(),
+                text, task.progressProperty(), abbrechen);
         dialog.setOnCloseRequest(e -> {
             abbrechenAnfordern.run();
             e.consume();
@@ -179,10 +216,11 @@ public class PrintPdfService {
         task.setOnSucceeded(e -> {
             ende.run();
             ExportErgebnis r = task.getValue();
-            zeigeMeldung(Alert.AlertType.INFORMATION, "PDF gespeichert",
-                    ziel.getAbsolutePath() + "\n" + r.seiten() + " Seite(n)"
-                            + (r.fehlendeBilder() > 0 ? ", " + r.fehlendeBilder()
-                            + " Seitenbild(er) nicht gefunden und ausgelassen" : ""));
+            boolean bilderFehlen = r.fehlendeBilder() > 0;
+            zeigeMeldung(bilderFehlen ? Alert.AlertType.WARNING : Alert.AlertType.INFORMATION,
+                    bilderFehlen ? "PDF mit fehlenden Seitenbildern gespeichert" : "PDF gespeichert",
+                    ziel.getAbsolutePath() + "\nGespeicherte Seiten: " + r.seiten()
+                            + (bilderFehlen ? "\nAusgelassene Seitenbilder: " + r.fehlendeBilder() : ""));
         });
         task.setOnFailed(e -> {
             ende.run();
@@ -233,12 +271,8 @@ public class PrintPdfService {
         return EXPORT_LAEUFT.compareAndSet(false, true);
     }
 
-    private static void zeigeMeldung(Alert.AlertType typ, String kopf, String text) {
-        Alert alert = new Alert(typ);
-        alert.setTitle("PDF-Export");
-        alert.setHeaderText(kopf);
-        alert.setContentText(text);
-        alert.showAndWait();
+    private void zeigeMeldung(Alert.AlertType typ, String kopf, String text) {
+        Meldungsdialoge.zeige(owner, typ, "PDF-Export", kopf, text);
     }
 
     /**
@@ -258,12 +292,14 @@ public class PrintPdfService {
                                             java.util.function.IntFunction<BufferedImage> seitenbild,
                                             Fortschritt fortschritt,
                                             java.util.function.BooleanSupplier abgebrochen) throws IOException {
-        return schreibePdfAtomar(ziel, anzahl, qualitaet, seitenbild, fortschritt, new ExportAbbruch(), abgebrochen);
+        return schreibePdfAtomar(ziel, anzahl, qualitaet, seitenbild, fortschritt,
+                () -> {}, new ExportAbbruch(), abgebrochen);
     }
 
     private static ExportErgebnis schreibePdfAtomar(java.nio.file.Path ziel, int anzahl, PdfExportQualitaet qualitaet,
                                                     java.util.function.IntFunction<BufferedImage> seitenbild,
-                                                    Fortschritt fortschritt, ExportAbbruch abbruch,
+                                                    Fortschritt fortschritt, Runnable speicherungBeginnt,
+                                                    ExportAbbruch abbruch,
                                                     java.util.function.BooleanSupplier abgebrochen) throws IOException {
         // Eindeutige Teildatei je Export: Die Bereinigung eines abgebrochenen Exports kann die Teildatei
         // eines unmittelbar danach gestarteten Exports mit gleichem Ziel nicht treffen.
@@ -291,6 +327,7 @@ public class PrintPdfService {
                     throw new IOException("Keine Seitenbilder gefunden - es wurde kein PDF erstellt.");
                 }
                 pruefeAbbruch(abgebrochen);
+                speicherungBeginnt.run();
                 document.save(temp.toFile());
             }
             abbruch.veroeffentliche(temp, ziel, abgebrochen);
@@ -364,17 +401,14 @@ public class PrintPdfService {
      * ORD-SEC-01: PDF-Ausgaben nur in den Exportordner, nie in Bild- oder OCR-Bestände
      * oder über Verknüpfungen nach außerhalb. Bei Verstoß Hinweis und Abbruch.
      */
-    private static boolean istErlaubtesExportziel(File datei) {
+    private boolean istErlaubtesExportziel(File datei) {
         try {
             de.kluecki.ordinata.security.SicherheitsKontext.aktuell()
                     .pfadWaechter().pruefeSchreibziel(datei.toPath());
             return true;
         } catch (de.kluecki.ordinata.security.SicherheitsAusnahme e) {
-            Alert alert = new Alert(Alert.AlertType.WARNING);
-            alert.setTitle("PDF-Export");
-            alert.setHeaderText("Speicherort nicht zulässig");
-            alert.setContentText(e.getMessage());
-            alert.showAndWait();
+            Meldungsdialoge.zeige(owner, Alert.AlertType.WARNING, "PDF-Export",
+                    "Speicherort nicht zulässig", e.getMessage());
             return false;
         }
     }
@@ -467,7 +501,7 @@ public class PrintPdfService {
         fileChooser.setInitialFileName(vorschlagsname(gebiet, bandJahr, seitenangabe, titel) + ".pdf");
 
         setzeExportStartordner(fileChooser);
-        File file = fileChooser.showSaveDialog(null);
+        File file = fileChooser.showSaveDialog(owner);
 
         if (file == null || !istErlaubtesExportziel(file)) {
             return;
@@ -526,7 +560,9 @@ public class PrintPdfService {
             return;
         }
         Label text = new Label("Seiten werden geprüft …");
-        javafx.stage.Stage pruefdialog = druckdialog("Druck wird vorbereitet", auftrag, text, null);
+        var pruefdialog = Ausgabefortschritt.fenster(owner, "Druck wird vorbereitet", auftrag, text,
+                new SimpleDoubleProperty(-1), null);
+        pruefdialog.setOnCloseRequest(javafx.event.Event::consume);
         Thread pruefung = new Thread(() -> {
             java.util.List<String> befunde;
             try {
@@ -574,7 +610,7 @@ public class PrintPdfService {
             return;
         }
         job.getJobSettings().setJobName(auftrag);
-        if (!job.showPrintDialog(null)) {
+        if (!job.showPrintDialog(owner)) {
             job.cancelJob();
             Druckablauf.gibFrei();
             return;
@@ -582,13 +618,14 @@ public class PrintPdfService {
 
         java.util.concurrent.atomic.AtomicBoolean abbruch = new java.util.concurrent.atomic.AtomicBoolean();
         Label text = new Label("Seite 0 von " + gesamt);
-        javafx.scene.control.Button abbrechen = new javafx.scene.control.Button("Abbrechen");
+        javafx.scene.control.Button abbrechen = new Button("Abbrechen");
         abbrechen.setOnAction(e -> {
             abbruch.set(true);
             abbrechen.setDisable(true);
             abbrechen.setText("Abbruch nach der aktuellen Seite …");
         });
-        javafx.stage.Stage dialog = druckdialog("Druck läuft", auftrag, text, abbrechen);
+        var fortschritt = new SimpleDoubleProperty(0);
+        var dialog = Ausgabefortschritt.fenster(owner, "Druck läuft", auftrag, text, fortschritt, abbrechen);
         dialog.setOnCloseRequest(e -> {
             abbrechen.fire();
             e.consume();
@@ -631,7 +668,10 @@ public class PrintPdfService {
             Druckablauf.Ergebnis ergebnis;
             try {
                 ergebnis = Druckablauf.fuehreAus(gesamt, seiten, ziel, abbruch::get,
-                        (erledigt, alle) -> Platform.runLater(() -> text.setText("Seite " + erledigt + " von " + alle)));
+                        (erledigt, alle) -> Platform.runLater(() -> {
+                            fortschritt.set((double) erledigt / alle);
+                            text.setText("Seite " + erledigt + " von " + alle);
+                        }));
             } catch (RuntimeException | Error e) {
                 ergebnis = new Druckablauf.Ergebnis(Druckablauf.Status.FEHLER, gesamt, -1,
                         "Unerwarteter Fehler: " + e);
@@ -657,7 +697,7 @@ public class PrintPdfService {
         }
     }
 
-    private static void zeigeDruckergebnis(String auftrag, Druckablauf.Ergebnis r) {
+    private void zeigeDruckergebnis(String auftrag, Druckablauf.Ergebnis r) {
         switch (r.status()) {
             case ERFOLG -> zeigeDruckmeldung(Alert.AlertType.INFORMATION, "Druckauftrag übergeben",
                     auftrag + ": " + r.gesamt() + " Seite(n) vollständig an das Drucksystem übergeben.");
@@ -670,30 +710,8 @@ public class PrintPdfService {
         }
     }
 
-    private static javafx.stage.Stage druckdialog(String titel, String auftrag, Label text,
-                                                  javafx.scene.control.Button abbrechen) {
-        javafx.scene.layout.VBox inhalt = new javafx.scene.layout.VBox(10, new Label("Auftrag: " + auftrag), text);
-        if (abbrechen != null) {
-            inhalt.getChildren().add(abbrechen);
-        }
-        inhalt.setPadding(new javafx.geometry.Insets(15));
-        inhalt.setMinWidth(320);
-        javafx.stage.Stage dialog = new javafx.stage.Stage(StageStyle.UTILITY);
-        dialog.initModality(Modality.APPLICATION_MODAL);
-        dialog.setTitle(titel);
-        dialog.setScene(new javafx.scene.Scene(inhalt));
-        if (abbrechen == null) {
-            dialog.setOnCloseRequest(javafx.event.Event::consume);
-        }
-        return dialog;
-    }
-
-    private static void zeigeDruckmeldung(Alert.AlertType typ, String kopf, String text) {
-        Alert alert = new Alert(typ);
-        alert.setTitle("Drucken");
-        alert.setHeaderText(kopf);
-        alert.setContentText(text);
-        alert.showAndWait();
+    private void zeigeDruckmeldung(Alert.AlertType typ, String kopf, String text) {
+        Meldungsdialoge.zeige(owner, typ, "Drucken", kopf, text);
     }
 
     private Image convertToGrayLight(Image image) {

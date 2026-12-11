@@ -4,6 +4,7 @@ import de.kluecki.ordinata.security.Schreibeinstieg;
 import de.kluecki.ordinata.security.Schreibvorgang;
 import de.kluecki.ordinata.security.LeseAbfrage;
 import de.kluecki.db.DatabaseConnection;
+import de.kluecki.db.Lesefehler;
 import de.kluecki.db.model.HilfeHinweis;
 import de.kluecki.db.model.HilfeSchritt;
 import de.kluecki.db.model.HilfeThema;
@@ -11,92 +12,131 @@ import de.kluecki.db.model.HilfeThema;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 
 public class HilfeRepository {
 
 
-    public List<HilfeThema> findAllThemen() {
-        List<HilfeThema> liste = new ArrayList<>();
+    public record HilfeInhalt(HilfeSchritt schritt, List<HilfeHinweis> hinweise) {}
+    public record HilfeStart(List<HilfeThema> themen, List<HilfeInhalt> ersterInhalt) {}
 
-        String sql = LeseAbfrage.HILFE_THEMEN_AKTIV.sql();
-
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql);
-             ResultSet rs = ps.executeQuery()) {
-
-            while (rs.next()) {
-                HilfeThema t = new HilfeThema();
-                t.setHilfeThemaID(rs.getInt("HilfeThemaID"));
-                t.setTitel(rs.getString("Titel"));
-                t.setSortierung(rs.getInt("Sortierung"));
-                t.setIstAktiv(rs.getBoolean("IstAktiv"));
-                liste.add(t);
-            }
-
+    /** Lädt die Themen und die erste Auswahl über dieselbe geprüfte Leseverbindung. */
+    public HilfeStart ladeKurzhilfe(Runnable pruefeAktualitaet) {
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            pruefeAktualitaet.run();
+            var themen = leseThemen(conn);
+            var inhalt = themen.isEmpty() ? List.<HilfeInhalt>of()
+                    : leseThema(conn, themen.getFirst().getHilfeThemaID(), pruefeAktualitaet);
+            return new HilfeStart(themen, inhalt);
         } catch (Exception e) {
-            de.kluecki.db.Lesefehler.melde(e);   // ORD-REST-04 (ORD-085): sichtbar melden
+            throw Lesefehler.alsAusnahme("Kurzhilfe", e);
         }
+    }
 
-        return liste;
+    /** Lädt nur das ausgewählte Thema und seine Hinweise. */
+    public List<HilfeInhalt> ladeKurzhilfeThema(int themaId, Runnable pruefeAktualitaet) {
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            return leseThema(conn, themaId, pruefeAktualitaet);
+        } catch (Exception e) {
+            throw Lesefehler.alsAusnahme("Hilfethema", e);
+        }
+    }
+
+    private static List<HilfeInhalt> leseThema(Connection conn, int themaId, Runnable pruefeAktualitaet)
+            throws SQLException {
+        pruefeAktualitaet.run();
+        var schritte = leseSchritte(conn, themaId);
+        if (schritte.isEmpty()) return List.of();
+
+        var inhalt = new ArrayList<HilfeInhalt>(schritte.size());
+        try (PreparedStatement ps = conn.prepareStatement(LeseAbfrage.HILFE_HINWEISE_ZU_SCHRITT.sql())) {
+            for (var schritt : schritte) {
+                pruefeAktualitaet.run();
+                inhalt.add(new HilfeInhalt(schritt, leseHinweise(ps, schritt.getHilfeSchrittID())));
+            }
+        }
+        return inhalt;
+    }
+
+    public List<HilfeThema> findAllThemen() {
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            return leseThemen(conn);
+        } catch (Exception e) {
+            Lesefehler.melde(e);
+            return new ArrayList<>();
+        }
     }
 
     public List<HilfeSchritt> findSchritteByThemaId(int themaId) {
-        List<HilfeSchritt> liste = new ArrayList<>();
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            return leseSchritte(conn, themaId);
+        } catch (Exception e) {
+            Lesefehler.melde(e);
+            return new ArrayList<>();
+        }
+    }
 
-        String sql = LeseAbfrage.HILFE_SCHRITTE_ZU_THEMA.sql();
+    private static List<HilfeThema> leseThemen(Connection conn) throws SQLException {
+        var liste = new ArrayList<HilfeThema>();
+        try (PreparedStatement ps = conn.prepareStatement(LeseAbfrage.HILFE_THEMEN_AKTIV.sql());
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                var thema = new HilfeThema();
+                thema.setHilfeThemaID(rs.getInt("HilfeThemaID"));
+                thema.setTitel(rs.getString("Titel"));
+                thema.setSortierung(rs.getInt("Sortierung"));
+                thema.setIstAktiv(rs.getBoolean("IstAktiv"));
+                liste.add(thema);
+            }
+        }
+        return liste;
+    }
 
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-
+    private static List<HilfeSchritt> leseSchritte(Connection conn, int themaId) throws SQLException {
+        var liste = new ArrayList<HilfeSchritt>();
+        try (PreparedStatement ps = conn.prepareStatement(LeseAbfrage.HILFE_SCHRITTE_ZU_THEMA.sql())) {
             ps.setInt(1, themaId);
-
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
-                    HilfeSchritt s = new HilfeSchritt();
-                    s.setHilfeSchrittID(rs.getInt("HilfeSchrittID"));
-                    s.setHilfeThemaID(rs.getInt("HilfeThemaID"));
-                    s.setReihenfolge(rs.getInt("Reihenfolge"));
-                    s.setText(rs.getString("Text"));
-                    s.setIstAktiv(rs.getBoolean("IstAktiv"));
-                    liste.add(s);
+                    var schritt = new HilfeSchritt();
+                    schritt.setHilfeSchrittID(rs.getInt("HilfeSchrittID"));
+                    schritt.setHilfeThemaID(rs.getInt("HilfeThemaID"));
+                    schritt.setReihenfolge(rs.getInt("Reihenfolge"));
+                    schritt.setText(rs.getString("Text"));
+                    schritt.setIstAktiv(rs.getBoolean("IstAktiv"));
+                    liste.add(schritt);
                 }
             }
-
-        } catch (Exception e) {
-            de.kluecki.db.Lesefehler.melde(e);   // ORD-REST-04 (ORD-085): sichtbar melden
         }
-
         return liste;
     }
 
     public List<HilfeHinweis> findHinweiseBySchrittId(int schrittId) {
-        List<HilfeHinweis> liste = new ArrayList<>();
-
-        String sql = LeseAbfrage.HILFE_HINWEISE_ZU_SCHRITT.sql();
-
         try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-
-            ps.setInt(1, schrittId);
-
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    HilfeHinweis h = new HilfeHinweis();
-                    h.setHilfeHinweisID(rs.getInt("HilfeHinweisID"));
-                    h.setHilfeSchrittID(rs.getInt("HilfeSchrittID"));
-                    h.setTyp(rs.getString("Typ"));
-                    h.setText(rs.getString("Text"));
-                    h.setIstAktiv(rs.getBoolean("IstAktiv"));
-                    liste.add(h);
-                }
-            }
-
+             PreparedStatement ps = conn.prepareStatement(LeseAbfrage.HILFE_HINWEISE_ZU_SCHRITT.sql())) {
+            return leseHinweise(ps, schrittId);
         } catch (Exception e) {
-            de.kluecki.db.Lesefehler.melde(e);   // ORD-REST-04 (ORD-085): sichtbar melden
+            Lesefehler.melde(e);
+            return new ArrayList<>();
         }
+    }
 
+    private static List<HilfeHinweis> leseHinweise(PreparedStatement ps, int schrittId) throws SQLException {
+        var liste = new ArrayList<HilfeHinweis>();
+        ps.setInt(1, schrittId);
+        try (ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                var hinweis = new HilfeHinweis();
+                hinweis.setHilfeHinweisID(rs.getInt("HilfeHinweisID"));
+                hinweis.setHilfeSchrittID(rs.getInt("HilfeSchrittID"));
+                hinweis.setTyp(rs.getString("Typ"));
+                hinweis.setText(rs.getString("Text"));
+                hinweis.setIstAktiv(rs.getBoolean("IstAktiv"));
+                liste.add(hinweis);
+            }
+        }
         return liste;
     }
 

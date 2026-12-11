@@ -47,7 +47,7 @@ public final class Druckablauf {
     }
 
     // --------------------------------------------------------------------------------------------
-    // Vorpruefung der Seitenverfuegbarkeit vor dem Druckauftrag
+    // Vorpruefung der Seitenverfügbarkeit vor dem Druckauftrag
     // --------------------------------------------------------------------------------------------
 
     /** Hoechstens so viele Einzelbefunde werden aufgefuehrt; der Rest wird gezaehlt. */
@@ -58,16 +58,16 @@ public final class Druckablauf {
      * Seitenliste existiert und als lesbares Bild erkannt wird: Datei vorhanden und lesbar, Bildformat
      * erkannt, Abmessungen lesbar. Die vollstaendige Dekodierung erfolgt erst beim Druck der Seite.
      *
-     * @return Befunde; leer, wenn alle Seiten verfuegbar sind
+     * @return Befunde; leer, wenn alle Seiten verfügbar sind
      */
     static List<String> pruefeVerfuegbarkeit(List<Path> seiten, int von, int bis) {
         List<String> befunde = new ArrayList<>();
         if (seiten == null) {
-            befunde.add("Die Seitenliste des Bandes ist nicht verfuegbar.");
+            befunde.add("Die Seitenliste des Bandes ist nicht verfügbar.");
             return befunde;
         }
         if (von < 1 || bis < von) {
-            befunde.add("Ungueltiger Seitenbereich " + von + "-" + bis + ".");
+            befunde.add("Ungültiger Seitenbereich " + von + "-" + bis + ".");
             return befunde;
         }
         int weitere = 0;
@@ -113,7 +113,7 @@ public final class Druckablauf {
             try {
                 r.setInput(ein, true, true);
                 if (r.getWidth(0) <= 0 || r.getHeight(0) <= 0) {
-                    return name + ": Bild ohne gueltige Abmessungen.";
+                    return name + ": Bild ohne gültige Abmessungen.";
                 }
             } finally {
                 r.dispose();
@@ -170,7 +170,7 @@ public final class Druckablauf {
         boolean auftragBeendet = false;
         try {
             if (gesamt <= 0) {
-                return new Ergebnis(Status.FEHLER, gesamt, 0, "Der Seitenbereich enthaelt keine Seiten.");
+                return new Ergebnis(Status.FEHLER, gesamt, 0, "Der Seitenbereich enthält keine Seiten.");
             }
             for (int i = 0; i < gesamt; i++) {
                 if (abgebrochen.getAsBoolean()) {
@@ -237,10 +237,10 @@ public final class Druckablauf {
         String text = e.meldung();
         if (e.uebergeben() > 0) {
             text += "\n\nDer Auftrag wurde abgebrochen. " + e.uebergeben() + " von " + e.gesamt()
-                    + " Seite(n) waren bereits an das Drucksystem uebergeben; je nach Drucker koennen diese "
+                    + " Seite(n) waren bereits an das Drucksystem übergeben; je nach Drucker können diese "
                     + "trotzdem ausgegeben werden.";
         } else {
-            text += "\n\nEs wurde keine Seite an das Drucksystem uebergeben.";
+            text += "\n\nEs wurde keine Seite an das Drucksystem übergeben.";
         }
         return text;
     }

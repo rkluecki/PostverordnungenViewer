@@ -63,12 +63,14 @@ class ArchitekturTest {
 
     @Test
     void keinFestEingetragenerDatenbanknameOderWindowsAnmeldung() {
+        // Eine JDBC-URL nennt ein Subprotokoll. Die bloße Vorsilbe darf als Filtermuster vorkommen.
+        Pattern jdbcUrl = Pattern.compile("(?i)jdbc:[a-z0-9._-]+:");
         DATEIEN.forEach((p, c) -> {
             for (String l : literale(c)) {
                 assertFalse(l.contains("QuellenDB"), "Fester DB-Name in " + p + ": " + l);
                 if (!imCore(p)) {
                     assertFalse(l.toLowerCase().contains("integratedsecurity"), "Windows-Anmeldung in " + p);
-                    assertFalse(l.toLowerCase().contains("jdbc:"), "JDBC-URL ausserhalb des Core: " + p);
+                    assertFalse(jdbcUrl.matcher(l).find(), "JDBC-URL ausserhalb des Core: " + p);
                 }
             }
         });

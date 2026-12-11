@@ -1,8 +1,11 @@
 package de.kluecki.db.UI;
 
-import javafx.geometry.Insets;
+import de.kluecki.db.UI.gestaltung.Dialogbausteine;
+import de.kluecki.db.UI.gestaltung.Meldungsdialoge;
+import de.kluecki.db.UI.gestaltung.Symbole;
 import javafx.scene.control.*;
-import javafx.scene.layout.VBox;
+import javafx.scene.layout.GridPane;
+import javafx.scene.layout.Priority;
 import javafx.stage.Window;
 
 import java.util.Optional;
@@ -18,6 +21,10 @@ public final class HilfeHinweisTextDialog {
             String kopftext,
             String vorhandenerText
     ) {
+        return dialog(owner, titel, kopftext, vorhandenerText).showAndWait();
+    }
+
+    static Dialog<String> dialog(Window owner, String titel, String kopftext, String vorhandenerText) {
         Dialog<String> dialog = new Dialog<>();
 
         dialog.setTitle(titel);
@@ -47,12 +54,15 @@ public final class HilfeHinweisTextDialog {
             txtText.setText(vorhandenerText);
         }
 
-        VBox inhalt = new VBox(8, new Label("Text:"), txtText);
-        inhalt.setPadding(new Insets(10));
-
-        dialog.getDialogPane().setContent(inhalt);
-        dialog.getDialogPane().setPrefWidth(650);
-        dialog.getDialogPane().setPrefHeight(380);
+        var inhalt = new GridPane();
+        inhalt.setVgap(8);
+        var beschriftung = new Label("Text:");
+        beschriftung.setLabelFor(txtText);
+        inhalt.add(beschriftung, 0, 0);
+        inhalt.add(txtText, 0, 1);
+        GridPane.setHgrow(txtText, Priority.ALWAYS);
+        Meldungsdialoge.kopfsymbol(dialog, Symbole.Linie.PENCIL);
+        Dialogbausteine.formular(dialog, inhalt, 650, 310, speichernButton, ButtonType.CANCEL);
 
         Button speichern =
                 (Button) dialog.getDialogPane().lookupButton(speichernButton);
@@ -75,6 +85,6 @@ public final class HilfeHinweisTextDialog {
             txtText.positionCaret(txtText.getText().length());
         });
 
-        return dialog.showAndWait();
+        return dialog;
     }
 }

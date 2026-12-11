@@ -40,6 +40,8 @@ import de.kluecki.db.UI.gestaltung.Datensatznavigation;
 import de.kluecki.db.UI.gestaltung.Dialogbausteine;
 import de.kluecki.db.UI.gestaltung.Fensterregeln;
 import de.kluecki.db.UI.gestaltung.Gestaltung;
+import de.kluecki.db.UI.gestaltung.Meldungsdialoge;
+import de.kluecki.db.UI.Konfigurationsanzeige;
 import de.kluecki.db.UI.gestaltung.Listenzustand;
 import de.kluecki.db.UI.gestaltung.Meldungsstil;
 import de.kluecki.db.UI.gestaltung.Stilklassen;
@@ -91,7 +93,6 @@ import de.kluecki.ordinata.security.Schreibeinstieg;
 import de.kluecki.ordinata.security.Schreibschutz;
 import de.kluecki.ordinata.security.Schreibvorgang;
 import de.kluecki.ordinata.security.SicherheitsAusnahme;
-import de.kluecki.ordinata.security.SicherheitsKonfiguration;
 import de.kluecki.ordinata.security.SicherheitsKontext;
 import de.kluecki.ordinata.security.SicherheitsStart;
 import javafx.util.Duration;
@@ -245,7 +246,7 @@ public class PostverordnungenApp extends Application {
         try {
             SicherheitsStart.starteStandard();
         } catch (SicherheitsAusnahme ex) {
-            Alert alert = new Alert(Alert.AlertType.ERROR);
+            Alert alert = Meldungsdialoge.alert(Alert.AlertType.ERROR);
             alert.setTitle(AppInfo.NAME + " – Start abgebrochen");
             alert.setHeaderText("Der Ordinata Security Core hat den Start verweigert (" + ex.art() + ").");
             alert.setContentText(ex.getMessage()
@@ -276,24 +277,13 @@ public class PostverordnungenApp extends Application {
                 AppResourcePaths.getStartbildPngPath().toUri().toString()
         );
 
-        ImageView splashView = new ImageView(splashImage);
-        splashView.setPreserveRatio(true);
-        splashView.setFitWidth(680);
-
-        StackPane bildFlaeche = new StackPane(splashView);
-        bildFlaeche.setAlignment(javafx.geometry.Pos.CENTER);
-        bildFlaeche.getStyleClass().add("ord-startbild-flaeche");
-
-        StackPane splashRoot = new StackPane(bildFlaeche);
-        splashRoot.setAlignment(javafx.geometry.Pos.CENTER);
-        splashRoot.setPadding(new Insets(10));
-        splashRoot.getStyleClass().add("ord-startbild");
-
-        Scene splashScene = new Scene(splashRoot, 700, 700);
-
-        splashStage.setScene(splashScene);
+        var arbeitsflaeche = javafx.stage.Screen.getPrimary().getVisualBounds();
+        var splashRoot = startbild(splashImage, arbeitsflaeche);
+        double breite = splashRoot.prefWidth(-1);
+        double hoehe = splashRoot.prefHeight(-1);
+        splashStage.setScene(new Scene(splashRoot, breite, hoehe));
         splashStage.initStyle(javafx.stage.StageStyle.UNDECORATED);
-        splashStage.centerOnScreen();
+        Fensterregeln.platziereStartfenster(splashStage, breite, hoehe, breite, hoehe);
         splashStage.show();
 
         PauseTransition pause = new PauseTransition(Duration.seconds(3));
@@ -302,6 +292,22 @@ public class PostverordnungenApp extends Application {
             starteHauptfenster(hauptStage);
         });
         pause.play();
+    }
+
+    static StackPane startbild(Image bild, javafx.geometry.Rectangle2D arbeitsflaeche) {
+        double rahmen = 9;
+        double maxBreite = Math.min(700, arbeitsflaeche.getWidth()) - 2 * rahmen;
+        double maxHoehe = Math.min(700, arbeitsflaeche.getHeight()) - 2 * rahmen;
+        double faktor = Math.min(1, Math.min(maxBreite / bild.getWidth(), maxHoehe / bild.getHeight()));
+        var ansicht = new ImageView(bild);
+        ansicht.setPreserveRatio(true);
+        ansicht.setFitWidth(bild.getWidth() * faktor);
+        ansicht.setFitHeight(bild.getHeight() * faktor);
+
+        var flaeche = new StackPane(ansicht);
+        flaeche.setPadding(new Insets(rahmen));
+        flaeche.getStyleClass().add("ord-startbild");
+        return flaeche;
     }
 
     private void starteHauptfenster(Stage stage) {
@@ -573,11 +579,7 @@ public class PostverordnungenApp extends Application {
 
         Menu menuHilfe = new Menu("Hilfe");
 
-        MenuItem miKurzhilfe = new MenuItem("Kurzhilfe");
-        miKurzhilfe.setOnAction(e -> {
-            Stage stage = (Stage) menuBar.getScene().getWindow();
-            HilfeDialog.show(stage);
-        });
+        MenuItem miKurzhilfe = kurzhilfeMenue(() -> HilfeDialog.show((Stage) menuBar.getScene().getWindow()));
 
         MenuItem miHilfeBearbeiten = new MenuItem("Hilfe bearbeiten");
         miHilfeBearbeiten.setOnAction(e -> {
@@ -634,7 +636,7 @@ public class PostverordnungenApp extends Application {
         sperreMenue(miGebietLoeschen, Schreibeinstieg.GEBIET_LOESCHEN);
         sperreMenue(miSeitenmappingBearbeiten, Schreibeinstieg.SEITENMAPPING_BEARBEITEN);
 
-        MenuItem miSicherheitsstatus = new MenuItem("Sicherheitsstatus...");
+        MenuItem miSicherheitsstatus = new MenuItem("Technische Konfiguration …");
         miSicherheitsstatus.setOnAction(e -> zeigeSicherheitsstatus());
         menuDatei.getItems().add(miSicherheitsstatus);
 
@@ -3124,6 +3126,13 @@ public class PostverordnungenApp extends Application {
         return quelleRepository.findBandId(gebiet, band);
     }
 
+    static MenuItem kurzhilfeMenue(Runnable oeffnen) {
+        var eintrag = new MenuItem("Kurzhilfe");
+        eintrag.setAccelerator(new KeyCodeCombination(KeyCode.F1));
+        eintrag.setOnAction(e -> oeffnen.run());
+        return eintrag;
+    }
+
     private void configureKeyboardNavigation() {
         DokumentEingabe.installiereTasten(imageScrollPane, this::zeigeVorherigesBild, this::zeigeNaechstesBild);
     }
@@ -3233,10 +3242,10 @@ public class PostverordnungenApp extends Application {
             return true;
         }
         sperre.protokolliereAbweisung(einstieg);
-        Alert alert = new Alert(Alert.AlertType.INFORMATION);
+        Alert alert = Meldungsdialoge.alert(Alert.AlertType.INFORMATION);
         alert.setTitle("Schreibsperre");
         alert.setHeaderText("Betriebsmodus " + SicherheitsKontext.aktuell().modus().anzeige());
-        alert.setContentText(sperre.meldung(einstieg));
+        alert.setContentText(SchreibfehlerAnzeige.sperrtext(sperre.meldung(einstieg)));
         alert.showAndWait();
         return false;
     }
@@ -3252,31 +3261,7 @@ public class PostverordnungenApp extends Application {
     }
 
     private void zeigeSicherheitsstatus() {
-        SicherheitsKontext k = SicherheitsKontext.aktuell();
-        SicherheitsKonfiguration c = k.konfiguration();
-        String protokoll = k.protokoll().istVerfuegbar()
-                ? k.protokoll().aktuelleDatei().toString()
-                : "NICHT VERFÜGBAR (" + k.protokoll().grundNichtVerfuegbar() + ")";
-
-        String text = "Betriebsmodus: " + k.modus().anzeige() + "\n"
-                + "Server: " + k.identitaet().servername() + "\n"
-                + "Datenbank: " + k.identitaet().datenbank()
-                + " (database_guid " + k.identitaet().datenbankGuid() + ")\n"
-                + "Anmeldung: " + k.identitaet().anmeldung() + "\n"
-                + "Konfiguration: " + c.quelle() + "\n"
-                + "Bildwurzel (nur lesen): " + c.bilderWurzel() + "\n"
-                + "OCR-Wurzel (nur lesen): " + c.ocrWurzel() + "\n"
-                + "Exportordner: " + c.exportWurzel() + "\n"
-                + "Sicherheitsprotokoll: " + protokoll + "\n"
-                + "Netzzugriff: " + (k.netzWaechter().istErlaubt() ? "erlaubt" : "gesperrt") + "\n\n"
-                + "Hinweis: Der Anwendungsschutz ersetzt keine Dateirechte des Betriebssystems.";
-
-        Alert alert = new Alert(Alert.AlertType.INFORMATION);
-        alert.setTitle("Sicherheitsstatus");
-        alert.setHeaderText("Ordinata Security Core");
-        alert.setContentText(text);
-        alert.getDialogPane().setMinWidth(620);
-        alert.showAndWait();
+        Konfigurationsanzeige.zeige(gebietListView.getScene().getWindow());
     }
 
     /** ORD-REST-04 (ORD-085): sichtbare Anzeige zentral gemeldeter Lesefehler; hoechstens ein Hinweis zugleich. */
@@ -3289,7 +3274,7 @@ public class PostverordnungenApp extends Application {
                 return;   // weitere Folgefehler waehrend eines offenen Hinweises nur protokollieren
             }
             Runnable anzeigen = () -> {
-                Alert alert = new Alert(Alert.AlertType.ERROR);
+                Alert alert = Meldungsdialoge.alert(Alert.AlertType.ERROR);
                 alert.setTitle("Ordinata – Lesefehler");
                 alert.setHeaderText("Daten konnten nicht vollständig gelesen werden");
                 alert.setContentText(text);
@@ -3314,7 +3299,7 @@ public class PostverordnungenApp extends Application {
         Thread.setDefaultUncaughtExceptionHandler((thread, fehler) -> {
             if (de.kluecki.ordinata.security.SchreibFehler.findeIn(fehler) != null) {
                 Runnable anzeigen = () -> {
-                    Alert alert = new Alert(SchreibfehlerAnzeige.istGespeichert(fehler)
+                    Alert alert = Meldungsdialoge.alert(SchreibfehlerAnzeige.istGespeichert(fehler)
                             ? Alert.AlertType.WARNING : Alert.AlertType.ERROR);
                     alert.setTitle("Ordinata – Speichern");
                     alert.setHeaderText(SchreibfehlerAnzeige.istGespeichert(fehler)
@@ -3336,10 +3321,11 @@ public class PostverordnungenApp extends Application {
                 return;
             }
             Runnable anzeigen = () -> {
-                Alert alert = new Alert(Alert.AlertType.WARNING);
+                Alert alert = Meldungsdialoge.alert(Alert.AlertType.WARNING);
                 alert.setTitle("Ordinata Security Core");
                 alert.setHeaderText("Vorgang abgebrochen – es wurden keine Daten verändert");
-                alert.setContentText(sa.getMessage());
+                alert.setContentText(sa.art() == SicherheitsAusnahme.Art.SCHREIBSPERRE
+                        ? SchreibfehlerAnzeige.sperrtext(sa.getMessage()) : sa.getMessage());
                 alert.show();
             };
             if (Platform.isFxApplicationThread()) {
@@ -3351,7 +3337,7 @@ public class PostverordnungenApp extends Application {
     }
 
     private void showAlert(String titel, String text) {
-        Alert alert = new Alert(Alert.AlertType.INFORMATION);
+        Alert alert = Meldungsdialoge.alert(Alert.AlertType.INFORMATION);
         alert.setTitle(titel);
         alert.setHeaderText(null);
         alert.setContentText(text);
@@ -3793,7 +3779,7 @@ public class PostverordnungenApp extends Application {
         // ORD-REST-02: Der Druck erhaelt dieselbe Seitenliste (Vorpruefung, eigenes Laden mit Fehlererkennung).
         return new PrintPdfService(Config.getImageRootPath(), (gebiet, band, seite) ->
                 seite < 1 || seite > seiten.size() ? null : new Image(seiten.get(seite - 1).toUri().toString()),
-                seiten);
+                seiten, gebietListView.getScene().getWindow());
     }
 
     /**
@@ -3906,29 +3892,11 @@ public class PostverordnungenApp extends Application {
             return;
         }
 
-        Alert alert = new Alert(Alert.AlertType.CONFIRMATION);
-        alert.setTitle("Druckmodus wählen");
-        alert.setHeaderText("Wie soll das Heft gedruckt werden?");
-
-        ButtonType btOriginalDruck = new ButtonType("Original (Farbe)");
-        ButtonType btSparmodus = new ButtonType("Sparmodus");
-        ButtonType btAbbrechen =
-                new ButtonType("Abbrechen", ButtonBar.ButtonData.CANCEL_CLOSE);
-
-        alert.getButtonTypes().setAll(
-                btOriginalDruck,
-                btSparmodus,
-                btAbbrechen
-        );
-
-        Optional<ButtonType> result = alert.showAndWait();
-
-        if (result.isEmpty() || result.get() == btAbbrechen) {
+        var druckmodus = PrintPdfService.waehleDruckmodus(gebietListView.getScene().getWindow(),
+                "Wie soll das Heft gedruckt werden?");
+        if (druckmodus.isEmpty()) {
             return;
         }
-
-        boolean sparmodus = result.get() == btSparmodus;
-
         PrintPdfService service = createPrintPdfService();
 
         service.printRange(
@@ -3937,7 +3905,7 @@ public class PostverordnungenApp extends Application {
                 selected.getSeiteVon(),
                 selected.getSeiteBis(),
                 "Heft " + selected.getHeftNummer(),
-                sparmodus
+                druckmodus.orElseThrow()
         );
 
     }
@@ -3952,24 +3920,11 @@ public class PostverordnungenApp extends Application {
             return;
         }
 
-        Alert alert = new Alert(Alert.AlertType.CONFIRMATION);
-        alert.setTitle("Druckmodus wählen");
-        alert.setHeaderText("Wie soll der Inhalt gedruckt werden?");
-
-        ButtonType btOriginalDruck = new ButtonType("Original (Farbe)");
-        ButtonType btSparmodus = new ButtonType("Sparmodus");
-        ButtonType btAbbrechen = new ButtonType("Abbrechen", ButtonBar.ButtonData.CANCEL_CLOSE);
-
-        alert.getButtonTypes().setAll(btOriginalDruck, btSparmodus, btAbbrechen);
-
-        Optional<ButtonType> result = alert.showAndWait();
-
-        if (result.isEmpty() || result.get() == btAbbrechen) {
+        var druckmodus = PrintPdfService.waehleDruckmodus(gebietListView.getScene().getWindow(),
+                "Wie soll der Inhalt gedruckt werden?");
+        if (druckmodus.isEmpty()) {
             return;
         }
-
-        boolean sparmodus = result.get() == btSparmodus;
-
         PrintPdfService service = createPrintPdfService();
         service.printRange(
                 aktuellesGebiet,
@@ -3977,7 +3932,7 @@ public class PostverordnungenApp extends Application {
                 selected.getSeiteVon(),
                 selected.getSeiteBis(),
                 selected.getTitel(),
-                sparmodus
+                druckmodus.orElseThrow()
         );
     }
 
@@ -3991,29 +3946,11 @@ public class PostverordnungenApp extends Application {
             return;
         }
 
-        Alert alert = new Alert(Alert.AlertType.CONFIRMATION);
-        alert.setTitle("Druckmodus wählen");
-        alert.setHeaderText("Wie soll der HeftEintrag gedruckt werden?");
-
-        ButtonType btOriginalDruck = new ButtonType("Original (Farbe)");
-        ButtonType btSparmodus = new ButtonType("Sparmodus");
-        ButtonType btAbbrechen =
-                new ButtonType("Abbrechen", ButtonBar.ButtonData.CANCEL_CLOSE);
-
-        alert.getButtonTypes().setAll(
-                btOriginalDruck,
-                btSparmodus,
-                btAbbrechen
-        );
-
-        Optional<ButtonType> result = alert.showAndWait();
-
-        if (result.isEmpty() || result.get() == btAbbrechen) {
+        var druckmodus = PrintPdfService.waehleDruckmodus(gebietListView.getScene().getWindow(),
+                "Wie soll der Hefteintrag gedruckt werden?");
+        if (druckmodus.isEmpty()) {
             return;
         }
-
-        boolean sparmodus = result.get() == btSparmodus;
-
         PrintPdfService service = createPrintPdfService();
 
         service.printRange(
@@ -4022,7 +3959,7 @@ public class PostverordnungenApp extends Application {
                 selected.getSeiteVon(),
                 selected.getSeiteBis(),
                 selected.getTitel(),
-                sparmodus
+                druckmodus.orElseThrow()
         );
     }
 

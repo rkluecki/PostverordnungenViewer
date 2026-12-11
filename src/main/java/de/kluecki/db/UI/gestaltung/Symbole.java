@@ -33,8 +33,8 @@ public final class Symbole {
     public enum Linie {
         FOLDER_OPEN, SEARCH, PENCIL, SAVE, TRASH_2, ZOOM_IN, ZOOM_OUT, MAXIMIZE, ROTATE_CW,
         ROTATE_CCW, REFRESH_CW, BOOK_OPEN, COLUMNS_2, ALIGN_LEFT, FILTER, SETTINGS, BOOKMARK,
-        NOTEBOOK_PEN, PLUS, X, CHEVRON_LEFT, CHEVRON_RIGHT, CHEVRONS_LEFT, CHEVRONS_RIGHT, COPY, UPLOAD,
-        LIST, FILE_TEXT, INFO, CHECK;
+        NOTEBOOK_PEN, PLUS, X, CHEVRON_LEFT, CHEVRON_RIGHT, CHEVRON_UP, CHEVRON_DOWN, CHEVRONS_LEFT, CHEVRONS_RIGHT, COPY, UPLOAD,
+        LIST, FILE_TEXT, INFO, CHECK, PRINTER, CIRCLE_HELP, CIRCLE_X, TRIANGLE_ALERT;
 
         public String bezeichnung() {
             return name().toLowerCase(java.util.Locale.ROOT).replace('_', '-');
@@ -57,6 +57,10 @@ public final class Symbole {
 
     /** 24er-Lucide-Zeichenfläche im 16-Pixel-Raster, mit skalierter Strichstärke. */
     public static Region linie(Linie symbol) {
+        return linie(symbol, 16);
+    }
+
+    static Region linie(Linie symbol, double groesse) {
         String teile = java.util.Objects.requireNonNull(Lucide.PFADE.getProperty(symbol.bezeichnung()),
                 symbol.bezeichnung());
         var zeichenflaeche = new javafx.scene.shape.Rectangle(24, 24, javafx.scene.paint.Color.TRANSPARENT);
@@ -67,12 +71,12 @@ public final class Symbole {
             pfad.getStyleClass().add("ord-lucide-strich");
             gruppe.getChildren().add(pfad);
         }
-        double faktor = 16.0 / 24;
+        double faktor = groesse / 24;
         gruppe.getTransforms().add(new javafx.scene.transform.Scale(faktor, faktor));
         var symbolflaeche = new javafx.scene.layout.StackPane(new javafx.scene.Group(gruppe));
-        symbolflaeche.setMinSize(16, 16);
-        symbolflaeche.setPrefSize(16, 16);
-        symbolflaeche.setMaxSize(16, 16);
+        symbolflaeche.setMinSize(groesse, groesse);
+        symbolflaeche.setPrefSize(groesse, groesse);
+        symbolflaeche.setMaxSize(groesse, groesse);
         symbolflaeche.setMouseTransparent(true);
         symbolflaeche.getProperties().put(Linie.class, symbol);
         return symbolflaeche;

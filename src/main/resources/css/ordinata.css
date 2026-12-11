@@ -399,6 +399,40 @@
     -fx-text-fill: -ord-warnung-text;
 }
 
+.ord-alert-symbol .ord-lucide-strich {
+    -fx-stroke: -ord-info;
+}
+.header-panel .ord-alert-symbol .ord-lucide-strich {
+    -fx-stroke: -ord-text-hell;
+}
+.warning .ord-alert-symbol .ord-lucide-strich {
+    -fx-stroke: -ord-warnung-text;
+}
+.error .ord-alert-symbol .ord-lucide-strich {
+    -fx-stroke: -ord-fehler;
+}
+.error .header-panel .ord-alert-symbol .ord-lucide-strich {
+    -fx-stroke: -ord-text-hell;
+}
+.ord-ausgabefortschritt,
+.ord-dokument-werkzeuge,
+.ord-dokument-info {
+    -fx-background-color: -ord-creme;
+    -fx-padding: 12;
+}
+.ord-dokument-werkzeuge {
+    -fx-border-color: -ord-creme-dunkel;
+    -fx-border-width: 0 0 1 0;
+}
+.ord-dokument-info {
+    -fx-border-color: -ord-creme-dunkel;
+    -fx-border-width: 0 1 0 0;
+}
+.ord-ausgabefortschritt .progress-bar,
+.ord-ausgabefortschritt .progress-indicator {
+    -fx-accent: -ord-dunkelgruen;
+}
+
 /* Meldungszeile im Fenster (Klasse Meldungsstil) */
 .ord-meldung {
     -fx-padding: 4 8 4 8;
@@ -653,10 +687,32 @@
     -fx-background-color: -ord-dunkelgruen;
 }
 
-.ord-startbild-flaeche {
+.ord-konfigurationsanzeige {
     -fx-background-color: -ord-creme;
-    -fx-border-color: -ord-archivgruen;
-    -fx-border-width: 1;
+    -fx-padding: 16;
+}
+
+.ord-konfiguration-gruppe,
+.ord-hilfe-schritt {
+    -fx-font-weight: bold;
+}
+
+.ord-konfiguration-gruppe,
+.ord-hilfe-kopf {
+    -fx-text-fill: -ord-dunkelgruen;
+}
+
+.ord-hilfe-kopf {
+    -fx-padding: 12;
+    -fx-font-weight: bold;
+}
+
+.ord-hilfe-hinweis:filled {
+    -fx-text-fill: -ord-info;
+}
+
+.ord-hilfe-hinweis:filled:selected {
+    -fx-text-fill: -ord-text-hell;
 }
 
 /* ORD-R04a */

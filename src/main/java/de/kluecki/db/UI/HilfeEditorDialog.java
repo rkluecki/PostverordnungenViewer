@@ -1,5 +1,9 @@
 package de.kluecki.db.UI;
 
+import de.kluecki.db.UI.gestaltung.Dialogbausteine;
+import de.kluecki.db.UI.gestaltung.Fensterregeln;
+import de.kluecki.db.UI.gestaltung.Meldungsdialoge;
+import de.kluecki.db.UI.gestaltung.Symbole;
 import de.kluecki.db.model.HilfeHinweis;
 import de.kluecki.db.model.HilfeSchritt;
 import de.kluecki.db.model.HilfeThema;
@@ -115,7 +119,7 @@ public class HilfeEditorDialog {
                     return;
                 }
 
-                bearbeiteSchritt(repo, lstThemen, lstSchritte, schritt);
+                bearbeiteSchritt(stage, repo, lstThemen, lstSchritte, schritt);
             }
         });
 
@@ -124,8 +128,8 @@ public class HilfeEditorDialog {
         Button btnSchrittLoeschen = new Button("Schritt löschen");
         Button btnSchliessen = new Button("Schließen");
         Button btnThemaLoeschen = new Button("Thema löschen");
-        Button btnSchrittHoch = new Button("↑");
-        Button btnSchrittRunter = new Button("↓");
+        Button btnSchrittHoch = new Button();
+        Button btnSchrittRunter = new Button();
         Button btnHinweisNeu = new Button("Hinweis neu");
         Button btnHinweisLoeschen = new Button("Hinweis löschen");
 
@@ -214,6 +218,7 @@ public class HilfeEditorDialog {
         btnThemaNeu.setOnAction(e -> {
 
             TextInputDialog dialog = new TextInputDialog();
+            gestalteTexteingabe(stage, dialog);
             dialog.setTitle("Neues Thema");
             dialog.setHeaderText("Neues Hilfethema anlegen");
             dialog.setContentText("Titel:");
@@ -257,6 +262,7 @@ public class HilfeEditorDialog {
             }
 
             TextInputDialog dialog = new TextInputDialog();
+            gestalteTexteingabe(stage, dialog);
             dialog.setTitle("Neuer Schritt");
             dialog.setHeaderText("Neuen Schritt anlegen");
             dialog.setContentText("Schritttext:");
@@ -293,7 +299,7 @@ public class HilfeEditorDialog {
                     lstSchritte.getSelectionModel().getSelectedItem();
 
             if (schritt == null) {
-                Alert alert = new Alert(Alert.AlertType.INFORMATION);
+                Alert alert = Meldungsdialoge.alert(Alert.AlertType.INFORMATION);
                 alert.setTitle("Hinweis");
                 alert.setHeaderText(null);
                 alert.setContentText("Bitte zuerst einen Schritt auswählen.");
@@ -301,7 +307,7 @@ public class HilfeEditorDialog {
                 return;
             }
 
-            Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
+            Alert confirm = Meldungsdialoge.alert(Alert.AlertType.CONFIRMATION);
             confirm.setTitle("Schritt löschen");
             confirm.setHeaderText(null);
             confirm.setContentText("Diesen Schritt wirklich löschen?");
@@ -337,7 +343,7 @@ public class HilfeEditorDialog {
                     repo.findSchritteZuThema(thema.getHilfeThemaID());
 
             if (!schritte.isEmpty()) {
-                Alert alert = new Alert(Alert.AlertType.WARNING);
+                Alert alert = Meldungsdialoge.alert(Alert.AlertType.WARNING);
                 alert.setTitle("Nicht möglich");
                 alert.setHeaderText(null);
                 alert.setContentText("Thema kann nicht gelöscht werden, da noch Schritte vorhanden sind.");
@@ -345,7 +351,7 @@ public class HilfeEditorDialog {
                 return;
             }
 
-            Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
+            Alert confirm = Meldungsdialoge.alert(Alert.AlertType.CONFIRMATION);
             confirm.setTitle("Thema löschen");
             confirm.setHeaderText(null);
             confirm.setContentText("Dieses Thema wirklich löschen?");
@@ -404,7 +410,7 @@ public class HilfeEditorDialog {
 
             if (hinweis == null) return;
 
-            Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
+            Alert confirm = Meldungsdialoge.alert(Alert.AlertType.CONFIRMATION);
             confirm.setTitle("Hinweis löschen");
             confirm.setHeaderText(null);
             confirm.setContentText("Diesen Hinweis wirklich löschen?");
@@ -428,22 +434,19 @@ public class HilfeEditorDialog {
             });
         });
 
-        Region spacer = new Region();
-        HBox.setHgrow(spacer, Priority.ALWAYS);
-
-        HBox buttonBar = new HBox(
-                10,
-                btnThemaNeu,
-                btnThemaLoeschen,
-                btnSchrittNeu,
-                btnSchrittLoeschen,
-                btnSchrittHoch,
-                btnSchrittRunter,
-                btnHinweisNeu,
-                btnHinweisLoeschen,
-                spacer,
-                btnSchliessen
-        );
+        Dialogbausteine.aktion(btnThemaNeu, Symbole.Linie.PLUS, false);
+        Dialogbausteine.aktion(btnThemaLoeschen, Symbole.Linie.TRASH_2, false);
+        Dialogbausteine.aktion(btnSchrittNeu, Symbole.Linie.PLUS, false);
+        Dialogbausteine.aktion(btnSchrittLoeschen, Symbole.Linie.TRASH_2, false);
+        Symbole.beschrifte(btnSchrittHoch, Symbole.Linie.CHEVRON_UP, "Schritt nach oben");
+        Symbole.beschrifte(btnSchrittRunter, Symbole.Linie.CHEVRON_DOWN, "Schritt nach unten");
+        Dialogbausteine.aktion(btnHinweisNeu, Symbole.Linie.PLUS, false);
+        Dialogbausteine.aktion(btnHinweisLoeschen, Symbole.Linie.TRASH_2, false);
+        Dialogbausteine.aktion(btnSchliessen, Symbole.Linie.X, false);
+        btnSchliessen.setCancelButton(true);
+        var buttonBar = Dialogbausteine.aktionsleiste(btnThemaNeu, btnThemaLoeschen,
+                btnSchrittNeu, btnSchrittLoeschen, btnSchrittHoch, btnSchrittRunter,
+                btnHinweisNeu, btnHinweisLoeschen, btnSchliessen);
 
         btnSchrittHoch.setOnAction(e -> {
 
@@ -524,22 +527,32 @@ public class HilfeEditorDialog {
         });
 
 
-        buttonBar.setPadding(new Insets(10, 0, 0, 0));
-
-        VBox root = new VBox(10, splitPane, buttonBar);
-        root.setPadding(new Insets(10));
-
-        Scene scene = new Scene(root, 900, 600);
-        stage.setScene(scene);
+        var root = new BorderPane(splitPane);
+        root.setBottom(buttonBar);
+        stage.setScene(new Scene(root));
+        Fensterregeln.platziereStartfenster(stage, 980, 600, 480, 340);
         stage.showAndWait();
     }
 
-    private static void bearbeiteSchritt(HilfeRepository repo,
+    private static void gestalteTexteingabe(Stage stage, TextInputDialog dialog) {
+        dialog.initOwner(stage);
+        Meldungsdialoge.kopfsymbol(dialog, Symbole.Linie.PENCIL);
+        var pane = dialog.getDialogPane();
+        var speichern = (Button) pane.lookupButton(ButtonType.OK);
+        speichern.setText("Speichern");
+        Dialogbausteine.aktion(speichern, Symbole.Linie.SAVE, true);
+        var abbrechen = (Button) pane.lookupButton(ButtonType.CANCEL);
+        abbrechen.setText("Abbrechen");
+        Dialogbausteine.aktion(abbrechen, Symbole.Linie.X, false);
+    }
+
+    private static void bearbeiteSchritt(Stage stage, HilfeRepository repo,
                                          ListView<HilfeThema> lstThemen,
                                          ListView<HilfeSchritt> lstSchritte,
                                          HilfeSchritt schritt) {
 
         TextInputDialog dialog = new TextInputDialog(schritt.getText());
+        gestalteTexteingabe(stage, dialog);
         dialog.setTitle("Schritt bearbeiten");
         dialog.setHeaderText("Schritttext ändern");
         dialog.setContentText("Text:");

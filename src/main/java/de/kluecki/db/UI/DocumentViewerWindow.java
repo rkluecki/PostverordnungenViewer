@@ -1,6 +1,8 @@
 package de.kluecki.db.UI;
 
 import de.kluecki.db.UI.gestaltung.Fensterregeln;
+import de.kluecki.db.UI.gestaltung.Meldungsdialoge;
+import de.kluecki.db.UI.gestaltung.Symbole;
 
 import javafx.geometry.Pos;
 import javafx.scene.Group;
@@ -9,14 +11,11 @@ import javafx.scene.control.*;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.BorderPane;
-import javafx.scene.layout.HBox;
+import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
 import de.kluecki.db.print.PrintPdfService;
-
-import java.util.Optional;
-
 
 public class DocumentViewerWindow {
 
@@ -48,76 +47,47 @@ public class DocumentViewerWindow {
         final boolean[] fitToWindow = {true};
         final double[] rotationAngle = {0};
 
-        Button btnZoomIn = new Button("+");
-        Button btnZoomOut = new Button("-");
+        Button btnZoomIn = Symbole.taste(Symbole.Linie.ZOOM_IN, "Vergrößern");
+        Button btnZoomOut = Symbole.taste(Symbole.Linie.ZOOM_OUT, "Verkleinern");
         Button btnFit = new Button("Anpassen");
-        Button btnOriginal = new Button("100%");
-        Button btnRotateLeft = new Button("⟲");
-        Button btnRotateRight = new Button("⟳");
-        Button btnReset = new Button("Reset");
-        Label lblZoom = new Label("100%");
-        HBox zoomBox = new HBox(lblZoom);
+        Button btnOriginal = new Button("100 %");
+        Button btnRotateLeft = Symbole.taste(Symbole.Linie.ROTATE_CCW, "Nach links drehen");
+        Button btnRotateRight = Symbole.taste(Symbole.Linie.ROTATE_CW, "Nach rechts drehen");
+        Button btnReset = Symbole.taste(Symbole.Linie.REFRESH_CW, "Drehung zurücksetzen und Bild einpassen");
+        Label lblZoom = new Label("100 %");
+        StackPane zoomBox = new StackPane(lblZoom);
         zoomBox.setAlignment(Pos.CENTER);
         zoomBox.setPrefWidth(90);
 
-        zoomBox.setStyle("""
-    -fx-border-color: #c0c0c0;
-    -fx-border-radius: 3;
-    -fx-background-radius: 3;
-    -fx-padding: 3 8 3 8;
-    -fx-background-color: #fafafa;
-""");
-        lblZoom.setStyle("-fx-font-weight: bold;");
-        btnZoomIn.setTooltip(new Tooltip("Vergrößern"));
-        btnZoomOut.setTooltip(new Tooltip("Verkleinern"));
-        btnFit.setTooltip(new Tooltip("Bild ins Fenster einpassen"));
-        btnRotateLeft.setTooltip(new Tooltip("90° nach links drehen"));
-        btnRotateRight.setTooltip(new Tooltip("90° nach rechts drehen"));
-        btnReset.setTooltip(new Tooltip("Rotation zurücksetzen und neu anpassen"));
-        btnOriginal.setTooltip(new Tooltip("Originalgröße anzeigen (100%)"));
+        Symbole.beschrifte(btnFit, Symbole.Linie.MAXIMIZE, "Bild ins Fenster einpassen");
+        btnOriginal.setTooltip(new Tooltip("Originalgröße anzeigen (100 %)"));
         Button btnPrint = new Button("Drucken");
-        btnPrint.setTooltip(new Tooltip("Seite drucken"));
+        Symbole.beschrifte(btnPrint, Symbole.Linie.PRINTER, "Seite drucken");
         Button btnPdf = new Button("PDF");
-        btnPdf.setTooltip(new Tooltip("Seite als PDF speichern"));
+        Symbole.beschrifte(btnPdf, Symbole.Linie.FILE_TEXT, "Seite als PDF speichern");
 
-        HBox toolbar = new HBox(10, btnZoomIn, btnZoomOut, btnFit, btnOriginal, btnRotateLeft, btnRotateRight, btnReset, zoomBox, btnPrint, btnPdf);
-        toolbar.setStyle("""
-            -fx-padding: 5;
-            -fx-background-color: #f0f0f0;
-            -fx-border-color: #d0d0d0;
-        """);
+        FlowPane toolbar = new FlowPane(8, 6, btnZoomIn, btnZoomOut, btnFit, btnOriginal,
+                btnRotateLeft, btnRotateRight, btnReset, zoomBox, btnPrint, btnPdf);
+        toolbar.getStyleClass().add("ord-dokument-werkzeuge");
 
         VBox infoPanel = new VBox(10);
         infoPanel.setPrefWidth(260);
         infoPanel.setMinWidth(220);
-        infoPanel.setStyle("""
-            -fx-padding: 10;
-            -fx-background-color: #f7f7f7;
-            -fx-border-color: #d0d0d0;
-            -fx-border-width: 0 1 0 0;
-        """);
-
-        Label lblInfoTitel = new Label("Dokument-Info");
-        lblInfoTitel.setStyle("-fx-font-weight: bold; -fx-font-size: 14px;");
+        infoPanel.getStyleClass().add("ord-dokument-info");
 
         Label lblTitel = new Label("Titel: " + titel);
         Label lblQuelle = new Label("Quelle: " + quelle);
         Label lblJahr = new Label("Jahr: " + jahr);
         Label lblTyp = new Label("Typ: " + typ);
-        Label lblSeite = new Label("Seite: 1");
-        Label lblHinweis = new Label("Hinweis: Platzhalter für spätere Detaildaten");
-
-        infoPanel.getChildren().addAll(
-                lblInfoTitel,
-                lblTitel,
-                lblQuelle,
-                lblJahr,
-                lblTyp,
-                lblSeite,
-                lblHinweis
-        );
+        infoPanel.getChildren().addAll(lblTitel, lblQuelle, lblJahr, lblTyp);
+        for (var label : new Label[]{lblTitel, lblQuelle, lblJahr, lblTyp}) {
+            label.setWrapText(true);
+        }
 
         Runnable updateImageView = () -> {
+            if (image == null || image.isError()) {
+                return;
+            }
             double imageWidth = image.getWidth();
             double imageHeight = image.getHeight();
 
@@ -177,6 +147,9 @@ public class DocumentViewerWindow {
                 return;
             }
 
+            if (image == null || image.isError()) {
+                return;
+            }
             double imageWidth = image.getWidth();
             double imageHeight = image.getHeight();
 
@@ -244,50 +217,17 @@ public class DocumentViewerWindow {
             updateImageView.run();
         });
 
+        var ausgabe = new PrintPdfService(stage);
         btnPrint.setOnAction(e -> {
-
             if (image == null) {
-                Alert alert = new Alert(Alert.AlertType.WARNING);
-                alert.setTitle("Hinweis");
-                alert.setHeaderText(null);
-                alert.setContentText("Kein Bild zum Drucken vorhanden.");
-                alert.showAndWait();
+                Meldungsdialoge.zeige(stage, Alert.AlertType.WARNING, "Drucken", "Seitenbild fehlt",
+                        "Kein Bild zum Drucken vorhanden.");
                 return;
             }
-
-            Alert alert = new Alert(Alert.AlertType.CONFIRMATION);
-            alert.setTitle("Druckmodus wählen");
-            alert.setHeaderText("Wie soll gedruckt werden?");
-
-            ButtonType btnOriginalDruck = new ButtonType("Original (Farbe)");
-            ButtonType btnSparmodus = new ButtonType("Sparmodus");
-            ButtonType btnAbbrechen = new ButtonType("Abbrechen", ButtonBar.ButtonData.CANCEL_CLOSE);
-
-            alert.getButtonTypes().setAll(btnOriginalDruck, btnSparmodus, btnAbbrechen);
-
-            Optional<ButtonType> result = alert.showAndWait();
-
-            if (result.isEmpty() || result.get() == btnAbbrechen) {
-                return;
-            }
-
-            boolean sparmodus = result.get() == btnSparmodus;
-
-            PrintPdfService service = new PrintPdfService(
-                    de.kluecki.db.config.Config.getImageRootPath(),
-                    (gebiet, bandJahr, seite) -> null
-            );
-
-            service.printSinglePage(image, sparmodus);
+            PrintPdfService.waehleDruckmodus(stage, "Wie soll die Seite gedruckt werden?")
+                    .ifPresent(sparmodus -> ausgabe.printSinglePage(image, sparmodus));
         });
-
-        btnPdf.setOnAction(e -> {
-            PrintPdfService service = new PrintPdfService(
-                    de.kluecki.db.config.Config.getImageRootPath(),
-                    (gebiet, bandJahr, seite) -> null
-            );
-            service.exportSinglePageToPdf(image, pdfVorschlag != null ? pdfVorschlag : titel);
-        });
+        btnPdf.setOnAction(e -> ausgabe.exportSinglePageToPdf(image, pdfVorschlag != null ? pdfVorschlag : titel));
 
         scrollPane.viewportBoundsProperty().addListener((obs, oldBounds, newBounds) -> {
             if (fitToWindow[0]) {
@@ -316,7 +256,10 @@ public class DocumentViewerWindow {
         });
 
         BorderPane contentPane = new BorderPane();
-        contentPane.setLeft(infoPanel);
+        var metadaten = new ScrollPane(infoPanel);
+        metadaten.setFitToWidth(true);
+        metadaten.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        contentPane.setLeft(metadaten);
         contentPane.setCenter(scrollPane);
 
         BorderPane root = new BorderPane();
@@ -325,7 +268,7 @@ public class DocumentViewerWindow {
 
         Scene scene = new Scene(root, 1400, 950);
         stage.setScene(scene);
-        Fensterregeln.platziereStartfenster(stage, 1400, 950, 1000, 640);
+        Fensterregeln.platziereStartfenster(stage, 1400, 950, 640, 420);
 
         stage.show();
         updateImageView.run();
