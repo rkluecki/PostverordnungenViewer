@@ -273,6 +273,21 @@
     -fx-text-fill: -ord-text;
 }
 
+/* Modena nutzt beim Hover den dunklen Akzent zur Textableitung, malt aber eine helle Fläche. */
+.combo-box-popup > .list-view .list-cell:filled {
+    -fx-text-fill: -ord-text;
+}
+
+/* Die spezifischere Auswahlregel gilt auch mit Hover und Fokus. */
+.combo-box-popup > .list-view .list-cell:filled:selected {
+    -fx-background: -ord-dunkelgruen;
+    -fx-text-fill: -ord-text-hell;
+}
+
+.combo-box-popup > .list-view .list-cell:filled:disabled {
+    -fx-opacity: 0.85;
+}
+
 .table-view .placeholder .label,
 .list-view .placeholder .label {
     -fx-text-fill: -ord-text-gedaempft;

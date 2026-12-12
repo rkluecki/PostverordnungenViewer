@@ -89,7 +89,10 @@ final class FensterzustandSpeicher {
     }
 
     boolean speichere(Zustand zustand) {
-        if (ordner == null) return false;
+        if (ordner == null) {
+            System.err.println("Fensterzustand nicht gespeichert: kein gültiger lokaler Profilordner.");
+            return false;
+        }
         Path temporaer = null;
         try {
             Path datei = pruefeZiel();
@@ -115,6 +118,7 @@ final class FensterzustandSpeicher {
             Files.move(temporaer, datei, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             return true;
         } catch (IOException | RuntimeException fehler) {
+            System.err.println("Fensterzustand nicht gespeichert: lokales Ziel oder Schreibvorgang fehlgeschlagen.");
             return false;
         } finally {
             if (temporaer != null) {

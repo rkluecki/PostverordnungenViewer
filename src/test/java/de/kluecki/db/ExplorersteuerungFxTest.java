@@ -20,6 +20,7 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static de.kluecki.db.Quellenexplorer.Spaltenrolle.FLEXIBEL;
 import static de.kluecki.db.QuellenAuswahl.Ebene.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
@@ -66,9 +67,10 @@ class ExplorersteuerungFxTest {
     @BeforeEach
     void aufbau() throws Throwable {
         aufFx(() -> {
-            hefte = Quellenexplorer.tabelle(Quellenexplorer.spalte("Heft", 80, Heft::getHeftNummer));
-            eintraege = Quellenexplorer.tabelle(Quellenexplorer.spalte("Titel", 120, HeftEintrag::getTitel));
-            inhalte = Quellenexplorer.tabelle(Quellenexplorer.spalte("Titel", 120, InhaltTabellenEintrag::getTitel));
+            hefte = Quellenexplorer.tabelle(Quellenexplorer.spalte("Heft", 80, FLEXIBEL, Heft::getHeftNummer));
+            eintraege = Quellenexplorer.tabelle(Quellenexplorer.spalte("Titel", 120, FLEXIBEL, HeftEintrag::getTitel));
+            inhalte = Quellenexplorer.tabelle(
+                    Quellenexplorer.spalte("Titel", 120, FLEXIBEL, InhaltTabellenEintrag::getTitel));
             typfilter = new ComboBox<>();
             typfilter.getItems().add("Alle");
             typfilter.getSelectionModel().selectFirst();
@@ -441,6 +443,64 @@ class ExplorersteuerungFxTest {
             assertEquals(1, seitenspruenge - vorher);
             assertEquals(12, auswahl.heftEintrag());
             assertEquals("Verordnung", typfilter.getValue());
+        });
+    }
+
+    @Test
+    void doppelklickAufUngewaehltesHeftSpringtAuchBeiVerzoegertemLadenGenauEinmal() throws Throwable {
+        waehleHeftUndWarte();
+        var zielheft = new Heft();
+        zielheft.setHeftID(2);
+        zielheft.setHeftNummer("2");
+        zielheft.setSeiteVon(14);
+        zielheft.setSeiteBis(20);
+        var zieleintrag = eintrag(21, "Verordnung in Heft 2", "Verordnung", 15, 17);
+        zieleintrag.setHeftID(2);
+        var ladeBeginn = new CountDownLatch(1);
+        var ladeFreigabe = new CountDownLatch(1);
+        vorRueckgabe.set(() -> {
+            ladeBeginn.countDown();
+            try {
+                assertTrue(ladeFreigabe.await(5, TimeUnit.SECONDS));
+            } catch (InterruptedException unterbrochen) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(unterbrochen);
+            }
+        });
+        var vorher = new AtomicInteger();
+        try {
+            aufFx(() -> {
+                blaettern(7);
+                hefte.getItems().add(zielheft);
+                eintragsbestand = List.of(zieleintrag);
+                assertNotSame(zielheft, hefte.getSelectionModel().getSelectedItem());
+                vorher.set(seitenspruenge);
+                klicke(zeileFuer(hefte, zielheft), 1);
+                assertTrue(steuerung.laedt());
+            });
+            assertTrue(ladeBeginn.await(5, TimeUnit.SECONDS));
+            aufFx(() -> {
+                assertTrue(steuerung.laedt());
+                assertTrue(eintraege.getItems().isEmpty());
+                klicke(zeileFuerAuswahl(hefte), 2);
+                assertEquals(14, seite);
+                assertEquals(vorher.get() + 1, seitenspruenge);
+            });
+        } finally {
+            ladeFreigabe.countDown();
+        }
+        warteBis(() -> !steuerung.laedt());
+        aufFx(() -> {
+            assertEquals(14, seite);
+            assertEquals(vorher.get() + 1, seitenspruenge);
+            assertEquals(2, auswahl.heft());
+            assertSame(zielheft, hefte.getSelectionModel().getSelectedItem());
+            assertTrue(auswahl.geschuetzt(HEFT));
+            assertEquals(new QuellenAuswahl.Bereich(14, 20), auswahl.navigationsbereich(20));
+            assertEquals(List.of(zieleintrag), eintraege.getItems());
+            assertNull(auswahl.heftEintrag());
+            assertNull(eintraege.getSelectionModel().getSelectedItem());
+            assertTrue(inhalte.getItems().isEmpty());
         });
     }
 

@@ -331,26 +331,29 @@ public class PostverordnungenApp extends Application {
 
 
         heftListView = Quellenexplorer.tabelle(
-                Quellenexplorer.spalte("Heft", 145, heft -> "Heft " + heft.getHeftNummer()),
-                Quellenexplorer.spalte("Seiten", 75, heft -> seitenbereich(heft.getSeiteVon(), heft.getSeiteBis())));
+                Quellenexplorer.spalte("Heft", 145, Quellenexplorer.Spaltenrolle.FLEXIBEL,
+                        heft -> "Heft " + heft.getHeftNummer()),
+                Quellenexplorer.spalte("Seiten", 75, Quellenexplorer.Spaltenrolle.KOMPAKT,
+                        heft -> seitenbereich(heft.getSeiteVon(), heft.getSeiteBis())));
 
         VBox imageToolbar = createImageToolbar();
 
 
-        lblSeitenmarkierung = new Label("Keine Seitenmarkierung");
-        lblSeitenmarkierung.getStyleClass().add("ord-kontextangabe");
+        lblSeitenmarkierung = navigationshinweis("Keine Seitenmarkierung", Linie.BOOKMARK);
 
 
-        lblForschungsnotiz = new Label("");
-        lblForschungsnotiz.getStyleClass().add("ord-kontextangabe");
+        lblForschungsnotiz = navigationshinweis("", Linie.NOTEBOOK_PEN);
 
         tblHeftEintraege = createHeftEintraegeTable();
 
 
         lstInhalteDetail = Quellenexplorer.tabelle(
-                Quellenexplorer.spalte("Nr.", 52, InhaltTabellenEintrag::getNrAnzeige),
-                Quellenexplorer.spalte("Titel", 180, InhaltTabellenEintrag::getTitel),
-                Quellenexplorer.spalte("Seiten", 70, InhaltTabellenEintrag::getSeite));
+                Quellenexplorer.spalte("Nr.", 52, Quellenexplorer.Spaltenrolle.KOMPAKT,
+                        InhaltTabellenEintrag::getNrAnzeige),
+                Quellenexplorer.spalte("Titel", 180, Quellenexplorer.Spaltenrolle.FLEXIBEL,
+                        InhaltTabellenEintrag::getTitel),
+                Quellenexplorer.spalte("Seiten", 70, Quellenexplorer.Spaltenrolle.KOMPAKT,
+                        InhaltTabellenEintrag::getSeite));
 
 
         currentImage = new Image(getClass().getResourceAsStream("/images/Ordinata_splash.png"));
@@ -2545,8 +2548,6 @@ public class PostverordnungenApp extends Application {
         btnErsteSeite.setOnAction(e -> springeImBereich(Integer.MIN_VALUE));
         btnLetzteSeite.setOnAction(e -> springeImBereich(Integer.MAX_VALUE));
 
-        bindeNavigationshinweis(lblSeitenmarkierung, Linie.BOOKMARK);
-        bindeNavigationshinweis(lblForschungsnotiz, Linie.NOTEBOOK_PEN);
         for (Button taste : List.of(btnErsteSeite, minusZehn, minusFuenf, btnZurueck, btnWeiter,
                 plusFuenf, plusZehn, btnLetzteSeite)) taste.getStyleClass().add(Stilklassen.PRIMAER);
         ToolBar bildNavigation = new ToolBar(btnErsteSeite, minusZehn, minusFuenf, btnZurueck,
@@ -2556,16 +2557,27 @@ public class PostverordnungenApp extends Application {
         return bildNavigation;
     }
 
-    private static void bindeNavigationshinweis(Label label, Linie symbol) {
+    static Label navigationshinweis(String text, Linie symbol) {
+        Label label = new Label(text) {
+            @Override
+            protected double computePrefWidth(double hoehe) {
+                // Der ToolBarSkin entscheidet anhand der bevorzugten Breite, was in den Überlauf wandert.
+                return Math.min(240, super.computePrefWidth(hoehe));
+            }
+        };
+        label.getStyleClass().add("ord-kontextangabe");
         label.setGraphic(Symbole.linie(symbol));
         label.setMaxWidth(240);
-        label.setMinWidth(Region.USE_PREF_SIZE);
+        label.setTextOverrun(OverrunStyle.ELLIPSIS);
         label.visibleProperty().bind(label.textProperty().isNotEmpty());
         label.managedProperty().bind(label.visibleProperty());
         Tooltip tooltip = new Tooltip();
+        tooltip.setWrapText(true);
+        tooltip.setMaxWidth(480);
         tooltip.textProperty().bind(label.textProperty());
         label.setTooltip(tooltip);
         label.accessibleTextProperty().bind(label.textProperty());
+        return label;
     }
 
     private Button sprungTaste(int schritt) {

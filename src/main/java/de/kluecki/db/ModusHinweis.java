@@ -35,7 +35,7 @@ public final class ModusHinweis {
     public static String stil(Betriebsmodus modus) {
         return BASIS + switch (modus) {
             case NUR_LESEN -> "-fx-background-color: #f2c200; -fx-text-fill: black;";
-            case KORREKTUR -> "-fx-background-color: #e07000; -fx-text-fill: white;";
+            case KORREKTUR -> "-fx-background-color: #e07000; -fx-text-fill: black;";
             case TEMPTEST -> "-fx-background-color: #c00000; -fx-text-fill: white; -fx-font-size: 13px;";
             case REGELBETRIEB -> "";
         };

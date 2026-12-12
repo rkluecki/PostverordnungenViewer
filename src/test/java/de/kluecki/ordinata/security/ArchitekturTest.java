@@ -2,6 +2,8 @@ package de.kluecki.ordinata.security;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -17,6 +19,7 @@ import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -28,6 +31,11 @@ class ArchitekturTest {
     private static final Path QUELLEN = Path.of("src/main/java");
     private static final String CORE = "de/kluecki/ordinata/security/".replace('/', java.io.File.separatorChar);
     private static final Map<Path, String> DATEIEN = new LinkedHashMap<>();
+    private static final Pattern DATEISYSTEM_SCHREIBZUGRIFF = Pattern.compile(
+            "\\.mkdirs?\\(|\\.renameTo\\(|\\.delete\\(\\)|"
+            + "Files\\.(write\\w*|delete\\w*|move|copy|createDirector\\w*"
+            + "|createTempFile|newOutputStream|newBufferedWriter)\\s*\\("
+            + "|\\.save\\(|new FileOutputStream|new FileWriter|ImageIO\\.write|FileChannel\\.open\\(");
 
     @BeforeAll
     static void lesen() throws IOException {
@@ -149,24 +157,17 @@ class ArchitekturTest {
     /** Dateisystem-Schreibzugriffe nur an bekannten, abgesicherten Stellen. */
     @Test
     void dateisystemSchreibzugriffeNurAnBekanntenStellen() {
-        Pattern schreiben = Pattern.compile("\\.mkdirs?\\(|\\.renameTo\\(|\\.delete\\(\\)|Files\\.(write\\w*|delete\\w*|move|copy|createDirector\\w*)\\("
-                + "|\\.save\\(|new FileOutputStream|new FileWriter|ImageIO\\.write|FileChannel\\.open\\(");
         Map<String, Integer> erlaubt = Map.of(
                 "PostverordnungenApp.java", 6,   // Gebiet/Band anlegen, loeschen, umbenennen - alle hinter Schreibschutz
-                "PrintPdfService.java", 3,        // PDF-Ausgabe nur nach Pfadpruefung: Teildatei speichern,
+                "PrintPdfService.java", 4,        // PDF-Ausgabe nur nach Pfadpruefung: Teildatei anlegen und speichern,
                                                   // auf das geprueftes Ziel umbenennen, bei Fehler loeschen
                 "Sicherheitsprotokoll.java", 1,   // Protokoll
                 "Schreibjournal.java", 4);        // ORD-SEC-02b(.1/.2b/.3a): Journal/Bindung nur Anhaengen, zentrale Instanzsperre + Ordner, GUID-Kennung (CREATE_NEW)
         DATEIEN.forEach((p, c) -> {
-            Matcher m = schreiben.matcher(c);
-            int anzahl = 0;
-            while (m.find()) {
-                anzahl++;
-            }
             String name = p.getFileName().toString();
             if (name.equals("FensterzustandSpeicher.java")) {
                 assertTrue(p.endsWith(Path.of("de/kluecki/db/FensterzustandSpeicher.java")));
-                assertEquals(4, anzahl);
+                pruefeAnzahlSchreibstellen(name, c, 5);
                 for (String schreibstelle : List.of("Files.createDirectory(ordner)",
                         "Files.createTempFile(ordner, \"fensterzustand-\", \".tmp\")",
                         "Files.write(temporaer, ausgabe.toByteArray(), LinkOption.NOFOLLOW_LINKS)",
@@ -179,9 +180,22 @@ class ArchitekturTest {
                 assertTrue(c.contains("ordner.resolve(DATEI)"));
                 assertTrue(c.contains("DATEI = \"fensterzustand.properties\""));
             } else {
-                assertEquals(erlaubt.getOrDefault(name, 0), anzahl, "Dateisystem-Schreibzugriffe in " + p);
+                pruefeAnzahlSchreibstellen(p.toString(), c, erlaubt.getOrDefault(name, 0));
             }
         });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Files.createTempFile(ordner, \"test\", \".tmp\")",
+            "Files.newOutputStream(datei)", "java.nio.file.Files.newBufferedWriter(datei)"})
+    void nichtErlaubteSchreibstelleWirdAbgewiesen(String aufruf) {
+        assertThrows(AssertionError.class,
+                () -> pruefeAnzahlSchreibstellen("NeueKlasse.java", aufruf, 0));
+    }
+
+    private static void pruefeAnzahlSchreibstellen(String datei, String quelltext, int erlaubt) {
+        assertEquals(erlaubt, DATEISYSTEM_SCHREIBZUGRIFF.matcher(quelltext).results().count(),
+                "Dateisystem-Schreibzugriffe in " + datei);
     }
 
     @Test

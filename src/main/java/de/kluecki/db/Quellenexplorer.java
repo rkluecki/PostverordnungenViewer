@@ -27,6 +27,8 @@ import java.util.function.Function;
 
 /** Enthält die Explorer-Ansicht. Auswahl, Leseaufträge und Aktionen gehören dem Arbeitsplatz. */
 final class Quellenexplorer extends VBox {
+    enum Spaltenrolle { FLEXIBEL, KOMPAKT }
+
     Quellenexplorer(TableView<Heft> hefte, TableView<HeftEintrag> eintraege,
                     TableView<InhaltTabellenEintrag> inhalte, ComboBox<String> filter,
                     Button bearbeiten, Runnable schliessen, Node... kopfaktionen) {
@@ -85,13 +87,6 @@ final class Quellenexplorer extends VBox {
         tabelle.setFixedCellSize(28);
         tabelle.getColumns().addAll(spalten);
         Dialogbausteine.tabelle(tabelle);
-        for (TableColumn<T, String> spalte : spalten) {
-            if ("Seiten".equals(spalte.getText()) || "Nr.".equals(spalte.getText())) {
-                kompakt(spalte, spalte.getPrefWidth());
-            } else {
-                spalte.setMinWidth(45);
-            }
-        }
         return tabelle;
     }
 
@@ -109,9 +104,15 @@ final class Quellenexplorer extends VBox {
         datum.visibleProperty().bind(tabelle.widthProperty().greaterThanOrEqualTo(430));
     }
 
-    static <T> TableColumn<T, String> spalte(String titel, double breite, Function<T, String> text) {
+    static <T> TableColumn<T, String> spalte(String titel, double breite, Spaltenrolle rolle,
+                                             Function<T, String> text) {
         TableColumn<T, String> spalte = new TableColumn<>(titel);
         spalte.setPrefWidth(breite);
+        if (rolle == Spaltenrolle.KOMPAKT) {
+            kompakt(spalte, breite);
+        } else {
+            spalte.setMinWidth(45);
+        }
         spalte.setSortable(false);
         spalte.setCellValueFactory(zeile -> new ReadOnlyStringWrapper(text.apply(zeile.getValue())));
         spalte.setCellFactory(col -> new TableCell<>() {

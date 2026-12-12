@@ -4,6 +4,9 @@ import javafx.geometry.Rectangle2D;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -77,9 +80,21 @@ class FensterzustandSpeicherTest {
     void blockierterZielordnerFuehrtZuKeinemAusweichpfad() throws Exception {
         Path blockiert = Files.writeString(profil.resolve("Ordinata"), "Bestand");
         var speicher = FensterzustandSpeicher.ausBenutzerprofil(profil.toString());
-        assertFalse(speicher.speichere(zustand(QuellenAuswahl.Ansicht.OCR)));
+        var meldungen = new ByteArrayOutputStream();
+        PrintStream vorher = System.err;
+        try (var ausgabe = new PrintStream(meldungen, true, StandardCharsets.UTF_8)) {
+            System.setErr(ausgabe);
+            assertFalse(speicher.speichere(zustand(QuellenAuswahl.Ansicht.OCR)));
+            assertFalse(FensterzustandSpeicher.ausBenutzerprofil("relativ")
+                    .speichere(zustand(QuellenAuswahl.Ansicht.OCR)));
+        } finally {
+            System.setErr(vorher);
+        }
+        assertEquals(java.util.List.of(
+                "Fensterzustand nicht gespeichert: lokales Ziel oder Schreibvorgang fehlgeschlagen.",
+                "Fensterzustand nicht gespeichert: kein gültiger lokaler Profilordner."),
+                meldungen.toString(StandardCharsets.UTF_8).lines().toList());
         assertTrue(speicher.lade().isEmpty());
         assertEquals("Bestand", Files.readString(blockiert));
-        assertFalse(FensterzustandSpeicher.ausBenutzerprofil("relativ").speichere(zustand(QuellenAuswahl.Ansicht.OCR)));
     }
 }

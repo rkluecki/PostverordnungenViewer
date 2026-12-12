@@ -2,6 +2,7 @@ package de.kluecki.db;
 
 import de.kluecki.db.UI.gestaltung.Gestaltung;
 import de.kluecki.db.UI.gestaltung.Symbole;
+import de.kluecki.db.model.BandNavigationEintrag;
 import de.kluecki.db.model.Heft;
 import de.kluecki.db.model.HeftEintrag;
 import javafx.application.Platform;
@@ -21,6 +22,8 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
+import static de.kluecki.db.Quellenexplorer.Spaltenrolle.FLEXIBEL;
+import static de.kluecki.db.Quellenexplorer.Spaltenrolle.KOMPAKT;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
@@ -35,6 +38,65 @@ class FeinschliffFxTest {
             Platform.runLater(bereit::countDown);
         }
         assertTrue(bereit.await(10, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void navigationshinweiseKuerzenLangtextUndBehaltenDenVolltext() throws Throwable {
+        aufFx(() -> {
+            var pruefung = pruefszene(1280);
+            var navigation = pruefung.navigation();
+            var hinweise = navigation.getItems().stream().filter(Label.class::isInstance)
+                    .map(Label.class::cast).toList();
+            var markierung = hinweise.get(0);
+            var notiz = hinweise.get(1);
+            String kurz = "Notiz: prüfen";
+            notiz.setText(kurz);
+            pruefung.wurzel().layout();
+            assertEquals(kurz, ((javafx.scene.text.Text) notiz.lookup(".text")).getText());
+            assertEquals(kurz, notiz.getTooltip().getText());
+            assertEquals(kurz, notiz.getAccessibleText());
+            assertTrue(notiz.prefWidth(-1) < 240);
+            assertEquals(markierung.getText(), markierung.getTooltip().getText());
+            assertEquals(markierung.getText(), markierung.getAccessibleText());
+
+            String lang = "Notiz: " + "Jahresbericht und Amtsblatt vergleichen. ".repeat(12);
+            notiz.setText(lang);
+            pruefung.wurzel().layout();
+            assertEquals(240, notiz.prefWidth(-1));
+            assertTrue(notiz.minWidth(-1) < notiz.prefWidth(-1));
+            assertTrue(navigation.lookupAll(".label").contains(notiz), "Langtext bleibt bei Platz in der Leiste");
+            assertTrue(((javafx.scene.text.Text) notiz.lookup(".text")).getText().endsWith("..."));
+            assertEquals(lang, notiz.getTooltip().getText());
+            assertTrue(notiz.getTooltip().isWrapText());
+            assertEquals(lang, notiz.getAccessibleText());
+
+            pruefung.wurzel().resize(410, 460);
+            pruefung.wurzel().layout();
+            assertTrue(navigation.lookup(".tool-bar-overflow-button").isVisible());
+            assertFalse(navigation.lookupAll(".label").contains(notiz), "Bei enger Leiste greift der Überlauf");
+            assertEquals(lang, notiz.getAccessibleText());
+
+            notiz.setText("");
+            assertFalse(notiz.isVisible());
+            assertFalse(notiz.isManaged());
+        });
+    }
+
+    @Test
+    void spaltenbreiteFolgtDerRolleAuchBeiAnderemSpaltentitel() throws Throwable {
+        aufFx(() -> {
+            var kompakt = Quellenexplorer.spalte("Blattbereich", 75, KOMPAKT, Heft::getHeftNummer);
+            var flexibel = Quellenexplorer.spalte("Seiten", 145, FLEXIBEL, Heft::getHeftNummer);
+            var tabelle = Quellenexplorer.tabelle(kompakt, flexibel);
+            kompakt.setText("Umbenannt");
+
+            assertEquals(75, tabelle.getColumns().getFirst().getWidth());
+            assertEquals(75, kompakt.getMinWidth());
+            assertEquals(75, kompakt.getMaxWidth());
+            assertFalse(kompakt.isResizable());
+            assertEquals(45, flexibel.getMinWidth());
+            assertTrue(flexibel.isResizable());
+        });
     }
 
     @Test
@@ -129,6 +191,127 @@ class FeinschliffFxTest {
     }
 
     @Test
+    void comboBoxPopupsHabenLesbareNormaleUndMarkierteZellen() throws Throwable {
+        var bandzelle = PostverordnungenApp.class.getDeclaredMethod("neueBandzelle", boolean.class);
+        bandzelle.setAccessible(true);
+        aufFx(() -> {
+            Platform.setImplicitExit(false);
+            var gebiet = new ComboBox<String>();
+            gebiet.getItems().addAll("Baden", "Bayern");
+            var filter = new ComboBox<String>();
+            filter.getItems().addAll("Alle", "Verordnung");
+            var band = new ComboBox<BandNavigationEintrag>();
+            band.getItems().addAll(new BandNavigationEintrag(1, null, 1842, null, null, null, null),
+                    new BandNavigationEintrag(2, 1, 1842, "Unterband", null, null, null));
+            band.setCellFactory(liste -> {
+                try {
+                    @SuppressWarnings("unchecked")
+                    var zelle = (ListCell<BandNavigationEintrag>) bandzelle.invoke(null, true);
+                    return zelle;
+                } catch (ReflectiveOperationException fehler) {
+                    throw new AssertionError(fehler);
+                }
+            });
+            var wurzel = new HBox(8, gebiet, band, filter);
+            var szene = new Scene(wurzel, 500, 140);
+            szene.getStylesheets().add(Gestaltung.stylesheetUrl());
+            var fenster = new javafx.stage.Stage();
+            try {
+                fenster.setScene(szene);
+                fenster.show();
+                pruefeComboBoxOhneAuswahl(gebiet);
+                for (var auswahl : java.util.List.of(gebiet, band, filter)) {
+                    pruefeComboBoxPopup(auswahl);
+                }
+            } finally {
+                fenster.close();
+            }
+        });
+    }
+
+    private static void pruefeComboBoxOhneAuswahl(ComboBox<?> auswahl) {
+        assertNull(auswahl.getValue());
+        auswahl.show();
+        try {
+            var skin = (javafx.scene.control.skin.ComboBoxListViewSkin<?>) auswahl.getSkin();
+            var liste = (ListView<?>) skin.getPopupContent();
+            liste.applyCss();
+            liste.layout();
+            var zelle = (ListCell<?>) liste.lookup(".list-cell:filled");
+            assertNotNull(zelle);
+            assertFalse(zelle.isSelected());
+            assertEquals(Color.web("#24352D"), zelle.getTextFill());
+            assertEquals(Color.web("#FFFDF7"), zelle.getBackground().getFills().getLast().getFill());
+
+            var hover = PseudoClass.getPseudoClass("hover");
+            zelle.pseudoClassStateChanged(hover, true);
+            liste.applyCss();
+            assertEquals(Color.web("#D4E5C8"), zelle.getBackground().getFills().getLast().getFill());
+            assertEquals(Color.web("#24352D"), zelle.getTextFill(), "Mausüberfahrt ohne ausgewähltes Gebiet");
+
+            var fokus = PseudoClass.getPseudoClass("focused");
+            liste.pseudoClassStateChanged(fokus, true);
+            zelle.pseudoClassStateChanged(fokus, true);
+            liste.applyCss();
+            assertEquals(Color.web("#D4E5C8"), zelle.getBackground().getFills().getLast().getFill());
+            assertEquals(Color.web("#24352D"), zelle.getTextFill());
+            zelle.pseudoClassStateChanged(hover, false);
+            liste.applyCss();
+            assertEquals(Color.web("#FFFDF7"), zelle.getBackground().getFills().getLast().getFill());
+            assertEquals(Color.web("#24352D"), zelle.getTextFill());
+            assertNull(auswahl.getValue());
+        } finally {
+            auswahl.hide();
+        }
+    }
+
+    private static void pruefeComboBoxPopup(ComboBox<?> auswahl) {
+        auswahl.getSelectionModel().selectFirst();
+        auswahl.show();
+        try {
+            var skin = (javafx.scene.control.skin.ComboBoxListViewSkin<?>) auswahl.getSkin();
+            var liste = (ListView<?>) skin.getPopupContent();
+            liste.applyCss();
+            liste.layout();
+            var gewaehlt = (ListCell<?>) liste.lookup(".list-cell:filled:selected");
+            assertNotNull(gewaehlt);
+            var normal = liste.lookupAll(".list-cell:filled").stream().map(knoten -> (ListCell<?>) knoten)
+                    .filter(zelle -> !zelle.isSelected()).findFirst().orElseThrow();
+            assertEquals(Color.web("#24352D"), normal.getTextFill());
+            assertEquals(Color.web("#FFFDF7"), normal.getBackground().getFills().getLast().getFill());
+            pruefeKontrastDerAuswahl(gewaehlt);
+
+            var fokus = PseudoClass.getPseudoClass("focused");
+            liste.pseudoClassStateChanged(fokus, true);
+            gewaehlt.pseudoClassStateChanged(fokus, true);
+            liste.applyCss();
+            pruefeKontrastDerAuswahl(gewaehlt);
+            assertTrue(gewaehlt.getBackground().getFills().stream()
+                    .anyMatch(fuellung -> Color.web("#8FB08A").equals(fuellung.getFill())));
+            var hover = PseudoClass.getPseudoClass("hover");
+            gewaehlt.pseudoClassStateChanged(hover, true);
+            liste.applyCss();
+            pruefeKontrastDerAuswahl(gewaehlt);
+            gewaehlt.pseudoClassStateChanged(hover, false);
+
+            normal.setDisable(true);
+            gewaehlt.setDisable(true);
+            liste.applyCss();
+            assertEquals(Color.web("#24352D"), normal.getTextFill());
+            pruefeKontrastDerAuswahl(gewaehlt);
+            assertEquals(0.85, normal.getOpacity());
+            assertEquals(0.85, gewaehlt.getOpacity());
+        } finally {
+            auswahl.hide();
+        }
+    }
+
+    private static void pruefeKontrastDerAuswahl(ListCell<?> zelle) {
+        assertEquals(Color.WHITE, zelle.getTextFill());
+        assertEquals(Color.web("#104B34"), zelle.getBackground().getFills().getLast().getFill());
+    }
+
+    @Test
     void explorerPopupUndNeutraleMenuesHabenLesbareEintraege() throws Throwable {
         aufFx(() -> {
             Platform.setImplicitExit(false);
@@ -196,10 +379,10 @@ class FeinschliffFxTest {
             var eintraege = (TableView<HeftEintrag>) tabellenbau.invoke(app);
             var heft = new Heft();
             heft.setHeftNummer("3");
-            var hefte = Quellenexplorer.tabelle(Quellenexplorer.spalte("Heft", 145, Heft::getHeftNummer));
+            var hefte = Quellenexplorer.tabelle(Quellenexplorer.spalte("Heft", 145, FLEXIBEL, Heft::getHeftNummer));
             hefte.getItems().add(heft);
             var inhalte = Quellenexplorer.tabelle(
-                    Quellenexplorer.spalte("Titel", 180, InhaltTabellenEintrag::getTitel));
+                    Quellenexplorer.spalte("Titel", 180, FLEXIBEL, InhaltTabellenEintrag::getTitel));
             var eintrag = new HeftEintrag();
             eintrag.setNro("12");
             eintrag.setTitel("Dienstvorschriften für die Postämter");
@@ -220,8 +403,10 @@ class FeinschliffFxTest {
             var explorer = new Quellenexplorer(hefte, eintraege, inhalte, filter, new Button("Bearbeiten"),
                     () -> {}, sync, ziel);
 
-            label(app, "lblSeitenmarkierung", "Seitenmarkierung: 18–23");
-            label(app, "lblForschungsnotiz", "Notiz: Jahresbericht und Amtsblatt vergleichen");
+            label(app, "lblSeitenmarkierung", PostverordnungenApp.navigationshinweis(
+                    "Seitenmarkierung: 18–23", Symbole.Linie.BOOKMARK));
+            label(app, "lblForschungsnotiz", PostverordnungenApp.navigationshinweis(
+                    "Notiz: Jahresbericht und Amtsblatt vergleichen", Symbole.Linie.NOTEBOOK_PEN));
             var navbau = PostverordnungenApp.class.getDeclaredMethod("createImageNavigationBar");
             navbau.setAccessible(true);
             ToolBar navigation = (ToolBar) navbau.invoke(app);
@@ -245,10 +430,10 @@ class FeinschliffFxTest {
         }
     }
 
-    private static void label(PostverordnungenApp app, String feld, String text) throws ReflectiveOperationException {
+    private static void label(PostverordnungenApp app, String feld, Label label) throws ReflectiveOperationException {
         var variable = PostverordnungenApp.class.getDeclaredField(feld);
         variable.setAccessible(true);
-        variable.set(app, new Label(text));
+        variable.set(app, label);
     }
 
     private static void abbild(Region wurzel, String name) {
