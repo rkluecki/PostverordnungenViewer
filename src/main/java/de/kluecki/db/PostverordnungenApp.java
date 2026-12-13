@@ -238,6 +238,7 @@ public class PostverordnungenApp extends Application {
         // ORD-R03: zentrales Stylesheet fuer alle Fenster und Dialoge (vor dem ersten Fenster)
         Gestaltung.installiere();
         WindowsTitelleiste.installiere();
+        de.kluecki.db.UI.HilfeKontext.installiere(de.kluecki.db.UI.HilfeDialog::zeige); // ORD-R10.4.5b: kontextbezogenes F1
         installiereFehlerbehandlung();
         installiereLesefehlerAnzeige();
 
@@ -415,6 +416,7 @@ public class PostverordnungenApp extends Application {
                 });
         root.setTop(new VBox(menue, createQuellenkopf(explorerFenster.menue())));
         root.setCenter(explorerFenster.dock());
+        de.kluecki.db.UI.HilfeKontext.setze(root, de.kluecki.db.UI.Hilfeziel.H02); // ORD-R10.4.5b
 
         configureSelectionListeners();
         ladeGebietsauswahl();
@@ -443,6 +445,11 @@ public class PostverordnungenApp extends Application {
             explorerFenster.ladeLage(zustand.andockhoehe(), zustand.explorerLage(), zustand.explorerMaximiert());
             recherche.ladeLage(zustand.rechercheLage(), zustand.rechercheMaximiert());
             ocrArbeitsplatz.ladeLage(zustand.ocrLage(), zustand.ocrMaximiert());
+            if (zustand.hilfeLage() != null || zustand.hilfeNavigation() > 0) {   // ORD-R10.4.5c: Kurzhilfe-Lage
+                de.kluecki.db.UI.HilfeFensterlage.sitzung().speichere(
+                        new de.kluecki.db.UI.HilfeFensterlage.Lage(zustand.hilfeLage(), zustand.hilfeMaximiert(),
+                                zustand.hilfeNavigation()));
+            }
         });
         javafx.beans.InvalidationListener merkeNormalgroesse = ignoriert -> Platform.runLater(() -> {
             if (stage.isShowing() && !stage.isMaximized() && !stage.isIconified()) {
@@ -493,12 +500,17 @@ public class PostverordnungenApp extends Application {
             explorerFenster.merkeLage();
             recherche.merkeLage();
             ocrArbeitsplatz.merkeLage();
+            HilfeDialog.merkeLage();
+            var hilfelage = de.kluecki.db.UI.HilfeFensterlage.sitzung().lade();
             var hauptlage = stage.isMaximized() || stage.isIconified()
                     ? normaleHauptlage.get() : ExplorerFenster.rechteck(stage);
             zustandSpeicher.speichere(new FensterzustandSpeicher.Zustand(hauptlage, stage.isMaximized(),
                     explorerFenster.modus(), explorerFenster.fensterlage(), explorerFenster.maximiert(),
                     explorerFenster.andockhoehe(), dokumentansichten.ansicht(),
-                    recherche.lage(), recherche.maximiert(), ocrArbeitsplatz.lage(), ocrArbeitsplatz.maximiert()));
+                    recherche.lage(), recherche.maximiert(), ocrArbeitsplatz.lage(), ocrArbeitsplatz.maximiert(),
+                    hilfelage.map(de.kluecki.db.UI.HilfeFensterlage.Lage::rechteck).orElse(null),
+                    hilfelage.map(de.kluecki.db.UI.HilfeFensterlage.Lage::maximiert).orElse(false),
+                    hilfelage.map(de.kluecki.db.UI.HilfeFensterlage.Lage::navigationsbreite).orElse(0.0)));
             explorerFenster.close();
             recherche.close();
             ocrArbeitsplatz.close();
@@ -1110,6 +1122,7 @@ public class PostverordnungenApp extends Application {
                 return Optional.empty();
             }
             Alert bestaetigung = new Alert(Alert.AlertType.CONFIRMATION);
+            de.kluecki.db.UI.HilfeKontext.setze(bestaetigung, de.kluecki.db.UI.Hilfeziel.H08_1); // ORD-R10.4.5b
 
             bestaetigung.setTitle("OCR ersetzen");
             bestaetigung.setHeaderText("Für diese Seite ist bereits OCR vorhanden.");
@@ -1298,6 +1311,7 @@ public class PostverordnungenApp extends Application {
 
         Dialog<ButtonType> dialog = new Dialog<>();
         dialog.setTitle("Band/Jahr löschen");
+        de.kluecki.db.UI.HilfeKontext.setze(dialog, de.kluecki.db.UI.Hilfeziel.H12_2); // ORD-R10.4.5b
         dialog.setHeaderText("Band/Jahr entfernen");
 
         ButtonType loeschenButtonType =
@@ -1551,6 +1565,7 @@ public class PostverordnungenApp extends Application {
 
         Dialog<ButtonType> dialog = new Dialog<>();
         dialog.setTitle("Gebiet löschen");
+        de.kluecki.db.UI.HilfeKontext.setze(dialog, de.kluecki.db.UI.Hilfeziel.H12_1); // ORD-R10.4.5b
         dialog.setHeaderText("Vorhandenes Gebiet löschen");
 
         ButtonType loeschenButtonType =
@@ -1658,6 +1673,7 @@ public class PostverordnungenApp extends Application {
 
         Dialog<ButtonType> dialog = new Dialog<>();
         dialog.setTitle("Gebiet umbenennen");
+        de.kluecki.db.UI.HilfeKontext.setze(dialog, de.kluecki.db.UI.Hilfeziel.H12_1); // ORD-R10.4.5b
         dialog.setHeaderText("Vorhandenes Gebiet umbenennen");
 
         ButtonType speichernButtonType =
@@ -1750,6 +1766,7 @@ public class PostverordnungenApp extends Application {
 
         Dialog<ButtonType> dialog = new Dialog<>();
         dialog.setTitle("Gebiet anlegen");
+        de.kluecki.db.UI.HilfeKontext.setze(dialog, de.kluecki.db.UI.Hilfeziel.H12_1); // ORD-R10.4.5b
         dialog.setHeaderText("Neues Gebiet erfassen");
 
         ButtonType speichernButtonType =
@@ -2281,9 +2298,11 @@ public class PostverordnungenApp extends Application {
     private BorderPane createDocumentPane(VBox imageToolbar, ToolBar bildNavigation) {
         BorderPane documentPane = new BorderPane();
         documentPane.getStyleClass().add("ord-dokumentbereich");
+        de.kluecki.db.UI.HilfeKontext.setze(documentPane, de.kluecki.db.UI.Hilfeziel.H04); // ORD-R10.4.5b
 
 
         VBox ocrPane = createOcrPane();
+        de.kluecki.db.UI.HilfeKontext.setze(ocrPane, de.kluecki.db.UI.Hilfeziel.H05); // ORD-R10.4.5b
 
         imageScrollPane.setMinSize(0, 0);
         ocrPane.setMinSize(0, 0);
@@ -2455,6 +2474,7 @@ public class PostverordnungenApp extends Application {
 
         Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
         confirm.setTitle("Heft löschen");
+        de.kluecki.db.UI.HilfeKontext.setze(confirm, de.kluecki.db.UI.Hilfeziel.H11_2); // ORD-R10.4.5b
         confirm.setHeaderText(null);
         confirm.setContentText("Soll das ausgewählte Heft wirklich gelöscht werden?");
 
@@ -2638,6 +2658,12 @@ public class PostverordnungenApp extends Application {
         return scrollPane;
     }
 
+    static Button ocrImportSchaltflaeche() {
+        Button button = new Button("OCR importieren...");
+        de.kluecki.db.UI.HilfeKontext.setze(button, de.kluecki.db.UI.Hilfeziel.H08_1);
+        return button;
+    }
+
     private VBox createOcrPane() {
 
         Label lblOcrTitel = new Label("OCR-Text zur Seite");
@@ -2646,7 +2672,7 @@ public class PostverordnungenApp extends Application {
         Button btnOcrKopieren = new Button("OCR kopieren");
         btnOcrKopieren.setTooltip(new Tooltip("OCR-Text der aktuellen Seite in die Zwischenablage kopieren"));
 
-        Button btnOcrImportieren = new Button("OCR importieren...");
+        Button btnOcrImportieren = ocrImportSchaltflaeche();
         btnOcrImportieren.setTooltip(
                 new Tooltip("Extern erzeugten OCR-Text aus einer TXT-Datei übernehmen")
         );
@@ -4391,6 +4417,7 @@ public class PostverordnungenApp extends Application {
 
         Stage stage = new Stage();
         stage.setTitle("Seitenmapping bearbeiten");
+        de.kluecki.db.UI.HilfeKontext.setze(stage, de.kluecki.db.UI.Hilfeziel.H12_3); // ORD-R10.4.5b
         stage.initModality(Modality.WINDOW_MODAL);
 
         if (ownerStage != null) {
@@ -4858,6 +4885,7 @@ public class PostverordnungenApp extends Application {
 
         Dialog<ButtonType> dialog = new Dialog<>();
         dialog.setTitle("Neuen Hefteintrag anlegen");
+        de.kluecki.db.UI.HilfeKontext.setze(dialog, de.kluecki.db.UI.Hilfeziel.H11_3); // ORD-R10.4.5b
         dialog.setHeaderText("HeftEintrag aus markiertem Seitenbereich anlegen");
 
         ButtonType speichernButtonType = new ButtonType("Speichern", ButtonBar.ButtonData.OK_DONE);
@@ -5005,6 +5033,7 @@ public class PostverordnungenApp extends Application {
 
         Dialog<ButtonType> dialog = new Dialog<>();
         dialog.setTitle("Hefteintrag ändern");
+        de.kluecki.db.UI.HilfeKontext.setze(dialog, de.kluecki.db.UI.Hilfeziel.H11_4); // ORD-R10.4.5b
         dialog.setHeaderText("HeftEintrag bearbeiten");
 
         ButtonType speichernButtonType =
@@ -5233,9 +5262,11 @@ public class PostverordnungenApp extends Application {
 
         if (istAendern) {
             dialog.setTitle("Heft ändern");
+            de.kluecki.db.UI.HilfeKontext.setze(dialog, de.kluecki.db.UI.Hilfeziel.H11_2); // ORD-R10.4.5b
             dialog.setHeaderText("Vorhandenes Heft bearbeiten");
         } else {
             dialog.setTitle("Heft erfassen");
+            de.kluecki.db.UI.HilfeKontext.setze(dialog, de.kluecki.db.UI.Hilfeziel.H11_1); // ORD-R10.4.5b
             dialog.setHeaderText("Heft aus markiertem Seitenbereich anlegen (" +
                     markierteStartSeite + " bis " + markierteEndeSeite + ")");
         }
@@ -5720,6 +5751,7 @@ public class PostverordnungenApp extends Application {
 
         Dialog<ButtonType> dialog = new Dialog<>();
         dialog.setTitle("Band/Jahr anlegen");
+        de.kluecki.db.UI.HilfeKontext.setze(dialog, de.kluecki.db.UI.Hilfeziel.H12_2); // ORD-R10.4.5b
         dialog.setHeaderText("Neue Stammdaten für Band/Jahr erfassen");
 
         ButtonType speichernButtonType =
@@ -6261,6 +6293,7 @@ public class PostverordnungenApp extends Application {
     }
 
     private static boolean zeigeBereichsplan(Alert dialog, de.kluecki.db.repository.Seitenbereichsplan plan) {
+    de.kluecki.db.UI.HilfeKontext.setze(dialog, de.kluecki.db.UI.Hilfeziel.H12_4); // ORD-R10.4.5b
         if (!plan.aenderungen().isEmpty()) {
             dialog.setHeaderText(plan.aenderungen().size() + " fachliche Seitenbereiche ändern sich");
             TextArea details = new TextArea("Seitenkennung: M<Nr> = vorhandene Seite (MappingID), N = neu eingefügte Datei."

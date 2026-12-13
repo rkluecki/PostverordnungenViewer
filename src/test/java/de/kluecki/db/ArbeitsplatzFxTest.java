@@ -42,6 +42,26 @@ class ArbeitsplatzFxTest {
     }
 
     @Test
+    void importHatVorrangVorOcrAnzeige() throws Throwable {
+        aufFx(() -> {
+            var button = PostverordnungenApp.ocrImportSchaltflaeche();
+            var pane = new VBox(button);
+            de.kluecki.db.UI.HilfeKontext.setze(pane, de.kluecki.db.UI.Hilfeziel.H05);
+            var stage = new javafx.stage.Stage();
+            stage.setScene(new Scene(pane));
+            try {
+                stage.show();
+                button.requestFocus();
+                assertSame(button, stage.getScene().getFocusOwner());
+                assertEquals(de.kluecki.db.UI.Hilfeziel.H08_1,
+                        de.kluecki.db.UI.HilfeKontext.ermittle(stage).orElseThrow());
+            } finally {
+                stage.close();
+            }
+        });
+    }
+
+    @Test
     void explorerBeginntGeschlossenUndAnsichtenVerteilenDenPlatzNeu() throws Throwable {
         aufFx(() -> {
             Region dokument = new Region();

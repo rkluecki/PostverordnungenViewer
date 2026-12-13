@@ -37,6 +37,7 @@ public final class OcrPruefungDialog {
             java.util.function.BooleanSupplier freigabe   // ORD-DATA-01b.11: gemeinsame Freigabepruefung
     ) {
         Stage stage = new Stage();
+        de.kluecki.db.UI.HilfeKontext.setze(stage, de.kluecki.db.UI.Hilfeziel.H08_3); // ORD-R10.4.5b
 
         stage.setTitle("OCR-Import prüfen");
         stage.initModality(Modality.WINDOW_MODAL);

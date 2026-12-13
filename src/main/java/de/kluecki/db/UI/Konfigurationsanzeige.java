@@ -102,6 +102,7 @@ public final class Konfigurationsanzeige {
 
     static Stage fenster(Window owner, List<Gruppe> gruppen, Predicate<String> kopieren) {
         var fenster = new Stage();
+        de.kluecki.db.UI.HilfeKontext.setze(fenster, de.kluecki.db.UI.Hilfeziel.H14_1); // ORD-R10.4.5b
         if (owner != null) {
             fenster.initOwner(owner);
         }

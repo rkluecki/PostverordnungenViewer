@@ -707,8 +707,7 @@
     -fx-padding: 16;
 }
 
-.ord-konfiguration-gruppe,
-.ord-hilfe-schritt {
+.ord-konfiguration-gruppe {
     -fx-font-weight: bold;
 }
 
@@ -883,7 +882,6 @@
 }
 .ord-suchhilfe {
     -fx-background-color: -ord-creme;
-    -fx-padding: 14;
 }
 
 .ord-fachfenster {
@@ -927,4 +925,206 @@
     -fx-text-fill: -ord-dunkelgruen;
     -fx-background-color: -ord-creme-dunkel;
     -fx-padding: 7 9;
+}
+
+/* ===================================================================== */
+/* ORD-R10.4.5c: Kurzhilfe, Suchhilfe und Hilfe-Editor                    */
+/* ===================================================================== */
+.ord-hilfe, .ord-hilfe-seitenleiste {
+    -fx-background-color: -ord-creme;
+}
+.ord-hilfe-seitenleiste {
+    -fx-padding: 12 10 10 12;
+}
+.ord-hilfe-filter {
+    -fx-alignment: center-left;
+}
+.ord-hilfe-navigation, .ord-hilfe-editorliste {
+    -fx-background-color: -ord-elfenbein;
+    -fx-border-color: -ord-rahmen;
+    -fx-border-radius: 4;
+    -fx-background-radius: 4;
+}
+.ord-hilfe-navigation .tree-cell, .ord-hilfe-editorliste .list-cell {
+    -fx-padding: 5 8 5 6;
+}
+.ord-hilfe-navigation .tree-cell.ord-hilfe-gruppe {
+    -fx-font-weight: bold;
+    -fx-text-fill: -ord-dunkelgruen;
+    -fx-background-color: -ord-creme-dunkel;
+}
+.ord-hilfe-navigation .tree-cell.ord-hilfe-thema:selected,
+.ord-hilfe-editorliste .list-cell:filled:selected {
+    -fx-background-color: -ord-dunkelgruen;
+    -fx-text-fill: -ord-text-hell;
+}
+.ord-hilfe-navigation .tree-cell.ord-hilfe-thema:selected .tree-disclosure-node .arrow {
+    -fx-background-color: -ord-text-hell;
+}
+.ord-hilfe-inhalt {
+    -fx-background-color: -ord-elfenbein;
+}
+.ord-hilfe-kopfbereich {
+    -fx-padding: 16 22 12 22;
+    -fx-background-color: -ord-creme;
+    -fx-border-color: transparent transparent -ord-rahmen transparent;
+}
+.ord-hilfe-titel {
+    -fx-font-size: 20px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -ord-dunkelgruen;
+}
+.ord-hilfe-kontext {
+    -fx-font-size: 12px;
+    -fx-text-fill: -ord-text-gedaempft;
+    -fx-graphic-text-gap: 6;
+}
+.ord-hilfe-lesebereich, .ord-hilfe-lesebereich > .viewport {
+    -fx-background-color: -ord-elfenbein;
+    -fx-background-insets: 0;
+    -fx-padding: 0;
+}
+.ord-hilfe-schritte {
+    -fx-padding: 18 24 24 22;
+}
+.ord-hilfe-schrittnummer {
+    -fx-min-width: 28px;
+    -fx-min-height: 28px;
+    -fx-alignment: center;
+    -fx-background-color: -ord-dunkelgruen;
+    -fx-background-radius: 14;
+    -fx-text-fill: -ord-text-hell;
+    -fx-font-weight: bold;
+}
+.ord-hilfe-schritttext {
+    -fx-font-size: 14px;
+    -fx-text-fill: -ord-text;
+    -fx-padding: 3 0 0 0;
+    -fx-line-spacing: 2;
+}
+.ord-hilfe-hinweis {
+    -fx-padding: 8 12 9 10;
+    -fx-background-radius: 6;
+    -fx-border-radius: 6;
+    -fx-border-width: 1 1 1 4;
+}
+.ord-hilfe-hinweis-typ {
+    -fx-font-weight: bold;
+    -fx-font-size: 12px;
+}
+.ord-hilfe-hinweis-text {
+    -fx-text-fill: -ord-text;
+    -fx-line-spacing: 1;
+}
+.ord-hilfe-hinweis-info {
+    -fx-background-color: #F1F2EC;
+    -fx-border-color: -ord-rahmen;
+}
+.ord-hilfe-hinweis-info .ord-hilfe-hinweis-typ { -fx-text-fill: -ord-text-gedaempft; }
+.ord-hilfe-hinweis-info .ord-lucide-strich { -fx-stroke: -ord-text-gedaempft; }
+.ord-hilfe-hinweis-tipp {
+    -fx-background-color: -ord-erfolg-hell;
+    -fx-border-color: #A9D2B3 #A9D2B3 #A9D2B3 -ord-erfolg;
+}
+.ord-hilfe-hinweis-tipp .ord-hilfe-hinweis-typ { -fx-text-fill: -ord-erfolg; }
+.ord-hilfe-hinweis-tipp .ord-lucide-strich { -fx-stroke: -ord-erfolg; }
+.ord-hilfe-hinweis-wichtig {
+    -fx-background-color: -ord-warnung-hell;
+    -fx-border-color: #E8C98A #E8C98A #E8C98A -ord-warnung;
+}
+.ord-hilfe-hinweis-wichtig .ord-hilfe-hinweis-typ { -fx-text-fill: -ord-warnung-text; }
+.ord-hilfe-hinweis-wichtig .ord-lucide-strich { -fx-stroke: -ord-warnung; }
+.ord-hilfe-hinweis-handbuch {
+    -fx-background-color: -ord-elfenbein;
+    -fx-border-color: -ord-rahmen -ord-rahmen -ord-rahmen -ord-dunkelgruen;
+}
+.ord-hilfe-hinweis-handbuch .ord-hilfe-hinweis-typ { -fx-text-fill: -ord-dunkelgruen; }
+.ord-hilfe-editor {
+    -fx-background-color: -ord-creme;
+    -fx-padding: 12;
+}
+.ord-hilfe-spaltenkopf {
+    -fx-font-weight: bold;
+    -fx-text-fill: -ord-dunkelgruen;
+    -fx-graphic-text-gap: 6;
+}
+
+/* ORD-R10.4.5bc.2: lokale Suchhilfe (Inhalt aus hilfe/suchhilfe.txt) */
+.ord-suchhilfe-flaeche {
+    -fx-background-color: -ord-elfenbein;
+    -fx-padding: 18 24 26 22;
+}
+.ord-suchhilfe-inhalt {
+    -fx-max-width: 980px;
+}
+.ord-suchhilfe-abschnitt {
+    -fx-font-size: 16px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -ord-dunkelgruen;
+    -fx-padding: 12 0 2 0;
+    -fx-border-color: transparent transparent -ord-rahmen transparent;
+}
+.ord-suchhilfe-absatz {
+    -fx-font-size: 14px;
+    -fx-text-fill: -ord-text;
+    -fx-line-spacing: 2;
+}
+.ord-suchhilfe-beschriftung {
+    -fx-font-size: 13px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -ord-text-gedaempft;
+}
+.ord-suchhilfe-karte {
+    -fx-background-color: -ord-elfenbein;
+    -fx-border-color: -ord-rahmen -ord-rahmen -ord-rahmen -ord-dunkelgruen;
+    -fx-border-width: 1 1 1 4;
+    -fx-border-radius: 6;
+    -fx-background-radius: 6;
+    -fx-padding: 12 14 14 12;
+}
+.ord-suchhilfe-kartenkopf {
+    -fx-alignment: center-left;
+}
+.ord-suchhilfe-kartentitel {
+    -fx-font-size: 15px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -ord-dunkelgruen;
+}
+.ord-suchhilfe-punkt {
+    -fx-padding: 0 0 0 14;
+}
+.ord-suchhilfe-marke {
+    -fx-text-fill: -ord-dunkelgruen;
+    -fx-font-weight: bold;
+}
+.ord-suchhilfe-beispiel {
+    -fx-background-color: -ord-creme;
+    -fx-background-radius: 4;
+    -fx-padding: 8 12 8 12;
+}
+.ord-suchhilfe-beispielzeile {
+    -fx-font-size: 14px;
+    -fx-text-fill: -ord-dunkelgruen;
+}
+
+/* ORD-R10.4.5bc.3: Kontrast Schritt-/Hinweisliste im Hilfe-Editor (mit und ohne Fokus; Themenliste unverändert) */
+.ord-hilfe-editorinhalt .list-cell:filled {
+    -fx-background-color: -ord-rahmen, -ord-creme;
+    -fx-background-insets: 0, 0 0 1 0;
+    -fx-text-fill: -ord-text;
+}
+.ord-hilfe-editorinhalt .list-cell:filled .ord-hilfe-schritttext {
+    -fx-text-fill: -ord-text;
+}
+.ord-hilfe-editorinhalt .list-cell:filled:selected {
+    -fx-background-color: -ord-dunkelgruen;
+    -fx-background-insets: 0;
+    -fx-text-fill: -ord-text-hell;
+}
+.ord-hilfe-editorinhalt .list-cell:filled:selected .ord-hilfe-schritttext {
+    -fx-text-fill: -ord-text-hell;
+}
+.ord-hilfe-editorinhalt .list-cell:filled:selected .ord-hilfe-schrittnummer {
+    -fx-background-color: -ord-text-hell;
+    -fx-text-fill: -ord-dunkelgruen;
 }

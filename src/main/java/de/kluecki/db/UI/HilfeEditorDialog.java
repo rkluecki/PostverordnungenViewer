@@ -21,12 +21,16 @@ import java.util.List;
 public class HilfeEditorDialog {
 
     public static void show(Stage owner) {
-        HilfeRepository repo = new HilfeRepository();
+        show(owner, new HilfeRepository());
+    }
+
+    static void show(Stage owner, HilfeRepository repo) {
 
         Stage stage = new Stage();
         stage.setTitle("Hilfe-Editor");
         stage.initOwner(owner);
         stage.initModality(Modality.WINDOW_MODAL);
+        HilfeKontext.setze(stage, Hilfeziel.H14_3); // ORD-R10.4.5b: Editor und Unterdialoge
 
         ListView<HilfeThema> lstThemen = new ListView<>();
         ListView<HilfeSchritt> lstSchritte = new ListView<>();
@@ -66,47 +70,8 @@ public class HilfeEditorDialog {
             }
         });
 
-        lstHinweise.setCellFactory(param -> new ListCell<>() {
-
-            private final Label label = new Label();
-
-            {
-                label.setWrapText(true);
-                label.setPadding(new Insets(6));
-                label.maxWidthProperty().bind(
-                        lstHinweise.widthProperty().subtract(30)
-                );
-            }
-
-            @Override
-            protected void updateItem(HilfeHinweis item, boolean empty) {
-                super.updateItem(item, empty);
-
-                if (empty || item == null) {
-                    setText(null);
-                    setGraphic(null);
-                    return;
-                }
-
-                label.setText(item.getTyp() + ": " + item.getText());
-
-                setText(null);
-                setGraphic(label);
-            }
-        });
-
-        lstSchritte.setCellFactory(param -> new ListCell<>() {
-            @Override
-            protected void updateItem(HilfeSchritt item, boolean empty) {
-                super.updateItem(item, empty);
-
-                if (empty || item == null) {
-                    setText(null);
-                } else {
-                    setText("Schritt " + item.getReihenfolge() + ": " + item.getText());
-                }
-            }
-        });
+        gestalteHinweisliste(lstHinweise);   // ORD-R10.4.5bc.3: eigene Zellen mit Kontrastregeln
+        gestalteSchrittliste(lstSchritte);
 
         lstSchritte.setOnMouseClicked(e -> {
 
@@ -196,11 +161,11 @@ public class HilfeEditorDialog {
         });
 
         BorderPane links = new BorderPane();
-        links.setTop(new Label("Themen"));
+        links.setTop(spaltenkopf("Themen", Symbole.Linie.BOOK_OPEN));
         links.setCenter(lstThemen);
         BorderPane.setMargin(lstThemen, new Insets(5, 0, 0, 0));
 
-        Label lblRechts = new Label("Schritte / Hinweise");
+        Label lblRechts = spaltenkopf("Schritte / Hinweise", Symbole.Linie.PENCIL);
 
         SplitPane rechtsSplit = new SplitPane();
         rechtsSplit.setOrientation(javafx.geometry.Orientation.VERTICAL);
@@ -300,6 +265,7 @@ public class HilfeEditorDialog {
 
             if (schritt == null) {
                 Alert alert = Meldungsdialoge.alert(Alert.AlertType.INFORMATION);
+                HilfeKontext.setze(alert, Hilfeziel.H14_3);
                 alert.setTitle("Hinweis");
                 alert.setHeaderText(null);
                 alert.setContentText("Bitte zuerst einen Schritt auswählen.");
@@ -308,6 +274,8 @@ public class HilfeEditorDialog {
             }
 
             Alert confirm = Meldungsdialoge.alert(Alert.AlertType.CONFIRMATION);
+
+            HilfeKontext.setze(confirm, Hilfeziel.H14_3);
             confirm.setTitle("Schritt löschen");
             confirm.setHeaderText(null);
             confirm.setContentText("Diesen Schritt wirklich löschen?");
@@ -316,7 +284,12 @@ public class HilfeEditorDialog {
 
                 if (result == ButtonType.OK) {
 
-                    repo.deleteSchrittById(schritt.getHilfeSchrittID());
+                    try {
+                        repo.deleteSchrittById(schritt.getHilfeSchrittID());
+                    } catch (RuntimeException fehler) {
+                        if (!zeigeLoeschsperre(stage, fehler, HilfeRepository.Loeschsperre.SCHRITT_GESCHUETZT)) throw fehler;
+                        return;
+                    }
 
                     HilfeThema thema =
                             lstThemen.getSelectionModel().getSelectedItem();
@@ -339,19 +312,10 @@ public class HilfeEditorDialog {
                 return;
             }
 
-            List<HilfeSchritt> schritte =
-                    repo.findSchritteZuThema(thema.getHilfeThemaID());
-
-            if (!schritte.isEmpty()) {
-                Alert alert = Meldungsdialoge.alert(Alert.AlertType.WARNING);
-                alert.setTitle("Nicht möglich");
-                alert.setHeaderText(null);
-                alert.setContentText("Thema kann nicht gelöscht werden, da noch Schritte vorhanden sind.");
-                alert.showAndWait();
-                return;
-            }
-
+            // Nur die gesperrte Zaehlung im Schreibvorgang sieht auch archivierte Schritte.
             Alert confirm = Meldungsdialoge.alert(Alert.AlertType.CONFIRMATION);
+
+            HilfeKontext.setze(confirm, Hilfeziel.H14_3);
             confirm.setTitle("Thema löschen");
             confirm.setHeaderText(null);
             confirm.setContentText("Dieses Thema wirklich löschen?");
@@ -360,7 +324,13 @@ public class HilfeEditorDialog {
 
                 if (result == ButtonType.OK) {
 
-                    repo.deleteThemaById(thema.getHilfeThemaID());
+                    try {
+                        repo.deleteThemaById(thema.getHilfeThemaID());
+                    } catch (RuntimeException fehler) {
+                        // ORD-R10.4.5c: Sperre vor dem DELETE; Auswahl bleibt erhalten
+                        if (!zeigeLoeschsperre(stage, fehler, HilfeRepository.Loeschsperre.THEMA_ARCHIVIERT)) throw fehler;
+                        return;
+                    }
 
                     List<HilfeThema> neu = repo.findAlleThemen();
                     lstThemen.setItems(FXCollections.observableArrayList(neu));
@@ -411,6 +381,8 @@ public class HilfeEditorDialog {
             if (hinweis == null) return;
 
             Alert confirm = Meldungsdialoge.alert(Alert.AlertType.CONFIRMATION);
+
+            HilfeKontext.setze(confirm, Hilfeziel.H14_3);
             confirm.setTitle("Hinweis löschen");
             confirm.setHeaderText(null);
             confirm.setContentText("Diesen Hinweis wirklich löschen?");
@@ -527,15 +499,96 @@ public class HilfeEditorDialog {
         });
 
 
+        lstThemen.getStyleClass().add("ord-hilfe-editorliste");
         var root = new BorderPane(splitPane);
+        root.getStyleClass().add("ord-hilfe-editor");
         root.setBottom(buttonBar);
         stage.setScene(new Scene(root));
         Fensterregeln.platziereStartfenster(stage, 980, 600, 480, 340);
         stage.showAndWait();
     }
 
+    /** Schritte: weiße Schrift und heller Nummernkreis auf Dunkelgrün bei Auswahl, sonst dunkel auf Creme. */
+    static void gestalteSchrittliste(ListView<HilfeSchritt> liste) {
+        liste.getStyleClass().addAll("ord-hilfe-editorliste", "ord-hilfe-editorinhalt");
+        liste.setCellFactory(param -> new ListCell<>() {
+            @Override
+            protected void updateItem(HilfeSchritt item, boolean empty) {
+                super.updateItem(item, empty);
+
+                setText(null);
+                if (empty || item == null) {
+                    setGraphic(null);
+                } else {
+                    var zeile = (javafx.scene.layout.Region) HilfeDarstellung.schritt(item.getReihenfolge(), item.getText(), List.of());
+                    zeile.maxWidthProperty().bind(liste.widthProperty().subtract(30));
+                    setGraphic(zeile);
+                }
+            }
+        });
+    }
+
+    /** Hinweise: Karten behalten ihren hellen Grund; die Auswahl zeigt der dunkelgrüne Zellrahmen. */
+    static void gestalteHinweisliste(ListView<HilfeHinweis> liste) {
+        liste.getStyleClass().addAll("ord-hilfe-editorliste", "ord-hilfe-editorinhalt");
+        liste.setCellFactory(param -> new ListCell<>() {
+
+            @Override
+            protected void updateItem(HilfeHinweis item, boolean empty) {
+                super.updateItem(item, empty);
+
+                if (empty || item == null) {
+                    setText(null);
+                    setGraphic(null);
+                    return;
+                }
+
+                // ORD-R10.4.5c: gleiche Hinweisdarstellung wie in der Kurzhilfe (Typ getrennt, ohne Rohmarker)
+                var karte = (javafx.scene.layout.Region) HilfeDarstellung.hinweis(item.getTyp(), item.getText());
+                karte.maxWidthProperty().bind(liste.widthProperty().subtract(30));
+                setText(null);
+                setGraphic(karte);
+            }
+        });
+    }
+
+    private static Label spaltenkopf(String text, Symbole.Linie symbol) {
+        var kopf = new Label(text, Symbole.linie(symbol));
+        kopf.getStyleClass().add("ord-hilfe-spaltenkopf");
+        return kopf;
+    }
+
+    /**
+     * Zeigt eine Löschsperre verständlich an. Sicherheitsnetz: eine Fremdschlüsselverletzung (547) gilt als
+     * Sperre durch archivierte Kinder. Liefert false für alle anderen Fehler (normale Fehlerbehandlung).
+     */
+    static boolean zeigeLoeschsperre(Stage owner, Throwable fehler, String ersatztext) {
+        var text = HilfeRepository.Loeschsperre.in(fehler).map(Throwable::getMessage)
+                .or(() -> archivierteKinder(fehler) ? java.util.Optional.of(ersatztext) : java.util.Optional.empty());
+        if (text.isEmpty()) return false;
+        Alert alert = Meldungsdialoge.alert(Alert.AlertType.WARNING);
+        HilfeKontext.setze(alert, Hilfeziel.H14_3);
+        alert.initOwner(owner);
+        alert.setTitle("Nicht möglich");
+        alert.setHeaderText(null);
+        alert.setContentText(text.get());
+        alert.showAndWait();
+        return true;
+    }
+
+    /** Fremdschlüsselverletzung (SQL Server 547) beim Löschen eines Themas mit archivierten Kindern. */
+    static boolean archivierteKinder(Throwable fehler) {
+        for (Throwable t = fehler; t != null; t = t.getCause()) {
+            if (t instanceof java.sql.SQLException sql && sql.getErrorCode() == 547) return true;
+            if (t.getMessage() != null && t.getMessage().contains("REFERENCE constraint")) return true;
+            if (t.getCause() == t) break;
+        }
+        return false;
+    }
+
     private static void gestalteTexteingabe(Stage stage, TextInputDialog dialog) {
         dialog.initOwner(stage);
+        HilfeKontext.setze(dialog, Hilfeziel.H14_3);
         Meldungsdialoge.kopfsymbol(dialog, Symbole.Linie.PENCIL);
         var pane = dialog.getDialogPane();
         var speichern = (Button) pane.lookupButton(ButtonType.OK);

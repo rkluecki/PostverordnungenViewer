@@ -33,6 +33,7 @@ public final class OcrPruefentscheidungDialog {
             java.util.function.BiConsumer<Dialog<?>, GridPane> navigation
     ) {
         Dialog<Ergebnis> dialog = new Dialog<>();
+        de.kluecki.db.UI.HilfeKontext.setze(dialog, de.kluecki.db.UI.Hilfeziel.H08_3); // ORD-R10.4.5b
 
         dialog.setTitle("OCR-Prüfentscheidung");
         dialog.setHeaderText(

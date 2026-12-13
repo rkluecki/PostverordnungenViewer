@@ -61,6 +61,7 @@ public class InhaltseinheitenWindow {
         txtSeiteVon.setOnAction(e -> txtSeiteBis.requestFocus());
 
         Stage stage = new Stage();
+        de.kluecki.db.UI.HilfeKontext.setze(stage, de.kluecki.db.UI.Hilfeziel.H11_5); // ORD-R10.4.5b
         stage.setTitle("Inhaltseinheiten");
         stage.initModality(Modality.APPLICATION_MODAL);
 
@@ -403,6 +404,7 @@ public class InhaltseinheitenWindow {
 
             Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
             confirm.setTitle("Löschen");
+            de.kluecki.db.UI.HilfeKontext.setze(confirm, de.kluecki.db.UI.Hilfeziel.H11_5); // ORD-R10.4.5b
             confirm.setHeaderText(null);
             confirm.setContentText("Eintrag wirklich löschen?");
 

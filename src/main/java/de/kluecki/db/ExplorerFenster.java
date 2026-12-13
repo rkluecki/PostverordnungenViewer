@@ -57,6 +57,7 @@ final class ExplorerFenster implements AutoCloseable {
             }
         };
         this.explorer = explorer;
+        de.kluecki.db.UI.HilfeKontext.setze(explorer, de.kluecki.db.UI.Hilfeziel.H03); // ORD-R10.4.5b
         dock = new SplitPane(dokument);
         dock.setOrientation(Orientation.VERTICAL);
         ToggleGroup gruppe = new ToggleGroup();
@@ -105,6 +106,7 @@ final class ExplorerFenster implements AutoCloseable {
             case FENSTER -> {
                 if (fenster == null) {
                     fenster = new Stage();
+                    de.kluecki.db.UI.HilfeKontext.setze(fenster, de.kluecki.db.UI.Hilfeziel.H03); // ORD-R10.4.5b
                     fenster.setTitle("Ordinata – Quellenexplorer");
                     fenster.setScene(new Scene(fensterinhalt, 1080, 420));
                     InvalidationListener speichereNormalgroesse = ignoriert -> javafx.application.Platform.runLater(() -> {

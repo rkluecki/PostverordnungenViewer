@@ -27,6 +27,7 @@ public class DocumentViewerWindow {
     public static void open(Image image, String titel, String quelle, String jahr, String typ, String pdfVorschlag) {
 
         Stage stage = new Stage();
+        de.kluecki.db.UI.HilfeKontext.setze(stage, de.kluecki.db.UI.Hilfeziel.H04); // ORD-R10.4.5b
         stage.setTitle("Dokumentansicht");
 
         ImageView imageView = new ImageView(image);

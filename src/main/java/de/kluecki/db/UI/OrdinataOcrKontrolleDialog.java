@@ -49,6 +49,7 @@ public class OrdinataOcrKontrolleDialog {
         }
 
         Stage stage = new Stage();
+        de.kluecki.db.UI.HilfeKontext.setze(stage, de.kluecki.db.UI.Hilfeziel.H10); // ORD-R10.4.5b
         offeneStage = stage;
 
         stage.setOnHidden(event -> offeneStage = null);
@@ -1071,6 +1072,7 @@ public class OrdinataOcrKontrolleDialog {
             bestaetigung.setTitle(
                     "Eintrag der OCR-Bestandsliste löschen"
             );
+            de.kluecki.db.UI.HilfeKontext.setze(bestaetigung, de.kluecki.db.UI.Hilfeziel.H10); // ORD-R10.4.5b
 
             bestaetigung.setHeaderText(
                     "Soll der ausgewählte Eintrag der OCR-Bestandsliste wirklich gelöscht werden?"

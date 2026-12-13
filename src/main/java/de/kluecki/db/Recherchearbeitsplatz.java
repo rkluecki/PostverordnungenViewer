@@ -5,6 +5,7 @@ import de.kluecki.db.UI.gestaltung.Fensterregeln;
 import de.kluecki.db.UI.gestaltung.Listenzustand;
 import de.kluecki.db.UI.gestaltung.Meldungsstil;
 import de.kluecki.db.UI.gestaltung.Stilklassen;
+import de.kluecki.db.UI.gestaltung.Dialogbausteine;
 import de.kluecki.db.UI.gestaltung.Symbole;
 import de.kluecki.db.UI.gestaltung.Symbole.Linie;
 import de.kluecki.db.config.Config;
@@ -47,6 +48,7 @@ import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyCodeCombination;
 import javafx.scene.input.KeyCombination;
 import javafx.scene.input.MouseButton;
+import javafx.scene.control.ScrollPane;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -407,6 +409,7 @@ final class Recherchearbeitsplatz implements AutoCloseable {
         }
         if (fenster == null) {
             fenster = new Stage();
+            de.kluecki.db.UI.HilfeKontext.setze(fenster, () -> register == Register.TITEL ? de.kluecki.db.UI.Hilfeziel.H06 : de.kluecki.db.UI.Hilfeziel.H07); // ORD-R10.4.5b: aktives Register
             fenster.setTitle(TITEL);
             if (haupt != null) {
                 fenster.getIcons().setAll(haupt.getIcons());
@@ -1072,27 +1075,41 @@ final class Recherchearbeitsplatz implements AutoCloseable {
     static void zeigeSuchhilfe(Window besitzer) {
         Stage dialog = new Stage();
         dialog.setTitle("Hilfe zur Suche");
+        de.kluecki.db.UI.HilfeKontext.ausnehmen(dialog); // ORD-R10.4.5b: eigenständige Suchhilfe, kein F1
         if (besitzer != null) {
             dialog.initOwner(besitzer);
         }
         dialog.initModality(Modality.WINDOW_MODAL);
-        TextArea text = new TextArea(suchhilfetext());
-        text.setEditable(false);
-        text.setWrapText(true);
-        text.getStyleClass().add(Stilklassen.OCR_TEXT);
-        Label titel = new Label("Hilfe zur Suche");
-        titel.getStyleClass().add(Stilklassen.FENSTERTITEL);
+        // ORD-R10.4.5bc.2: Aufbau wie die Kurzhilfe (Kopf, Lesebereich, Aktions- und Statusleiste)
+        Label titel = new Label("Hilfe zur Suche", Symbole.linie(Symbole.Linie.CIRCLE_HELP));
+        titel.getStyleClass().add("ord-hilfe-titel");
+        Label kontext = new Label("Recherchearbeitsplatz · Suchbereiche, Jahrbereich, Sucharten und Trefferanzeige",
+                Symbole.linie(Symbole.Linie.MAP_PIN));
+        kontext.getStyleClass().add("ord-hilfe-kontext");
+        kontext.setWrapText(true);
+        VBox kopf = new VBox(4, titel, kontext);
+        kopf.getStyleClass().add("ord-hilfe-kopfbereich");
+        VBox text = de.kluecki.db.UI.SuchhilfeDarstellung.inhalt(suchhilfetext());
+        javafx.scene.layout.StackPane mitte = new javafx.scene.layout.StackPane(text);
+        mitte.setAlignment(javafx.geometry.Pos.TOP_CENTER);
+        mitte.getStyleClass().add("ord-suchhilfe-flaeche");
+        ScrollPane rollen = new ScrollPane(mitte);
+        rollen.setFitToWidth(true);
+        rollen.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        rollen.getStyleClass().add("ord-hilfe-lesebereich");
         Button schliessen = new Button("Schließen");
+        Dialogbausteine.aktion(schliessen, Symbole.Linie.X, false);
         schliessen.setDefaultButton(true);
         schliessen.setCancelButton(true);
         schliessen.setOnAction(e -> dialog.close());
-        HBox leiste = new HBox(schliessen);
-        leiste.getStyleClass().add("ord-dialogleiste");
-        VBox inhalt = new VBox(8, titel, text, leiste);
-        inhalt.getStyleClass().add("ord-suchhilfe");
-        VBox.setVgrow(text, Priority.ALWAYS);
-        dialog.setScene(new Scene(inhalt, 760, 680));
-        Fensterregeln.platziereStartfenster(dialog, 760, 680, 480, 360);
+        HBox status = new HBox(new Label("Eigenständige Suchhilfe des Recherchearbeitsplatzes"));
+        status.getStyleClass().add("ord-statusleiste");
+        BorderPane inhalt = new BorderPane(rollen);
+        inhalt.setTop(kopf);
+        inhalt.setBottom(new VBox(Dialogbausteine.aktionsleiste(schliessen), status));
+        inhalt.getStyleClass().addAll("ord-hilfe", "ord-suchhilfe");
+        dialog.setScene(new Scene(inhalt, 860, 720));
+        Fensterregeln.platziereStartfenster(dialog, 860, 720, 480, 360);
         dialog.show();
     }
 

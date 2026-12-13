@@ -22,6 +22,33 @@ public class HilfeRepository {
     public record HilfeInhalt(HilfeSchritt schritt, List<HilfeHinweis> hinweise) {}
     public record HilfeStart(List<HilfeThema> themen, List<HilfeInhalt> ersterInhalt) {}
 
+    /**
+     * ORD-R10.4.5c: Fachliche Löschsperre. Wird innerhalb des Schreibvorgangs vor dem DELETE geworfen;
+     * der Vorgang endet ohne Änderung. Verdeckte (inaktive) Texte werden nicht offengelegt.
+     */
+    public static final class Loeschsperre extends RuntimeException {
+        public static final String THEMA_ARCHIVIERT =
+                "Dieses Thema enthält archivierte Schritte und kann deshalb nicht gelöscht werden.";
+        public static final String THEMA_SCHRITTE =
+                "Thema kann nicht gelöscht werden, da noch Schritte vorhanden sind.";
+        public static final String SCHRITT_GESCHUETZT =
+                "Dieser Schritt enthält geschützte Hinweise und kann deshalb nicht gelöscht werden.";
+        public static final String SCHRITT_HINWEISE =
+                "Dieser Schritt enthält noch Hinweise. Bitte zuerst die Hinweise löschen.";
+
+        public Loeschsperre(String meldung) {
+            super(meldung);
+        }
+
+        /** Sucht die Sperre in der Ursachenkette (Schreibvorgang umhüllt sie). */
+        public static java.util.Optional<Loeschsperre> in(Throwable fehler) {
+            for (Throwable t = fehler; t != null; t = t.getCause() == t ? null : t.getCause()) {
+                if (t instanceof Loeschsperre sperre) return java.util.Optional.of(sperre);
+            }
+            return java.util.Optional.empty();
+        }
+    }
+
     /** Lädt die Themen und die erste Auswahl über dieselbe geprüfte Leseverbindung. */
     public HilfeStart ladeKurzhilfe(Runnable pruefeAktualitaet) {
         try (Connection conn = DatabaseConnection.getConnection()) {
@@ -250,6 +277,13 @@ public class HilfeRepository {
         Schreibvorgang.ausfuehren(Schreibeinstieg.HILFE_LOESCHEN, "Hilfe HILFE_LOESCHEN", v -> {
              try (PreparedStatement stmt = v.verbindung().prepareStatement(sql)) {
 
+            // ORD-R10.4.5c: vor dem DELETE prüfen, keine Kaskade
+            if (v.sperreUndZaehle("dbo.HilfeHinweis", "HilfeSchrittID = ? AND IstAktiv = 0", hilfeSchrittId) > 0) {
+                throw new Loeschsperre(Loeschsperre.SCHRITT_GESCHUETZT);
+            }
+            if (v.sperreUndZaehle("dbo.HilfeHinweis", "HilfeSchrittID = ?", hilfeSchrittId) > 0) {
+                throw new Loeschsperre(Loeschsperre.SCHRITT_HINWEISE);
+            }
             stmt.setInt(1, hilfeSchrittId);
             Schreibvorgang.erwarte(stmt.executeUpdate(), 1, "Hilfe HILFE_LOESCHEN");
 
@@ -267,6 +301,13 @@ public class HilfeRepository {
         Schreibvorgang.ausfuehren(Schreibeinstieg.HILFE_LOESCHEN, "Hilfe HILFE_LOESCHEN", v -> {
              try (PreparedStatement ps = v.verbindung().prepareStatement(sql)) {
 
+            // ORD-R10.4.5c: vor dem DELETE prüfen, keine Kaskade
+            if (v.sperreUndZaehle("dbo.HilfeSchritt", "HilfeThemaID = ? AND IstAktiv = 0", themaId) > 0) {
+                throw new Loeschsperre(Loeschsperre.THEMA_ARCHIVIERT);
+            }
+            if (v.sperreUndZaehle("dbo.HilfeSchritt", "HilfeThemaID = ?", themaId) > 0) {
+                throw new Loeschsperre(Loeschsperre.THEMA_SCHRITTE);
+            }
             ps.setInt(1, themaId);
             Schreibvorgang.erwarte(ps.executeUpdate(), 1, "Hilfe HILFE_LOESCHEN");
 

@@ -20,6 +20,7 @@ public class HeftEintragDialog {
             Runnable onSaved) {
 
         Stage stage = new Stage();
+        de.kluecki.db.UI.HilfeKontext.setze(stage, de.kluecki.db.UI.Hilfeziel.H11_3); // ORD-R10.4.5b
         stage.setTitle("Neue Verordnung (HeftEintrag)");
         stage.initModality(Modality.APPLICATION_MODAL);
 

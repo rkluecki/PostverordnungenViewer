@@ -15,7 +15,8 @@ final class FensterzustandSpeicher {
     record Zustand(Rectangle2D haupt, boolean maximiert, ExplorerFenster.Modus explorer,
                    Rectangle2D explorerLage, boolean explorerMaximiert, double andockhoehe,
                    QuellenAuswahl.Ansicht ansicht, Rectangle2D rechercheLage, boolean rechercheMaximiert,
-                   Rectangle2D ocrLage, boolean ocrMaximiert) {}
+                   Rectangle2D ocrLage, boolean ocrMaximiert, Rectangle2D hilfeLage, boolean hilfeMaximiert,
+                   double hilfeNavigation) {}
 
     private static final String DATEI = "fensterzustand.properties";
     private static final Set<String> SCHLUESSEL_V1 = Set.of("version", "haupt", "maximiert", "explorer",
@@ -26,6 +27,14 @@ final class FensterzustandSpeicher {
     private static final Set<String> SCHLUESSEL_V3 = Set.of("version", "haupt", "maximiert", "explorer",
             "explorerLage", "explorerMaximiert", "andockhoehe", "ansicht", "rechercheLage", "rechercheMaximiert",
             "ocrLage", "ocrMaximiert");
+    /** ORD-R10.4.5c: Version 4 ergänzt Lage und Maximierung der Kurzhilfe; Versionen 1–3 bleiben lesbar. */
+    private static final Set<String> SCHLUESSEL_V4 = Set.of("version", "haupt", "maximiert", "explorer",
+            "explorerLage", "explorerMaximiert", "andockhoehe", "ansicht", "rechercheLage", "rechercheMaximiert",
+            "ocrLage", "ocrMaximiert", "hilfeLage", "hilfeMaximiert");
+    /** ORD-R10.4.5bc.1: Version 5 ergänzt die Navigationsbreite der Kurzhilfe; Versionen 1–4 bleiben lesbar. */
+    private static final Set<String> SCHLUESSEL_V5 = Set.of("version", "haupt", "maximiert", "explorer",
+            "explorerLage", "explorerMaximiert", "andockhoehe", "ansicht", "rechercheLage", "rechercheMaximiert",
+            "ocrLage", "ocrMaximiert", "hilfeLage", "hilfeMaximiert", "hilfeNavigation");
     private final Path ordner;
 
     private FensterzustandSpeicher(Path ordner) {
@@ -72,7 +81,13 @@ final class FensterzustandSpeicher {
                         && werte.stringPropertyNames().equals(SCHLUESSEL_V2);
                 boolean v3 = "3".equals(werte.getProperty("version"))
                         && werte.stringPropertyNames().equals(SCHLUESSEL_V3);
-                if (!v1 && !v2 && !v3) return Optional.empty();
+                boolean v4 = "4".equals(werte.getProperty("version"))
+                        && werte.stringPropertyNames().equals(SCHLUESSEL_V4);
+                boolean v5 = "5".equals(werte.getProperty("version"))
+                        && werte.stringPropertyNames().equals(SCHLUESSEL_V5);
+                if (!v1 && !v2 && !v3 && !v4 && !v5) return Optional.empty();
+                v4 |= v5;
+                v3 |= v4;
                 return Optional.of(new Zustand(rechteck(werte.getProperty("haupt")), bool(werte, "maximiert"),
                         ExplorerFenster.Modus.valueOf(werte.getProperty("explorer")),
                         rechteck(werte.getProperty("explorerLage")), bool(werte, "explorerMaximiert"),
@@ -81,7 +96,10 @@ final class FensterzustandSpeicher {
                         !v1 ? rechteck(werte.getProperty("rechercheLage")) : null,
                         !v1 && bool(werte, "rechercheMaximiert"),
                         v3 ? rechteck(werte.getProperty("ocrLage")) : null,
-                        v3 && bool(werte, "ocrMaximiert")));
+                        v3 && bool(werte, "ocrMaximiert"),
+                        v4 ? rechteck(werte.getProperty("hilfeLage")) : null,
+                        v4 && bool(werte, "hilfeMaximiert"),
+                        v5 ? zahl(werte.getProperty("hilfeNavigation"), 0, 16384) : 0));
             }
         } catch (IOException | RuntimeException fehler) {
             return Optional.empty();
@@ -99,7 +117,7 @@ final class FensterzustandSpeicher {
             if (!Files.exists(ordner, LinkOption.NOFOLLOW_LINKS)) Files.createDirectory(ordner);
             pruefeZiel();
             Properties werte = new Properties();
-            werte.setProperty("version", "3");
+            werte.setProperty("version", "5");
             werte.setProperty("haupt", text(zustand.haupt()));
             werte.setProperty("maximiert", Boolean.toString(zustand.maximiert()));
             werte.setProperty("explorer", zustand.explorer().name());
@@ -111,6 +129,9 @@ final class FensterzustandSpeicher {
             werte.setProperty("rechercheMaximiert", Boolean.toString(zustand.rechercheMaximiert()));
             werte.setProperty("ocrLage", text(zustand.ocrLage()));
             werte.setProperty("ocrMaximiert", Boolean.toString(zustand.ocrMaximiert()));
+            werte.setProperty("hilfeLage", text(zustand.hilfeLage()));
+            werte.setProperty("hilfeMaximiert", Boolean.toString(zustand.hilfeMaximiert()));
+            werte.setProperty("hilfeNavigation", Double.toString(zahl(Double.toString(zustand.hilfeNavigation()), 0, 16384)));
             temporaer = Files.createTempFile(ordner, "fensterzustand-", ".tmp");
             var ausgabe = new java.io.ByteArrayOutputStream();
             werte.store(ausgabe, "Ordinata Fensterzustand");

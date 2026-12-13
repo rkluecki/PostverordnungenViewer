@@ -26,6 +26,7 @@ public final class HilfeHinweisTextDialog {
 
     static Dialog<String> dialog(Window owner, String titel, String kopftext, String vorhandenerText) {
         Dialog<String> dialog = new Dialog<>();
+        HilfeKontext.setze(dialog, Hilfeziel.H14_3); // ORD-R10.4.5b
 
         dialog.setTitle(titel);
         dialog.setHeaderText(kopftext);

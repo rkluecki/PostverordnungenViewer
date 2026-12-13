@@ -46,6 +46,7 @@ public class OrdinataOcrKontrolleBearbeitenDialog {
                 vorhandenerEintrag != null;
 
         Dialog<ButtonType> dialog = new Dialog<>();
+        de.kluecki.db.UI.HilfeKontext.setze(dialog, de.kluecki.db.UI.Hilfeziel.H10); // ORD-R10.4.5b
 
         dialog.setTitle(
                 istBearbeiten

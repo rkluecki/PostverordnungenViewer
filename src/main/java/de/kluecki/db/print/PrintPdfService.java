@@ -105,6 +105,7 @@ public class PrintPdfService {
         var dialog = Meldungsdialoge.alert(Alert.AlertType.CONFIRMATION);
         dialog.initOwner(owner);
         dialog.setTitle("Druckmodus wählen");
+        de.kluecki.db.UI.HilfeKontext.setze(dialog, de.kluecki.db.UI.Hilfeziel.H13_1); // ORD-R10.4.5b
         dialog.setHeaderText(frage);
         var original = new ButtonType("Original (Farbe)");
         var sparmodus = new ButtonType("Sparmodus");
@@ -121,6 +122,7 @@ public class PrintPdfService {
     private Optional<PdfExportQualitaet> waehleExportqualitaet() {
         var dialog = new ChoiceDialog<>(PdfExportQualitaet.RECHERCHE, PdfExportQualitaet.values());
         dialog.setTitle("PDF-Export");
+        de.kluecki.db.UI.HilfeKontext.setze(dialog, de.kluecki.db.UI.Hilfeziel.H13_2); // ORD-R10.4.5b
         dialog.setHeaderText("Exportqualität wählen");
         dialog.initOwner(owner);
         dialog.setContentText("Qualität:");
@@ -202,6 +204,7 @@ public class PrintPdfService {
         abbrechen.setOnAction(e -> abbrechenAnfordern.run());
         var dialog = Ausgabefortschritt.fenster(owner, "PDF wird erstellt", "Ziel: " + ziel.getName(),
                 text, task.progressProperty(), abbrechen);
+                de.kluecki.db.UI.HilfeKontext.setze(dialog, de.kluecki.db.UI.Hilfeziel.H13_2); // ORD-R10.4.5b
         dialog.setOnCloseRequest(e -> {
             abbrechenAnfordern.run();
             e.consume();
@@ -562,6 +565,7 @@ public class PrintPdfService {
         Label text = new Label("Seiten werden geprüft …");
         var pruefdialog = Ausgabefortschritt.fenster(owner, "Druck wird vorbereitet", auftrag, text,
                 new SimpleDoubleProperty(-1), null);
+                de.kluecki.db.UI.HilfeKontext.setze(pruefdialog, de.kluecki.db.UI.Hilfeziel.H13_1); // ORD-R10.4.5b
         pruefdialog.setOnCloseRequest(javafx.event.Event::consume);
         Thread pruefung = new Thread(() -> {
             java.util.List<String> befunde;
@@ -626,6 +630,7 @@ public class PrintPdfService {
         });
         var fortschritt = new SimpleDoubleProperty(0);
         var dialog = Ausgabefortschritt.fenster(owner, "Druck läuft", auftrag, text, fortschritt, abbrechen);
+        de.kluecki.db.UI.HilfeKontext.setze(dialog, de.kluecki.db.UI.Hilfeziel.H13_1); // ORD-R10.4.5b
         dialog.setOnCloseRequest(e -> {
             abbrechen.fire();
             e.consume();

@@ -534,6 +534,7 @@ final class OcrArbeitsplatz implements AutoCloseable {
 
     private void baueFenster() {
         fenster = new Stage();
+        de.kluecki.db.UI.HilfeKontext.setze(fenster, de.kluecki.db.UI.Hilfeziel.H09); // ORD-R10.4.5b
         if (haupt != null) fenster.getIcons().setAll(haupt.getIcons());
         var scene = new Scene(wurzel, 1200, 680);
         scene.getStylesheets().add(Gestaltung.stylesheetUrl());

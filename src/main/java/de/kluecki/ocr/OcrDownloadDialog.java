@@ -37,6 +37,7 @@ public class OcrDownloadDialog {
             java.util.function.Predicate<Runnable> auftragsStart
     ) {
         Stage dialog = new Stage();
+        de.kluecki.db.UI.HilfeKontext.setze(dialog, de.kluecki.db.UI.Hilfeziel.H08_2); // ORD-R10.4.5b
 
         OcrArchivTyp startArchivTyp = OcrArchivTyp.BSB_MDZ;
 
