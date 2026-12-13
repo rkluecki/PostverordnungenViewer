@@ -17,7 +17,6 @@ import de.kluecki.db.repository.QuelleRepository;
 import de.kluecki.db.repository.SeitenOCRRepository;
 import de.kluecki.ocr.OcrSuche;
 import de.kluecki.ocr.Trefferpositionen;
-import de.kluecki.ordinata.security.OcrGebietssuche;
 import javafx.application.Platform;
 import javafx.beans.InvalidationListener;
 import javafx.beans.property.ReadOnlyBooleanProperty;
@@ -197,6 +196,9 @@ final class Recherchearbeitsplatz implements AutoCloseable {
     private final ComboBox<String> titelgebiet = new ComboBox<>();
     private final ComboBox<String> suchart = new ComboBox<>(FXCollections.observableArrayList(OcrSuche.SUCHARTEN));
     private final ComboBox<String> ocrbereich = new ComboBox<>(FXCollections.observableArrayList(OcrSuche.BEREICHE));
+    // Nur Benutzereingaben merken. Das Bandjahr ist nie ein Suchfilter.
+    private String gemerktVon = "";
+    private String gemerktBis = "";
     private final TextField jahrVon = jahresfeld("Jahr von");
     private final TextField jahrBis = jahresfeld("Jahr bis");
     private final ToolBar optionen = new ToolBar();
@@ -306,6 +308,7 @@ final class Recherchearbeitsplatz implements AutoCloseable {
         });
         suchart.setValue("enthält");
         ocrbereich.setValue(OcrSuche.BAND);
+        aktualisiereJahrbereich();
         ocrbereich.valueProperty().addListener((obs, alt, neu) -> aktualisiereJahrbereich());
         titeloptionen = List.of(feldtitel("Bereich"), titelbereich, feldtitel("Gebiet"), titelgebiet,
                 hinweis("Titel oder Nro; Suchtext gilt als normaler Text"));
@@ -433,9 +436,6 @@ final class Recherchearbeitsplatz implements AutoCloseable {
             });
         }
         aktualisiereGebiete();
-        if (jahrVon.getText().isBlank() && jahrBis.getText().isBlank()) {
-            belegeJahre();
-        }
         fenster.setMaximized(false);
         ExplorerFenster.platziere(fenster, lage != null ? lage : standardlage(), haupt);
         fenster.setMaximized(maximiert);
@@ -564,14 +564,17 @@ final class Recherchearbeitsplatz implements AutoCloseable {
         titelgebiet.setValue(gewaehlt != null && titelgebiet.getItems().contains(gewaehlt) ? gewaehlt : aktuell);
     }
 
-    private void belegeJahre() {
-        Integer jahr = kontext.jahr();
-        jahrVon.setText(jahr == null ? "" : String.valueOf(jahr));
-        jahrBis.setText(jahr == null ? "" : String.valueOf(jahr));
-    }
-
     private void aktualisiereJahrbereich() {
         boolean aktiv = OcrSuche.mitJahrbereich(ocrbereich.getValue());
+        if (!aktiv) {
+            gemerktVon = jahrVon.getText();
+            gemerktBis = jahrBis.getText();
+            jahrVon.clear();
+            jahrBis.clear();
+        } else if (jahrVon.isDisable()) {
+            jahrVon.setText(gemerktVon);
+            jahrBis.setText(gemerktBis);
+        }
         jahrVon.setDisable(!aktiv);
         jahrBis.setDisable(!aktiv);
         String grund = aktiv ? null : "Beim aktuellen Band legt der Band den Zeitraum fest.";
@@ -667,11 +670,8 @@ final class Recherchearbeitsplatz implements AutoCloseable {
             return;
         }
         String art = suchart.getValue();
-        // ORD-SEC-01a.2: Die Mehrwortsuche im Gebiet ist eine registrierte, endliche Abfrageform.
-        if (OcrSuche.GEBIET.equals(bereich) && "enthält alle Wörter".equals(art)
-                && begriff.split("\\s+").length > OcrGebietssuche.MAX_SUCHWOERTER) {
-            setzeStatus(Register.VOLLTEXT, "Die Suche „enthält alle Wörter“ ist auf höchstens "
-                    + OcrGebietssuche.MAX_SUCHWOERTER + " Wörter begrenzt.", Meldungsstil.Art.WARNUNG);
+        if (OcrSuche.zuVieleSuchteile(begriff, art)) {
+            setzeStatus(Register.VOLLTEXT, OcrSuche.GRENZHINWEIS, Meldungsstil.Art.WARNUNG);
             return;
         }
         if (OcrSuche.BAND.equals(bereich) && kontext.bandId() <= 0) {
@@ -753,10 +753,9 @@ final class Recherchearbeitsplatz implements AutoCloseable {
         setzeStatus(register, "Suche abgebrochen.", Meldungsstil.Art.WARNUNG);
     }
 
-    private void neueSuche() {
+    void neueSuche() {
         brecheAb();
         suchfeld.clear();
-        belegeJahre();
         TableView<?> tabelle = register == Register.TITEL ? titeltreffer : ocrtreffer;
         tabelle.getItems().clear();
         Listenzustand.setze(tabelle, Listenzustand.keineAuswahl("Noch keine Suche gestartet."));
@@ -1157,6 +1156,10 @@ final class Recherchearbeitsplatz implements AutoCloseable {
 
     Label status() {
         return status;
+    }
+
+    ComboBox<String> suchart() {
+        return suchart;
     }
 
     ComboBox<String> ocrbereich() {

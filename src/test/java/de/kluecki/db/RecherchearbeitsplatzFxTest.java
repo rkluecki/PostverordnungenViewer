@@ -692,6 +692,8 @@ class RecherchearbeitsplatzFxTest {
         assertThrows(ClassNotFoundException.class, () -> Class.forName("de.kluecki.ocr.OcrSucheDialog"));
         assertThrows(ClassNotFoundException.class, () -> Class.forName("de.kluecki.db.UI.HeftEintragSucheDialog"));
         assertTrue(Recherchearbeitsplatz.suchhilfetext().contains("alle Gebiete"));
+        assertTrue(Recherchearbeitsplatz.suchhilfetext().contains("höchstens 50 Suchteile"));
+        assertTrue(Recherchearbeitsplatz.suchhilfetext().contains("Beim ersten Öffnen sind beide Felder leer."));
         assertFalse(Recherchearbeitsplatz.suchhilfetext().contains("derzeit bei der Suche im"),
                 "Suchhilfe nennt die korrigierte Jahrbereichsregel");
     }
@@ -752,5 +754,82 @@ class RecherchearbeitsplatzFxTest {
             Thread.sleep(10);
         }
         fail("Bedingung nicht erreicht");
+    }
+
+    @Test
+    void mehrwortgrenzeInAllenBereichen() throws Throwable {
+        int n = 0;
+        for (String bereich : OcrSuche.BEREICHE) {
+            var zuLang = OcrSuche.Anfrage.erste("a ".repeat(51), "enthält alle Wörter", bereich, null, null);
+            assertThrows(IllegalArgumentException.class, () -> OcrSuche.suche(null, zuLang, 7, "Baden", "", null));
+            for (int anzahl : List.of(49, 50, 51)) {
+                aufFx(() -> {
+                    platz.ocrbereich().setValue(bereich);
+                    platz.suchart().setValue("enthält alle Wörter");
+                    suche("  Wort   ".repeat(anzahl));
+                    if (anzahl == 51) assertTrue(platz.status().getText().contains("höchstens 50"));
+                });
+                if (anzahl <= 50) {
+                    int erwartet = ++n;
+                    warteBis(() -> dienst.anfragen.size() == erwartet && !platz.laeuftProperty().get());
+                }
+                assertEquals(n, dienst.anfragen.size());
+            }
+        }
+        aufFx(() -> {
+            platz.suchart().setValue("enthält");
+            suche("Wort ".repeat(51));
+        });
+        warteBis(() -> dienst.anfragen.size() == 7);
+    }
+
+    @Test
+    void bandjahrWirdNieFilterUndBewussteOffeneGrenzenBleiben() throws Throwable {
+        aufFx(() -> {
+            assertTrue(platz.jahrVon().isDisabled());
+            platz.ocrbereich().setValue(OcrSuche.GEBIET);
+            assertEquals("", platz.jahrVon().getText());
+            assertEquals("", platz.jahrBis().getText());
+            platz.jahrVon().setText("1838"); // bewusst gleich dem Bandjahr
+            platz.ocrbereich().setValue(OcrSuche.BAND);
+            assertEquals("", platz.jahrVon().getText());
+            platz.ocrbereich().setValue(OcrSuche.ALLE_GEBIETE);
+            assertEquals("1838", platz.jahrVon().getText());
+            assertEquals("", platz.jahrBis().getText());
+            suche("Post");
+        });
+        warteBis(() -> dienst.anfragen.size() == 1 && !platz.laeuftProperty().get());
+        assertEquals(1838, dienst.anfragen.getFirst().jahrVon());
+        assertNull(dienst.anfragen.getFirst().jahrBis());
+        aufFx(() -> {
+            assertTrue(platz.status().getText().contains("1838–…"));
+            platz.jahrVon().clear();
+            platz.jahrBis().setText("1850");
+            platz.neueSuche();
+            assertEquals("1850", platz.jahrBis().getText());
+            platz.ocrbereich().setValue(OcrSuche.GEBIET);
+            suche("Post");
+        });
+        warteBis(() -> dienst.anfragen.size() == 2);
+        assertNull(dienst.anfragen.getLast().jahrVon());
+        assertEquals(1850, dienst.anfragen.getLast().jahrBis());
+    }
+
+    @Test
+    void mehrjahresbandMitOffenenGrenzen() {
+        assertTrue(SeitenOCRRepository.imJahrbereich(1838, 1838, 1842, 1842, null));
+        assertTrue(SeitenOCRRepository.imJahrbereich(1838, 1838, 1842, null, 1838));
+        assertFalse(SeitenOCRRepository.imJahrbereich(1838, 1838, 1842, 1843, null));
+        assertFalse(SeitenOCRRepository.imJahrbereich(1838, 1838, 1842, null, 1837));
+    }
+
+    @Test
+    void lokaleSuchhilfeUnterscheidetBereicheUndErklaertTreffer() {
+        String hilfe = Recherchearbeitsplatz.suchhilfetext().replaceAll("\\s+", " ");
+        for (String text : List.of("gewähltes Gebiet", "aktuelles Gebiet", "innerhalb eines längeren Wortes",
+                "Pfeilen im Trefferkontext", "Pfeile im OCR-Bereich des Hauptfensters",
+                "Im Hauptfenster öffnen", "Abbrechen")) {
+            assertTrue(hilfe.contains(text), text);
+        }
     }
 }

@@ -132,6 +132,7 @@ public class HeftRepository {
             Integer von = seitenangabe(heft.getSeiteVon());
             Integer bis = seitenangabe(heft.getSeiteBis());
             var referenz = FachlicheSeitenreferenz.aufloesen(v, band, von, bis);
+            new Seitenbereich(heft.getSeiteVon(), heft.getSeiteBis()).pruefeKinder(v, true, heft.getHeftID());
             v.vorher("dbo.Heft", "HeftID = ?", heft.getHeftID());
             try (PreparedStatement stmt = v.verbindung().prepareStatement(sql)) {
 

@@ -1,5 +1,7 @@
 package de.kluecki.db.UI;
 
+import de.kluecki.db.repository.Seitenbereich;
+
 import de.kluecki.db.UI.gestaltung.Datensatznavigation;
 import de.kluecki.db.UI.gestaltung.Dialogbausteine;
 import de.kluecki.db.UI.gestaltung.Fensterregeln;
@@ -52,50 +54,11 @@ public class InhaltseinheitenWindow {
 
         cmbTyp.setEditable(false);
 
-        txtSeiteVon.textProperty().addListener((obs, oldVal, newVal) -> {
-            if (!newVal.matches("\\d*")) {
-                txtSeiteVon.setText(newVal.replaceAll("[^\\d]", ""));
-            }
-        });
-
-        txtSeiteBis.textProperty().addListener((obs, oldVal, newVal) -> {
-            if (!newVal.matches("\\d*")) {
-                txtSeiteBis.setText(newVal.replaceAll("[^\\d]", ""));
-            }
-        });
-
         txtBeschreibung = new TextArea();
 
         txtNr.setOnAction(e -> txtTitel.requestFocus());
         txtTitel.setOnAction(e -> txtSeiteVon.requestFocus());
         txtSeiteVon.setOnAction(e -> txtSeiteBis.requestFocus());
-
-        txtSeiteBis.focusedProperty().addListener((obs, alt, neu) -> {
-            if (neu) {
-                return;
-            }
-
-            String seiteVonText = txtSeiteVon.getText().trim();
-            String seiteBisText = txtSeiteBis.getText().trim();
-
-            if (seiteVonText.isEmpty() || seiteBisText.isEmpty()) {
-                return;
-            }
-
-            int von = Integer.parseInt(seiteVonText);
-            int bis = Integer.parseInt(seiteBisText);
-
-            if (bis < von) {
-                Alert alert = new Alert(Alert.AlertType.WARNING);
-                alert.setTitle("Hinweis");
-                alert.setHeaderText(null);
-                alert.setContentText("Seite bis darf nicht kleiner als Seite von sein.");
-                alert.showAndWait();
-
-                txtSeiteBis.clear();
-                Platform.runLater(() -> txtSeiteBis.requestFocus());
-            }
-        });
 
         Stage stage = new Stage();
         stage.setTitle("Inhaltseinheiten");
@@ -247,7 +210,9 @@ public class InhaltseinheitenWindow {
         Label lblBearbeitungMitte = new Label("Details");
         lblBearbeitungMitte.getStyleClass().add("ord-feldtitel");
 
-        Label lblNr = new Label("Nr:");
+        Label lblNr = new Label("Ordnungsnummer *");
+        lblNr.setLabelFor(txtNr);
+        txtNr.setTooltip(new Tooltip("Pflichtfeld für die interne Reihenfolge. Eine Nummer im Original ist nicht erforderlich."));
         Label lblTitelFeld = new Label("Titel:");
         Label lblSeiteVon = new Label("Seite von:");
         Label lblSeiteBis = new Label("Seite bis:");
@@ -296,38 +261,21 @@ public class InhaltseinheitenWindow {
             String seiteVon = txtSeiteVon.getText().trim();
             String seiteBis = txtSeiteBis.getText().trim();
 
-            if (nr.isEmpty()) {
-                Alert alert = new Alert(Alert.AlertType.WARNING);
-                alert.setTitle("Hinweis");
+            int lfdNr;
+            Seitenbereich bereich;
+            InhaltTabellenEintrag aktuellBearbeitet = table.getSelectionModel().getSelectedItem();
+            try {
+                lfdNr = ordnungsnummer(nr);
+                bereich = eingabebereich(seiteVon, seiteBis,
+                        new Seitenbereich(heftEintrag.getSeiteVon(), heftEintrag.getSeiteBis()));
+                pruefeListe(table.getItems(), aktuellBearbeitet, lfdNr, bereich);
+            } catch (IllegalArgumentException fehler) {
+                Alert alert = new Alert(Alert.AlertType.WARNING, fehler.getMessage());
+                alert.initOwner(stage);
+                alert.setTitle("Eingabe prüfen");
                 alert.setHeaderText(null);
-                alert.setContentText("Bitte eine Nummer eingeben.");
                 alert.showAndWait();
                 return;
-            }
-
-            if (!nr.matches("\\d+")) {
-                Alert alert = new Alert(Alert.AlertType.WARNING);
-                alert.setTitle("Hinweis");
-                alert.setHeaderText(null);
-                alert.setContentText("Die Nummer muss numerisch sein.");
-                alert.showAndWait();
-                return;
-            }
-
-            if (!seiteBis.isEmpty()) {
-                int von = Integer.parseInt(seiteVon);
-                int bis = Integer.parseInt(seiteBis);
-
-                if (bis < von) {
-                    Alert alert = new Alert(Alert.AlertType.WARNING);
-                    alert.setTitle("Hinweis");
-                    alert.setHeaderText(null);
-                    alert.setContentText("Seite bis darf nicht kleiner als Seite von sein.");
-                    alert.showAndWait();
-
-                    txtSeiteBis.requestFocus();
-                    return;
-                }
             }
 
             Inhaltstyp typ = cmbTyp.getValue();
@@ -352,130 +300,11 @@ public class InhaltseinheitenWindow {
                 return;
             }
 
-            if (seiteVon.isEmpty()) {
-                Alert alert = new Alert(Alert.AlertType.WARNING);
-                alert.setTitle("Hinweis");
-                alert.setHeaderText(null);
-                alert.setContentText("Bitte Seite von eingeben.");
-                alert.showAndWait();
-                return;
-            }
-
-            int lfdNr = Integer.parseInt(nr);
             int inhaltstypId = typ.getInhaltstypID();
-            int seiteVonInt = Integer.parseInt(seiteVon);
-
-            Integer seiteBisInt = null;
-            if (!seiteBis.isEmpty()) {
-                seiteBisInt = Integer.parseInt(seiteBis);
-            }
-
-            int heftVon = heftEintrag.getSeiteVon();
-            int heftBis = heftEintrag.getSeiteBis();
-
-            if (seiteVonInt < heftVon) {
-
-                Alert alert = new Alert(Alert.AlertType.WARNING);
-                alert.setTitle("Hinweis");
-                alert.setHeaderText(null);
-                alert.setContentText(
-                        "Seite liegt vor dem HeftEintrag Bereich.\n" +
-                                "Erlaubt: " + heftVon + " - " + heftBis
-                );
-
-                alert.showAndWait();
-                return;
-            }
-
-            if (seiteBisInt != null && seiteBisInt > heftBis) {
-
-                Alert alert = new Alert(Alert.AlertType.WARNING);
-                alert.setTitle("Hinweis");
-                alert.setHeaderText(null);
-                alert.setContentText(
-                        "Seite liegt hinter dem HeftEintrag Bereich.\n" +
-                                "Erlaubt: " + heftVon + " - " + heftBis
-                );
-
-                alert.showAndWait();
-                return;
-            }
-
-            String seite = seiteVon;
-            if (!seiteBis.isEmpty()) {
-                if (seiteVon.equals(seiteBis)) {
-                    seite = seiteVon;
-                } else {
-                    seite = seiteVon + "-" + seiteBis;
-                }
-            }
-
-            InhaltTabellenEintrag aktuellBearbeitet =
-                    table.getSelectionModel().getSelectedItem();
-
-            for (InhaltTabellenEintrag eintrag : table.getItems()) {
-
-                if (eintrag == aktuellBearbeitet) {
-                    continue;
-                }
-
-                String vorhandeneSeite = eintrag.getSeite();
-
-                int vorhandenVon;
-                int vorhandenBis;
-
-                if (vorhandeneSeite.contains("-")) {
-
-                    String[] teile = vorhandeneSeite.split("-");
-
-                    vorhandenVon = Integer.parseInt(teile[0].trim());
-                    vorhandenBis = Integer.parseInt(teile[1].trim());
-
-                } else {
-
-                    vorhandenVon = Integer.parseInt(vorhandeneSeite);
-                    vorhandenBis = vorhandenVon;
-                }
-
-                int neuVon = seiteVonInt;
-                int neuBis = seiteBisInt != null ? seiteBisInt : seiteVonInt;
-
-                boolean ueberschneidung =
-                        neuVon < vorhandenBis &&
-                                neuBis > vorhandenVon;
-
-
-                if (ueberschneidung) {
-
-                    Alert alert = new Alert(Alert.AlertType.WARNING);
-                    alert.setTitle("Hinweis");
-                    alert.setHeaderText(null);
-                    alert.setContentText(
-                            "Überschneidung mit Inhalt Nr. "
-                                    + eintrag.getNrAnzeige()
-                                    + " (" + eintrag.getSeite() + ")"
-                    );
-
-                    alert.showAndWait();
-
-                    return;
-                }
-            }
-
-            for (InhaltTabellenEintrag eintrag : table.getItems()) {
-                if (eintrag == aktuellBearbeitet) {
-                    continue;
-                }
-
-                if (nr.equals(eintrag.getNr())) {
-                    Alert alert = new Alert(Alert.AlertType.WARNING);
-                    alert.setTitle("Hinweis");
-                    alert.setHeaderText(null);
-                    alert.setContentText("Diese Nummer existiert bereits.");
-                    alert.showAndWait();
-                    return;
-                }
-            }
+            int seiteVonInt = bereich.von();
+            Integer seiteBisInt = bereich.bis();
+            String seite = bereich.ende() == seiteVonInt ? String.valueOf(seiteVonInt)
+                    : seiteVonInt + "-" + seiteBisInt;
 
             // ORD-REST-03: Aendern nur mit eindeutiger ID aus der Datenbank, nie ueber die Nummer
             if (aktuellBearbeitet != null && !hatIdentitaet(aktuellBearbeitet)) {
@@ -721,6 +550,60 @@ public class InhaltseinheitenWindow {
         }
     }
 
+    static int ordnungsnummer(String text) {
+        if (text.isBlank()) {
+            throw new IllegalArgumentException("Die interne Ordnungsnummer fehlt. Bitte die Nummernvergabe prüfen.");
+        }
+        try {
+            if (text.matches("\\d+")) return Integer.parseInt(text);
+        } catch (NumberFormatException zuGross) {
+            throw new IllegalArgumentException("Die Ordnungsnummer ist zu groß.");
+        }
+        throw new IllegalArgumentException("Die Ordnungsnummer darf nur Ziffern enthalten.");
+    }
+
+    private static int seitenzahl(String text, String feld) {
+        try {
+            if (text.matches("\\d+")) {
+                int wert = Integer.parseInt(text);
+                if (wert > 0) return wert;
+            }
+        } catch (NumberFormatException zuGross) {
+            throw new IllegalArgumentException("Die Zahl im Feld „" + feld + "“ ist zu groß.");
+        }
+        throw new IllegalArgumentException("Bitte in „" + feld + "“ eine positive ganze Zahl eingeben.");
+    }
+
+    static Seitenbereich eingabebereich(String von, String bis, Seitenbereich eltern) {
+        var bereich = new Seitenbereich(seitenzahl(von, "Seite von"),
+                bis.isEmpty() ? null : seitenzahl(bis, "Seite bis"));
+        if (bereich.ende() < bereich.von()) {
+            throw new IllegalArgumentException("Seite bis darf nicht kleiner als Seite von sein.");
+        }
+        if (!eltern.enthaelt(bereich)) {
+            throw new IllegalArgumentException("Die Seiten müssen innerhalb des Hefteintrags liegen ("
+                    + eltern.von() + " bis " + eltern.ende() + ").");
+        }
+        return bereich;
+    }
+
+    static void pruefeListe(Iterable<InhaltTabellenEintrag> liste, InhaltTabellenEintrag aktuell,
+                            int nummer, Seitenbereich bereich) {
+        for (var eintrag : liste) {
+            if (eintrag == aktuell) continue;
+            if (eintrag.getSeiteVon() == null) {
+                throw new IllegalArgumentException("Bei einer vorhandenen Inhaltseinheit fehlt die Anfangsseite.");
+            }
+            if (bereich.ueberschneidet(new Seitenbereich(eintrag.getSeiteVon(), eintrag.getSeiteBis()))) {
+                throw new IllegalArgumentException("Überschneidung mit Inhalt Nr. " + eintrag.getNrAnzeige()
+                        + " (" + eintrag.getSeite() + ")");
+            }
+            if (Integer.valueOf(nummer).equals(eintrag.getLfdNrWert())) {
+                throw new IllegalArgumentException("Diese Ordnungsnummer ist bereits vergeben.");
+            }
+        }
+    }
+
     private static String ermittleNaechsteNr(TableView<InhaltTabellenEintrag> table) {
         int maxNr = 0;
 
@@ -735,6 +618,6 @@ public class InhaltseinheitenWindow {
             }
         }
 
-        return String.valueOf(maxNr + 1);
+        return String.valueOf((long) maxNr + 1);
     }
 }

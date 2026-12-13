@@ -1,7 +1,10 @@
 package de.kluecki.db.UI;
 
 import de.kluecki.db.InhaltTabellenEintrag;
+import de.kluecki.db.repository.Seitenbereich;
 import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -83,5 +86,53 @@ class InhaltseinheitenAuswahlTest {
         List<InhaltTabellenEintrag> l = new ArrayList<>(List.of(ohne, eins));
         l.sort(InhaltseinheitenWindow.REIHENFOLGE);
         assertEquals(List.of(eins, ohne), l);
+    }
+
+    @Test
+    void seitenUndPflichtnummer() {
+        var eltern = new Seitenbereich(10, 20);
+        for (String von : List.of("", "x", "12x", "-1", "0", "9", "21", "2147483648")) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> InhaltseinheitenWindow.eingabebereich(von, "", eltern), von);
+        }
+        for (String bis : List.of("x", "0", "11", "21", "2147483648")) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> InhaltseinheitenWindow.eingabebereich("12", bis, eltern), bis);
+        }
+        assertThrows(IllegalArgumentException.class,
+                () -> InhaltseinheitenWindow.eingabebereich("", "15", eltern));
+        assertEquals(20, InhaltseinheitenWindow.eingabebereich("20", "", eltern).ende());
+        assertEquals(10, InhaltseinheitenWindow.eingabebereich("10", "10",
+                new Seitenbereich(10, null)).ende());
+        for (String nr : List.of("", " ", "12x", "2147483648")) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> InhaltseinheitenWindow.ordnungsnummer(nr));
+        }
+    }
+
+    @Test
+    void gemeinsameGrenzeAberKeineUeberschneidungOderDoppelteNummer() {
+        var e = eintrag("2", 7);
+        e.setSeiteVon(10);
+        e.setSeiteBis(15);
+        var grenze = new Seitenbereich(15, 20);
+        InhaltseinheitenWindow.pruefeListe(List.of(e), null, 3, grenze);
+        InhaltseinheitenWindow.pruefeListe(List.of(e), e, 2, grenze);
+        assertThrows(IllegalArgumentException.class,
+                () -> InhaltseinheitenWindow.pruefeListe(List.of(e), null, 2, grenze));
+        assertThrows(IllegalArgumentException.class,
+                () -> InhaltseinheitenWindow.pruefeListe(List.of(e), null, 3,
+                        new Seitenbereich(14, 20)));
+    }
+
+    @Test
+    void ueberschneidungOhneOrdnungsnummerZeigtAnzeigestrich() {
+        var alt = eintrag(null, 7);
+        alt.setSeiteVon(3);
+        alt.setSeiteBis(5);
+        alt.setSeite("3-5");
+        var fehler = assertThrows(IllegalArgumentException.class, () ->
+                InhaltseinheitenWindow.pruefeListe(List.of(alt), null, 2, new Seitenbereich(4, 9)));
+        assertEquals("Überschneidung mit Inhalt Nr. – (3-5)", fehler.getMessage());
     }
 }

@@ -38,6 +38,7 @@ public class InhaltseinheitRepository {
             int band = FachlicheSeitenreferenz.bandDesElternobjekts(v, "dbo.HeftEintrag", "HeftEintragID", heftEintragId);
             // ORD-REST-03: laufende Nummer im Hefteintrag eindeutig halten (kein UNIQUE im Schema)
             pruefeNummerFrei(v, heftEintragId, lfdNr, null);
+            new Seitenbereich(seiteVon, seiteBis).pruefeEltern(v, false, heftEintragId);
             var referenz = FachlicheSeitenreferenz.aufloesen(v, band, seiteVon, seiteBis);
             try (PreparedStatement ps = v.verbindung().prepareStatement(sql)) {
 
@@ -222,6 +223,7 @@ public class InhaltseinheitRepository {
             if (nummerGeaendert) {
                 pruefeNummerFrei(v, heftEintragId, lfdNr, inhaltseinheitId);
             }
+            new Seitenbereich(seiteVon, seiteBis).pruefeEltern(v, false, heftEintragId);
             var referenz = FachlicheSeitenreferenz.aufloesen(v, band, seiteVon, seiteBis);
             v.vorher("dbo.Inhaltseinheit", "InhaltseinheitID = ?", inhaltseinheitId);
             try (PreparedStatement ps = v.verbindung().prepareStatement(sql)) {

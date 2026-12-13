@@ -8,6 +8,10 @@ Der Arbeitsplatz hat zwei Register:
     keine Platzhalter.
   • Volltext (OCR): durchsucht die OCR-Texte der Seiten.
 
+Im Register „Titel“ wählen Sie zwischen „aktueller Band“,
+„gewähltes Gebiet“ und „alle Gebiete“. Bei „gewähltes Gebiet“
+wählen Sie das Gebiet selbst aus.
+
 Suchergebnisse, Trefferkontext und Originalquelle stehen
 nebeneinander. Die Teiler sind frei verschiebbar, die
 Originalquelle lässt sich einklappen.
@@ -28,7 +32,7 @@ Wenn eine korrigierte Fassung vorhanden ist, wird sie bevorzugt
 für Trefferanzeige, Textausschnitt und Markierung verwendet.
 
 
-SUCHBEREICHE
+SUCHBEREICHE IM REGISTER „VOLLTEXT (OCR)“
 ============================================================
 
 1) aktueller Band
@@ -82,8 +86,11 @@ Beide Jahresangaben müssen leer oder vierstellig sein.
 Bleibt eines der Felder leer, wird für diese Seite des
 Zeitraums keine Grenze verwendet.
 
-Beim ersten Öffnen und bei „Neue Suche“ werden beide Felder
-mit dem Jahr des aktuell ausgewählten Bandes vorbelegt.
+Beim ersten Öffnen sind beide Felder leer. „Neue Suche“
+behält Ihre Jahresgrenzen bei. Beim Wechsel zum aktuellen
+Band sind die Felder leer und gesperrt. Kehren Sie zur
+Suche im aktuellen Gebiet oder in allen Gebieten zurück, erscheinen Ihre Eingaben
+wieder. Leeren Sie beide Felder für eine Suche ohne Zeitgrenze.
 Die Statuszeile nennt den verwendeten Jahrbereich.
 
 
@@ -107,10 +114,12 @@ Findet z. B.:
 
 2) enthält alle Wörter
 ------------------------------------------------------------
-Findet OCR-Seiten, auf denen alle eingegebenen Suchwörter
-vorkommen.
+Findet OCR-Seiten, auf denen alle Suchteile vorkommen.
+Jeder Suchteil kann auch innerhalb eines längeren Wortes stehen.
+So findet „Post“ auch „Postamt“ und „Briefpost“.
 
-Die Wörter werden durch Leerzeichen getrennt.
+In allen drei Suchbereichen sind höchstens 50 Suchteile erlaubt.
+Leerraum trennt die Suchteile. Mehrere Leerzeichen zählen wie eines.
 
 Beispiel:
   Suchbegriff: Augsburg München
@@ -271,11 +280,14 @@ WICHTIGE HINWEISE
 • Ein Einfachklick zeigt den Trefferkontext mit allen markierten
   Fundstellen und die Originalseite in der Vorschau.
 
-• Ein Doppelklick oder die Eingabetaste springt im Hauptfenster
-  zur Seite und markiert den gefundenen Begriff im OCR-Feld.
+• Wählen Sie einen Treffer und klicken Sie auf „Im Hauptfenster öffnen“.
+  Auch ein Doppelklick oder die Eingabetaste öffnet die Seite im
+  Hauptfenster und markiert den gefundenen Begriff im OCR-Feld.
 
 • Bei Treffern aus anderen Gebieten oder Bänden wechselt Ordinata
   automatisch in den passenden Kontext.
 
-• Mit den Pfeilbuttons im OCR-Bereich kann man bei mehreren
-  Treffern auf einer Seite vor- und zurückspringen.
+• Mit den Pfeilen im Trefferkontext des Recherchearbeitsplatzes
+  wechseln Sie zwischen den Fundstellen einer Seite. Nach dem
+  Öffnen stehen dafür auch die Pfeile im OCR-Bereich des
+  Hauptfensters zur Verfügung.

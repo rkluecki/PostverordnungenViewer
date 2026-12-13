@@ -98,6 +98,12 @@ class InhaltseinheitIdentitaetTest {
             if (s.startsWith("SELECT COUNT(*) FROM dbo.SeitenMapping")) {
                 return List.of(Map.of("n", 0));
             }
+            if (s.startsWith("SELECT SeiteVon, SeiteBis FROM dbo.HeftEintrag")) {
+                var grenzen = new java.util.LinkedHashMap<String, Object>();
+                grenzen.put("SeiteVon", 1);
+                grenzen.put("SeiteBis", 100);
+                return List.of(grenzen);
+            }
             if (s.startsWith("SELECT BandID FROM dbo.HeftEintrag")) {
                 return List.of(Map.of("BandID", BAND));
             }
@@ -407,5 +413,100 @@ class InhaltseinheitIdentitaetTest {
             }
         }
         return -1;
+    }
+
+    private static SchreibFake heftbestand() {
+        return bestand(HEFTEINTRAG, 3, sql -> {
+            if (sql.startsWith("SELECT BandID FROM dbo.Heft ")) return List.of(zeile("BandID", BAND));
+            if (sql.startsWith("SELECT SeiteVon, SeiteBis FROM dbo.Heft ")) {
+                return List.of(zeile("SeiteVon", 10, "SeiteBis", 20));
+            }
+            if (sql.startsWith("SELECT SeiteVon, SeiteBis FROM dbo.HeftEintrag")) {
+                return List.of(zeile("SeiteVon", 10, "SeiteBis", 15), zeile("SeiteVon", 15, "SeiteBis", 20));
+            }
+            if (sql.startsWith("SELECT SeiteVon, SeiteBis FROM dbo.Inhaltseinheit")) return List.of();
+            return null;
+        });
+    }
+
+    @Test
+    void heftgrenzenBeiAnlageUndAenderung() throws Exception {
+        var fake = heftbestand();
+        starteKorrektur(fake, "HEFTEINTRAG_ANLEGEN,HEFTEINTRAG_AENDERN");
+        var repo = new de.kluecki.db.repository.HeftEintragRepository();
+        var e = new de.kluecki.db.model.HeftEintrag();
+        e.setHeftID(2);
+        e.setHeftEintragID(HEFTEINTRAG);
+        e.setTitel("Test");
+        for (int[] paar : List.of(new int[]{9, 15}, new int[]{15, 21}, new int[]{17, 16})) {
+            e.setSeiteVon(paar[0]);
+            e.setSeiteBis(paar[1]);
+            assertTrue(assertThrows(SchreibFehler.class, () -> repo.insert(e)).getMessage().contains("innerhalb"));
+            assertTrue(assertThrows(SchreibFehler.class, () -> repo.update(e)).getMessage().contains("innerhalb"));
+        }
+        assertTrue(aenderungen(fake, "INSERT INTO HeftEintrag").isEmpty());
+        assertTrue(aenderungen(fake, "UPDATE dbo.HeftEintrag").isEmpty());
+        e.setSeiteVon(15);
+        e.setSeiteBis(15);
+        repo.insert(e);
+        e.setSeiteVon(10);
+        e.setSeiteBis(20);
+        repo.update(e);
+        assertEquals(1, aenderungen(fake, "INSERT INTO HeftEintrag").size());
+        assertEquals(1, aenderungen(fake, "UPDATE dbo.HeftEintrag").size());
+    }
+
+    @Test
+    void heftDarfKeinenEintragAbschneiden() throws Exception {
+        var fake = heftbestand();
+        starteKorrektur(fake, "HEFT_AENDERN");
+        var repo = new de.kluecki.db.repository.HeftRepository();
+        var h = new de.kluecki.db.model.Heft();
+        h.setHeftID(2);
+        h.setHeftNummer("1");
+        h.setSeiteVon(11);
+        h.setSeiteBis(20);
+        assertTrue(assertThrows(SchreibFehler.class, () -> repo.update(h)).getMessage().contains("Hefteintrag"));
+        h.setSeiteVon(10);
+        h.setSeiteBis(19);
+        assertTrue(assertThrows(SchreibFehler.class, () -> repo.update(h)).getMessage().contains("Hefteintrag"));
+        assertTrue(aenderungen(fake, "UPDATE dbo.Heft").isEmpty());
+        h.setSeiteBis(20);
+        repo.update(h);
+        assertEquals(1, aenderungen(fake, "UPDATE dbo.Heft").size());
+    }
+
+    @Test
+    void inhaltOhneEndeWirdAuchImRepositoryBegrenzt() throws Exception {
+        var fake = bestand(HEFTEINTRAG, 3);
+        starteKorrektur(fake, "INHALT_AENDERN");
+        var fehler = assertThrows(SchreibFehler.class, () -> new InhaltseinheitRepository()
+                .update(ID, HEFTEINTRAG, 3, 3, "Titel", 2, 101, null, null));
+        assertTrue(fehler.getMessage().contains("innerhalb"), fehler.getMessage());
+        assertTrue(aenderungen(fake, "UPDATE Inhaltseinheit").isEmpty());
+    }
+
+    @Test
+    void eintragDarfVorhandeneInhaltseinheitNichtAbschneiden() throws Exception {
+        var fake = bestand(HEFTEINTRAG, 3, sql -> {
+            if (sql.startsWith("SELECT BandID FROM dbo.Heft ")) return List.of(zeile("BandID", BAND));
+            if (sql.startsWith("SELECT SeiteVon, SeiteBis FROM dbo.Heft ")) {
+                return List.of(zeile("SeiteVon", 10, "SeiteBis", 20));
+            }
+            if (sql.startsWith("SELECT SeiteVon, SeiteBis FROM dbo.Inhaltseinheit")) {
+                return List.of(zeile("SeiteVon", 19, "SeiteBis", null));
+            }
+            return null;
+        });
+        starteKorrektur(fake, "HEFTEINTRAG_AENDERN");
+        var e = new de.kluecki.db.model.HeftEintrag();
+        e.setHeftID(2);
+        e.setHeftEintragID(HEFTEINTRAG);
+        e.setSeiteVon(10);
+        e.setSeiteBis(18);
+        var fehler = assertThrows(SchreibFehler.class,
+                () -> new de.kluecki.db.repository.HeftEintragRepository().update(e));
+        assertTrue(fehler.getMessage().contains("Inhaltseinheit"), fehler.getMessage());
+        assertTrue(aenderungen(fake, "UPDATE dbo.HeftEintrag").isEmpty());
     }
 }

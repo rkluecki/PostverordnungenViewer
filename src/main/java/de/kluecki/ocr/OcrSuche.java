@@ -6,6 +6,8 @@ import de.kluecki.db.repository.SeitenOCRRepository;
 import java.util.ArrayList;
 import java.util.List;
 
+import static de.kluecki.ordinata.security.OcrGebietssuche.MAX_SUCHWOERTER;
+
 /**
  * ORD-R05.2: Suchablauf der Volltextsuche, unverändert aus dem bisherigen {@code OcrSucheDialog} übernommen
  * (Bereiche, Sucharten, Trefferblöcke nach ORD-REST-04). Neu ist nur E4: Der Jahrbereich gilt auch für
@@ -21,6 +23,13 @@ public final class OcrSuche {
     public static final List<String> SUCHARTEN = List.of(
             "enthält", "enthält alle Wörter", "exakt", "beginnt mit", "endet mit", "Wildcard");
 
+    public static final String GRENZHINWEIS = "Die Suche „enthält alle Wörter“ ist auf höchstens "
+            + MAX_SUCHWOERTER + " Suchteile begrenzt.";
+
+    public static boolean zuVieleSuchteile(String begriff, String art) {
+        return "enthält alle Wörter".equals(art) && begriff.trim().split("\\s+").length > MAX_SUCHWOERTER;
+    }
+
     private OcrSuche() {
     }
 
@@ -32,6 +41,9 @@ public final class OcrSuche {
     public static SeitenOCRRepository.Trefferblock suche(SeitenOCRRepository repository, Anfrage anfrage,
                                                          int bandId, String gebiet, String bandAnzeige,
                                                          OcrSuchabbruch abbruch) {
+        if (zuVieleSuchteile(anfrage.begriff(), anfrage.art())) {
+            throw new IllegalArgumentException(GRENZHINWEIS);
+        }
         return switch (anfrage.bereich()) {
             case GEBIET -> repository.sucheOcrTextImGebietBlock(gebiet, anfrage.begriff(), anfrage.art(),
                     anfrage.jahrVon(), anfrage.jahrBis(), anfrage.position(), TREFFER_PRO_SEITE, abbruch);

@@ -1171,6 +1171,12 @@ class SeitenzuordnungAbsicherungTest {
             if (sql.startsWith("SELECT COUNT(*) FROM dbo.SeitenMapping")) {
                 return List.of(Map.of("n", 0));     // ungemappter Band: keine MappingID
             }
+            if (sql.startsWith("SELECT SeiteVon, SeiteBis FROM dbo.HeftEintrag")) {
+                var grenzen = new java.util.LinkedHashMap<String, Object>();
+                grenzen.put("SeiteVon", 1);
+                grenzen.put("SeiteBis", 100);
+                return List.of(grenzen);
+            }
             if (sql.startsWith("SELECT BandID FROM dbo.HeftEintrag")) {
                 return List.of(Map.of("BandID", BAND));
             }
