@@ -7,7 +7,7 @@
 
     <groupId>de.kluecki</groupId>
     <artifactId>Postverordnungen</artifactId>
-    <version>0.8.0</version>
+    <version>1.0.0</version>
 
     <properties>
         <maven.compiler.release>21</maven.compiler.release>

@@ -30,6 +30,11 @@ $jar = Join-Path $appDir "target\$($pom.project.artifactId)-$($pom.project.versi
 if (-not (Test-Path -LiteralPath $jar)) {
     throw "Das Programm-JAR fehlt: $jar`nBitte zuerst im Ordner $appDir ausfuehren: mvnw.cmd -B -o clean package"
 }
+foreach ($pdf in 'Ordinata_Benutzerhandbuch.pdf', 'Ordinata_Technisches_Handbuch.pdf') {
+    if (-not (Test-Path -LiteralPath (Join-Path $appDir "handbuch\$pdf") -PathType Leaf)) {
+        throw "Handbuch fehlt: $(Join-Path $appDir "handbuch\$pdf")"
+    }
+}
 if (-not (Test-Path -LiteralPath $Repository)) {
     throw "Lokales Maven-Repository nicht gefunden: $Repository"
 }
@@ -157,6 +162,15 @@ if ($Testbereitstellung) {
     $starttext = $starttext.Replace($regel,
         'set "ORDINATA_KONFIGURATION=%PROG_DIR%..\..\..\..\betrieb\tmp-r06\ordinata-tmp-r06.properties"')
     [IO.File]::WriteAllText($launcher, $starttext, [Text.UTF8Encoding]::new($false))
+}
+# ORD-R11: PDF-Handbuecher aus app\Postverordnungen\handbuch nach <programm>\Handbuecher (Hilfemenue).
+New-Item -ItemType Directory -Path (Join-Path $neu 'Handbuecher') | Out-Null
+foreach ($pdf in 'Ordinata_Benutzerhandbuch.pdf', 'Ordinata_Technisches_Handbuch.pdf') {
+    $quellePdf = Join-Path $appDir "handbuch\$pdf"
+    if (-not (Test-Path -LiteralPath $quellePdf -PathType Leaf)) {
+        throw "Handbuch fehlt: $quellePdf`nDie Bereitstellung wird ohne Aenderung abgebrochen."
+    }
+    Copy-Item -LiteralPath $quellePdf -Destination (Join-Path $neu "Handbuecher\$pdf")
 }
 $jdkDatei = Join-Path $appDir 'konfiguration\jdk-pfad.lokal.txt'
 if (Test-Path -LiteralPath $jdkDatei) {

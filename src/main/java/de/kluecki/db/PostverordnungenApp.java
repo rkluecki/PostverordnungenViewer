@@ -608,9 +608,19 @@ public class PostverordnungenApp extends Application {
         MenuItem miUeber = new MenuItem("Über Ordinata");
         miUeber.setOnAction(e -> zeigeUeberDialog());
 
+        // ORD-R11: PDF-Handbücher aus <programm>\Handbuecher, geöffnet mit dem Windows-Standardprogramm für PDF
+        java.util.function.Supplier<javafx.stage.Window> hilfeBesitzer = () -> menuBar.getScene().getWindow();
+        MenuItem miBenutzerhandbuch = de.kluecki.db.UI.Handbuecher.menueeintrag(
+                de.kluecki.db.UI.Handbuecher.Handbuch.BENUTZER, hilfeBesitzer);
+        MenuItem miTechnischesHandbuch = de.kluecki.db.UI.Handbuecher.menueeintrag(
+                de.kluecki.db.UI.Handbuecher.Handbuch.TECHNIK, hilfeBesitzer);
+
         menuHilfe.getItems().addAll(
                 miKurzhilfe,
                 miHilfeBearbeiten,
+                new SeparatorMenuItem(),
+                miBenutzerhandbuch,
+                miTechnischesHandbuch,
                 new SeparatorMenuItem(),
                 miUeber
         );
