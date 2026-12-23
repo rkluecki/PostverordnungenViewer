@@ -68,6 +68,17 @@ public class HeftRepository {
     }
 
     public void insert(Heft heft) {
+        insert(heft, null);
+    }
+
+    /**
+     * Legt ein Heft an. ORD-NAV-04 Schritt 7 (D1): Die Überschneidungsprüfung läuft im Schreibvorgang nach der
+     * Bandsperre gegen die gesperrt gelesenen übrigen Hefte des Bands.
+     *
+     * @param bestaetigung ORD-NAV-04.4 (R1): die vom Nutzer bestätigten Übergangsseiten
+     *                     ({@link Heftueberschneidung.Ergebnis#bestaetigung()} der Rückfrage) oder {@code null}
+     */
+    public void insert(Heft heft, String bestaetigung) {
         Schreibschutz.pruefe(Schreibeinstieg.HEFT_ANLEGEN);
         String sql = """
             INSERT INTO dbo.Heft
@@ -83,6 +94,7 @@ public class HeftRepository {
             Integer von = seitenangabe(heft.getSeiteVon());
             Integer bis = seitenangabe(heft.getSeiteBis());
             var referenz = FachlicheSeitenreferenz.aufloesen(v, heft.getBandID(), von, bis);
+            pruefeUeberschneidung(v, heft.getBandID(), 0, von, bis, bestaetigung);
             try (PreparedStatement stmt = v.verbindung().prepareStatement(sql)) {
                 stmt.setInt(1, heft.getBandID());
                 stmt.setString(2, heft.getHeftNummer());
@@ -110,6 +122,16 @@ public class HeftRepository {
     }
 
     public void update(Heft heft) {
+        update(heft, null);
+    }
+
+    /**
+     * Ändert ein Heft. ORD-NAV-04 Schritt 7 (D1, D1d): Ist der gespeicherte wirksame Bereich (unter Sperre gelesen)
+     * unverändert, entfällt die Überschneidungsprüfung; ein bestehender Altkonflikt bleibt dann unverändert.
+     *
+     * @param bestaetigung ORD-NAV-04.4 (R1): die vom Nutzer bestätigten Übergangsseiten oder {@code null}
+     */
+    public void update(Heft heft, String bestaetigung) {
         Schreibschutz.pruefe(Schreibeinstieg.HEFT_AENDERN);
 
         String sql = """
@@ -132,6 +154,16 @@ public class HeftRepository {
             Integer von = seitenangabe(heft.getSeiteVon());
             Integer bis = seitenangabe(heft.getSeiteBis());
             var referenz = FachlicheSeitenreferenz.aufloesen(v, band, von, bis);
+            var gespeichert = v.leseAlleGesperrt("dbo.Heft", SEITENSPALTEN, "HeftID = ?", heft.getHeftID());
+            if (gespeichert.size() != 1) {
+                throw new Schreibvorgang.FachlicheAblehnung("Das Heft ist nicht (mehr) vorhanden.");
+            }
+            if (Heftueberschneidung.unveraendert(zahl(gespeichert.getFirst()[0]), zahl(gespeichert.getFirst()[1]),
+                    von, bis)) {
+                v.detail("Seitenbereich unveraendert: keine Ueberschneidungspruefung (D1d)");
+            } else {
+                pruefeUeberschneidung(v, band, heft.getHeftID(), von, bis, bestaetigung);
+            }
             new Seitenbereich(heft.getSeiteVon(), heft.getSeiteBis()).pruefeKinder(v, true, heft.getHeftID());
             v.vorher("dbo.Heft", "HeftID = ?", heft.getHeftID());
             try (PreparedStatement stmt = v.verbindung().prepareStatement(sql)) {
@@ -161,6 +193,44 @@ public class HeftRepository {
 
     private static Integer seitenangabe(int position) {
         return position == 0 ? null : position;
+    }
+
+    private static final List<String> SEITENSPALTEN = List.of("SeiteVon", "SeiteBis");
+    private static final List<String> UEBERSCHNEIDUNGSSPALTEN = List.of("HeftID", "HeftNummer", "SeiteVon", "SeiteBis");
+
+    private static Integer zahl(String wert) {
+        return wert == null ? null : Integer.valueOf(wert.trim());
+    }
+
+    /**
+     * ORD-NAV-04 Schritt 7 (D1): sperrt die übrigen Hefte des Bands bis Transaktionsende und ordnet den neuen Bereich
+     * nach {@link Heftueberschneidung#pruefe} ein. Sperren werden immer abgelehnt, auch mit Bestätigung;
+     * Übergangsseiten nur, wenn die Bestätigung genau die jetzt unter Sperre ermittelten nennt (ORD-NAV-04.4, R1);
+     * bei neuen oder geänderten Konflikten ist eine erneute Bestätigung nötig. Aufruf nach der Bandsperre
+     * ({@code FachlicheSeitenreferenz.aufloesen}).
+     */
+    static void pruefeUeberschneidung(Schreibvorgang v, int band, int heftId, Integer von, Integer bis,
+                                      String bestaetigung) throws SQLException {
+        if (von == null) return;   // Hefte ohne Anfangsseite werden nicht eingeordnet (NAV-03, 5.3)
+        List<Heftueberschneidung.Heftbereich> andere = new ArrayList<>();
+        for (String[] zeile : v.leseAlleGesperrt("dbo.Heft", UEBERSCHNEIDUNGSSPALTEN, "BandID = ? AND HeftID <> ?",
+                band, heftId)) {
+            andere.add(Heftueberschneidung.Heftbereich.aus(Integer.parseInt(zeile[0].trim()), zeile[1],
+                    zahl(zeile[2]), zahl(zeile[3])));
+        }
+        var ergebnis = Heftueberschneidung.pruefe(von, bis == null ? von : bis, andere);
+        if (ergebnis.gesperrt()) {
+            throw new Schreibvorgang.FachlicheAblehnung(ergebnis.sperrmeldung());
+        }
+        if (ergebnis.brauchtBestaetigung()) {
+            if (bestaetigung == null) {
+                throw new Schreibvorgang.FachlicheAblehnung(ergebnis.fehlendeBestaetigung());
+            }
+            if (!ergebnis.bestaetigtDurch(bestaetigung)) {
+                throw new Schreibvorgang.FachlicheAblehnung(ergebnis.geaenderteBestaetigung());
+            }
+            v.detail("Uebergangsseite bestaetigt: " + ergebnis.nachweis());
+        }
     }
 
     public boolean hatHefteZuBand(int bandId) {

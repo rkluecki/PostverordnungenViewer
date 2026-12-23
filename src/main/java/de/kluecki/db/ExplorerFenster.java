@@ -76,6 +76,14 @@ final class ExplorerFenster implements AutoCloseable {
     MenuButton menue() { return menue; }
     Modus modus() { return modus; }
 
+    /** ORD-NAV-04 (R12): Szenen-Tastenkürzel, die auch im eigenständigen Explorerfenster wirken (Strg+B). */
+    private final java.util.Map<javafx.scene.input.KeyCombination, Runnable> tastenkuerzel = new java.util.LinkedHashMap<>();
+
+    void tastenkuerzel(javafx.scene.input.KeyCombination kuerzel, Runnable aktion) {
+        tastenkuerzel.put(kuerzel, aktion);
+        if (fenster != null && fenster.getScene() != null) fenster.getScene().getAccelerators().put(kuerzel, aktion);
+    }
+
     void wechsle(Modus ziel) {
         if (beendet) return;
         if (ziel == modus) {
@@ -109,6 +117,7 @@ final class ExplorerFenster implements AutoCloseable {
                     de.kluecki.db.UI.HilfeKontext.setze(fenster, de.kluecki.db.UI.Hilfeziel.H03); // ORD-R10.4.5b
                     fenster.setTitle("Ordinata – Quellenexplorer");
                     fenster.setScene(new Scene(fensterinhalt, 1080, 420));
+                    fenster.getScene().getAccelerators().putAll(tastenkuerzel);   // ORD-NAV-04 (R12)
                     InvalidationListener speichereNormalgroesse = ignoriert -> javafx.application.Platform.runLater(() -> {
                         if (fenster != null && modus == Modus.FENSTER && fenster.isShowing()
                                 && !fenster.isMaximized() && !fenster.isIconified()) fensterlage = rechteck(fenster);

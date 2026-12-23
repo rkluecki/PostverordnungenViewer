@@ -1128,3 +1128,42 @@
     -fx-background-color: -ord-text-hell;
     -fx-text-fill: -ord-dunkelgruen;
 }
+
+/* ORD-NAV-04 (NAV-03, 6.1): Navigationsbegrenzung im Creme-Dunkelgrün-Design.
+   Nur vorhandene Token; kein Neutralblau (-ord-info), keine Modus-, Markierungs- oder Warnfarben. */
+.ord-begrenzungsleiste {
+    -fx-background-color: -ord-creme-dunkel;
+    -fx-border-color: transparent transparent -ord-rahmen -ord-dunkelgruen;
+    -fx-border-width: 0 0 1 4;
+    -fx-padding: 3 8 3 8;
+    -fx-spacing: 8;
+    -fx-alignment: center-left;
+}
+.ord-begrenzungsleiste .ord-lucide-strich,
+.ord-begrenzung-schloss .ord-lucide-strich,
+.ord-nav-hinweis .ord-lucide-strich {
+    -fx-stroke: -ord-dunkelgruen;
+}
+.ord-begrenzung-titel {
+    -fx-font-weight: bold;
+    -fx-text-fill: -ord-dunkelgruen;
+}
+.ord-begrenzung-text {
+    -fx-text-fill: -ord-text;
+}
+/* R5: kurze Hervorhebung beim Blätterversuch am Rand */
+.ord-begrenzungsleiste.ord-begrenzung-rand {
+    -fx-background-color: -ord-dunkelgruen;
+}
+.ord-begrenzungsleiste.ord-begrenzung-rand .ord-begrenzung-titel,
+.ord-begrenzungsleiste.ord-begrenzung-rand .ord-begrenzung-text {
+    -fx-text-fill: -ord-text-hell;
+}
+.ord-begrenzungsleiste.ord-begrenzung-rand .ord-lucide-strich {
+    -fx-stroke: -ord-text-hell;
+}
+/* K2 und D1d: sachlicher Hinweis in Dunkelgrün mit Lucide „info“ als Form */
+.ord-nav-hinweis {
+    -fx-text-fill: -ord-dunkelgruen;
+    -fx-padding: 0 4 0 4;
+}

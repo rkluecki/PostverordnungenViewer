@@ -239,4 +239,68 @@ class ArchitekturTest {
         }
         return c.length();
     }
+
+    // ------------------------------------------------------------------ ORD-NAV-04 (AK57)
+
+    /** Methoden, in denen die Dokumentseite geschrieben werden darf: zentraler Sprungweg, Bandladen, Bandleeren. */
+    static final java.util.Set<String> SEITENSCHREIBER = java.util.Set.of("springe", "setzeBandAnzeige",
+            "leereBandAnzeige");
+
+    @Test
+    void dokumentseiteWirdNurImZentralenSprungwegGeschrieben() throws IOException {
+        String app = Files.readString(QUELLEN.resolve("de/kluecki/db/PostverordnungenApp.java"), StandardCharsets.UTF_8);
+        assertEquals(List.of(), fremdeSeitenzuweisungen(app),
+                "aktuellerBildIndex nur im Sprungweg setzen (ORD-NAV-04 Schritt 2, Bestandsaufnahme W1–W12)");
+        assertEquals(3, zuweisungen(app), "springe, setzeBandAnzeige und leereBandAnzeige");
+    }
+
+    @Test
+    void gegenprobeEineDirekteSeitenzuweisungWirdErkannt() {
+        String quelle = """
+                class X {
+                    private int aktuellerBildIndex = -1;
+                    private boolean springe(int index, Object art) {
+                        aktuellerBildIndex = index;
+                        return aktuellerBildIndex == index;
+                    }
+                    private void oeffneVonAussen(int ziel) {
+                        if (aktuellerBildIndex >= 0 && aktuellerBildIndex != ziel) aktuellerBildIndex = ziel;
+                        aktuellerBildIndex++;
+                        // aktuellerBildIndex = 0; im Kommentar zählt nicht
+                    }
+                }
+                """;
+        assertEquals(List.of("oeffneVonAussen: if (aktuellerBildIndex >= 0 && aktuellerBildIndex != ziel) aktuellerBildIndex = ziel;",
+                "oeffneVonAussen: aktuellerBildIndex++;"), fremdeSeitenzuweisungen(quelle));
+    }
+
+    private static final Pattern SEITE_SCHREIBEN = Pattern.compile(
+            "\\baktuellerBildIndex\\s*(?:=(?!=)|\\+=|-=|\\+\\+|--)|(?:\\+\\+|--)\\s*aktuellerBildIndex\\b");
+    private static final Pattern METHODENKOPF = Pattern.compile(
+            "^\\s*(?:(?:private|public|protected|static|final|synchronized)\\s+)+[\\w<>\\[\\],.? ]+?\\s+(\\w+)\\s*\\(");
+
+    /** Schreibzugriffe auf {@code aktuellerBildIndex} außerhalb von {@link #SEITENSCHREIBER} (Methode: Zeile). */
+    static List<String> fremdeSeitenzuweisungen(String quelle) {
+        List<String> fremde = new ArrayList<>();
+        String methode = null;
+        for (String zeile : quelle.split("\\R")) {
+            String code = zeile.replaceAll("//.*$", "");
+            Matcher kopf = METHODENKOPF.matcher(code);
+            if (kopf.find()) methode = kopf.group(1);
+            if (code.contains("int aktuellerBildIndex")) continue;   // Deklaration
+            if (SEITE_SCHREIBEN.matcher(code).find() && !SEITENSCHREIBER.contains(methode)) {
+                fremde.add(methode + ": " + code.strip());
+            }
+        }
+        return fremde;
+    }
+
+    private static int zuweisungen(String quelle) {
+        int n = 0;
+        for (String zeile : quelle.split("\\R")) {
+            String code = zeile.replaceAll("//.*$", "");
+            if (!code.contains("int aktuellerBildIndex") && SEITE_SCHREIBEN.matcher(code).find()) n++;
+        }
+        return n;
+    }
 }

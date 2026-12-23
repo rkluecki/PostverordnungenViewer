@@ -36,6 +36,8 @@ final class SchreibFake {
     SQLException rollbackFehler;
     SQLException closeFehler;
     Runnable beimCommit;
+    /** ORD-NAV-04.2: optionaler Haken beim Zuruecksetzen (z. B. Freigabe einer nachgebildeten Sperre). */
+    Runnable beimRollback;
     boolean geschlossen;
     Boolean autoCommit;
 
@@ -79,6 +81,9 @@ final class SchreibFake {
                     }
                     case "rollback" -> {
                         ereignisse.add("rollback");
+                        if (beimRollback != null) {
+                            beimRollback.run();
+                        }
                         if (rollbackFehler != null) {
                             throw rollbackFehler;
                         }

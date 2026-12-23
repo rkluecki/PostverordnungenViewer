@@ -155,7 +155,7 @@ class ExplorersteuerungFxTest {
         aufFx(() -> {
             waehle(inhalte, 102);
             assertEquals(3, seite, "Sprung an den Anfang von I2");
-            assertEquals(new QuellenAuswahl.Bereich(3, 5), auswahl.navigationsbereich(20));
+            assertFalse(steuerung.begrenzung().aktiv(), "ORD-NAV-04 (O1, E7): eine Auswahl setzt keine Begrenzung");
         });
         int abrufe = inhaltsabrufe.get();
 
@@ -182,7 +182,7 @@ class ExplorersteuerungFxTest {
         assertEquals(List.of("Heft 1", "Verordnung A", "I2"), steuerung.kontextteile(), fall);
         assertEquals(List.of("I1", "I2"), inhalte.getItems().stream().map(InhaltTabellenEintrag::getTitel).toList(), fall);
         assertEquals(new Explorersteuerung.Ausgaben(true, true, true), steuerung.ausgaben(), fall);
-        assertEquals(new QuellenAuswahl.Bereich(3, 5), auswahl.navigationsbereich(20), fall);
+        assertFalse(steuerung.begrenzung().aktiv(), "ORD-NAV-04 (O1, E7): eine Auswahl setzt keine Begrenzung");
     }
 
     @Test
@@ -199,8 +199,7 @@ class ExplorersteuerungFxTest {
             assertTrue(inhalte.getItems().isEmpty());
             assertEquals(List.of("Heft 1"), steuerung.kontextteile());
             assertEquals(new Explorersteuerung.Ausgaben(true, false, false), steuerung.ausgaben());
-            assertEquals(new QuellenAuswahl.Bereich(9, 10), auswahl.navigationsbereich(20),
-                    "Filter steuert keine Navigationsgrenze (bestehende Regel)");
+            assertFalse(steuerung.begrenzung().aktiv(), "ORD-NAV-04 (O1, E7): eine Auswahl setzt keine Begrenzung");
             assertEquals(9, seite, "kein Seitensprung");
         });
     }
@@ -226,7 +225,7 @@ class ExplorersteuerungFxTest {
             assertNull(eintraege.getSelectionModel().getSelectedItem());
             assertEquals(List.of("Heft 1"), steuerung.kontextteile());
             assertEquals(new Explorersteuerung.Ausgaben(true, false, false), steuerung.ausgaben());
-            assertEquals(new QuellenAuswahl.Bereich(1, 20), auswahl.navigationsbereich(20));
+            assertFalse(steuerung.begrenzung().aktiv(), "ORD-NAV-04 (O1, E7): eine Auswahl setzt keine Begrenzung");
         });
     }
 
@@ -240,7 +239,7 @@ class ExplorersteuerungFxTest {
             synchron.set(false);
             waehle(eintraege, 12);
             assertEquals(2, seite, "Explorerwahl springt nicht");
-            assertEquals(new QuellenAuswahl.Bereich(2, 5), auswahl.navigationsbereich(20), "Dokumentbereich bleibt");
+            assertFalse(steuerung.begrenzung().aktiv(), "ORD-NAV-04 (O1, E7): eine Auswahl setzt keine Begrenzung");
         });
         warteBis(() -> !steuerung.laedt());
         int abrufe = inhaltsabrufe.get();
@@ -257,7 +256,7 @@ class ExplorersteuerungFxTest {
             synchron.set(true);
             assertEquals(11, auswahl.heftEintrag(), "Seite 3 liegt nicht in E2: eindeutiger Treffer E1");
             assertFalse(auswahl.geschuetzt(HEFTEINTRAG), "abgeleitete Markierung");
-            assertEquals(new QuellenAuswahl.Bereich(2, 5), auswahl.navigationsbereich(20));
+            assertFalse(steuerung.begrenzung().aktiv(), "ORD-NAV-04 (O1, E7): eine Auswahl setzt keine Begrenzung");
         });
     }
 
@@ -282,7 +281,7 @@ class ExplorersteuerungFxTest {
             assertEquals(4, seite);
             assertEquals(102, auswahl.inhalt(), "Abgeleitete Inhaltsmarkierung bleibt sichtbar");
             assertFalse(auswahl.geschuetzt(INHALT));
-            assertEquals(new QuellenAuswahl.Bereich(3, 6), auswahl.navigationsbereich(20));
+            assertFalse(steuerung.begrenzung().aktiv(), "ORD-NAV-04 (O1, E7): eine Auswahl setzt keine Begrenzung");
             assertEquals(List.of("Heft 1", "Verordnung A korrigiert", "I2"), steuerung.kontextteile());
             assertEquals(new Explorersteuerung.Ausgaben(true, true, true), steuerung.ausgaben());
         });
@@ -496,7 +495,7 @@ class ExplorersteuerungFxTest {
             assertEquals(2, auswahl.heft());
             assertSame(zielheft, hefte.getSelectionModel().getSelectedItem());
             assertTrue(auswahl.geschuetzt(HEFT));
-            assertEquals(new QuellenAuswahl.Bereich(14, 20), auswahl.navigationsbereich(20));
+            assertFalse(steuerung.begrenzung().aktiv(), "ORD-NAV-04 (O1, E7): eine Auswahl setzt keine Begrenzung");
             assertEquals(List.of(zieleintrag), eintraege.getItems());
             assertNull(auswahl.heftEintrag());
             assertNull(eintraege.getSelectionModel().getSelectedItem());
@@ -513,7 +512,7 @@ class ExplorersteuerungFxTest {
         klicke(zeile, 2);
         assertEquals(ziel, seite);
         assertEquals(1, seitenspruenge - vorher, "Genau ein Dokumentwechsel");
-        assertEquals(grenze, auswahl.navigationsbereich(20));
+        assertFalse(steuerung.begrenzung().aktiv(), "ORD-NAV-04 (O1, E7): eine Auswahl setzt keine Begrenzung");
     }
 
     private static javafx.scene.Node zeileFuerAuswahl(TableView<?> tabelle) {
@@ -543,6 +542,280 @@ class ExplorersteuerungFxTest {
     }
 
     // ---------------------------------------------------------------- Hilfen
+
+    // ------------------------------------------------------------ ORD-NAV-04: Navigationsbegrenzung
+
+    private final List<Navigationsbegrenzung.Aenderung> begrenzungsmeldungen = new java.util.ArrayList<>();
+
+    private void beobachteBegrenzung() throws Throwable {
+        aufFx(() -> steuerung.begrenzung().beobachte(begrenzungsmeldungen::add));
+    }
+
+    // AK13, AK20, R2, T1: Auswahl allein begrenzt nie; Setzen ausdrücklich, tiefste Ebene, Auswahl ändert sie nicht
+    @Test
+    void begrenzungWirdNurAusdruecklichGesetztUndFolgtNichtDerAuswahl() throws Throwable {
+        beobachteBegrenzung();
+        aufFx(() -> assertFalse(steuerung.kannBegrenzen(), "ohne Auswahl keine Begrenzung (AK6)"));
+        waehleHeftUndWarte();
+        aufFx(() -> {
+            assertFalse(steuerung.begrenzung().aktiv(), "R1: Heftwahl allein begrenzt nicht");
+            assertTrue(steuerung.kannBegrenzen());
+            assertTrue(steuerung.begrenzeAufAuswahl());
+            assertEquals("Heft 1 · Seiten 1–20", steuerung.begrenzung().bezug().text());
+            waehle(eintraege, 13);
+        });
+        warteBis(() -> !steuerung.laedt());
+        aufFx(() -> {
+            assertEquals(9, seite);
+            assertTrue(steuerung.begrenzung().betrifft(HEFT, 1), "T1: Wahl eines Hefteintrags ändert die Begrenzung nicht");
+            assertTrue(steuerung.schalteBegrenzung(), "Strg+B hebt eine aktive Begrenzung auf (R3)");
+            assertFalse(steuerung.begrenzung().aktiv());
+            assertEquals(9, seite, "Aufheben springt nicht (R3)");
+            assertEquals(13, auswahl.heftEintrag(), "Aufheben ändert die Auswahl nicht (R3)");
+            assertTrue(steuerung.schalteBegrenzung(), "Strg+B ohne Begrenzung: tiefste gewählte Ebene (R2)");
+            assertEquals("Hefteintrag „Bekanntmachung“ · Seiten 9–10", steuerung.begrenzung().bezug().text());
+            assertTrue(begrenzungsmeldungen.stream().allMatch(m -> m.statusmeldung() == null),
+                    "selbst ausgelöste Änderungen ohne Statushinweis (T5)");
+        });
+    }
+
+    // R2: Setzen bei Seite außerhalb führt zur Anfangsseite; das Kontextmenü bietet Setzen und Aufheben
+    @Test
+    void begrenzenAusserhalbFuehrtZurAnfangsseiteUndKontextmenueBietetBeides() throws Throwable {
+        waehleHeftUndWarte();
+        aufFx(() -> {
+            blaettern(15);
+            steuerung.begrenzeAuf(HEFTEINTRAG, eintragsbestand.get(2));   // Bekanntmachung 9–10
+            assertEquals(9, seite);
+            assertEquals(1, auswahl.heft(), "Auswahl bleibt");
+            assertNull(auswahl.heftEintrag(), "Begrenzen wählt nichts aus (T3)");
+            var menue = eintraege.getContextMenu();
+            assertNotNull(menue);
+            assertEquals(List.of("Auf diesen Hefteintrag begrenzen", "Begrenzung aufheben"),
+                    menue.getItems().stream().map(javafx.scene.control.MenuItem::getText).toList());
+            menue.getItems().get(1).fire();
+            assertFalse(steuerung.begrenzung().aktiv());
+            assertEquals("Auf dieses Heft begrenzen", hefte.getContextMenu().getItems().getFirst().getText());
+            assertEquals("Auf diese Inhaltseinheit begrenzen", inhalte.getContextMenu().getItems().getFirst().getText());
+        });
+    }
+
+    // R6, AK21, AK23: ausdrücklicher Sprung nach außen hebt mit Statushinweis auf; Blättern innerhalb bleibt
+    @Test
+    void explorersprungNachAussenHebtDieBegrenzungMitHinweisAuf() throws Throwable {
+        beobachteBegrenzung();
+        waehleHeftUndWarte();
+        aufFx(() -> waehle(eintraege, 11));
+        warteBis(() -> !steuerung.laedt());
+        aufFx(() -> {
+            assertTrue(steuerung.begrenzeAufAuswahl());   // Verordnung A 2–5
+            waehle(eintraege, 13);                           // Sprung auf S. 9
+        });
+        warteBis(() -> !steuerung.laedt());
+        aufFx(() -> {
+            assertEquals(9, seite);
+            assertFalse(steuerung.begrenzung().aktiv());
+            assertEquals("Begrenzung auf Hefteintrag „Verordnung A“ aufgehoben – Ziel S. 9 lag außerhalb.",
+                    begrenzungsmeldungen.getLast().statusmeldung());
+        });
+    }
+
+    // K6 (ersetzt die Bandebene): Sprung von außen behält die Auswahl bis zur passenden Ebene
+    @Test
+    void sprungVonAussenBehaeltDieAuswahlBisZurPassendenEbene() throws Throwable {
+        waehleHeftUndWarte();
+        aufFx(() -> waehle(eintraege, 11));
+        warteBis(() -> !steuerung.laedt());
+        aufFx(() -> {
+            waehle(inhalte, 101);
+            steuerung.behalteAuswahlFuer(3);
+            assertEquals(101, auswahl.inhalt(), "Seite 3 liegt in I1");
+            steuerung.behalteAuswahlFuer(5);
+            assertNull(auswahl.inhalt(), "Seite 5 liegt nicht in I1");
+            assertEquals(11, auswahl.heftEintrag(), "aber in Verordnung A");
+            steuerung.behalteAuswahlFuer(12);
+            assertNull(auswahl.heftEintrag());
+            assertNull(eintraege.getSelectionModel().getSelectedItem());
+            assertEquals(1, auswahl.heft(), "Heft 1 enthält Seite 12 (K6)");
+            assertEquals(1, hefte.getSelectionModel().getSelectedItem().getHeftID());
+        });
+    }
+
+    // K2: dauerhafter Hinweis, wenn die Seite außerhalb der gewählten Einheit liegt
+    @Test
+    void ausserhalbHinweisNenntEinheitUndBereich() throws Throwable {
+        synchron.set(false);   // Blättern ohne Rückmarkierung: die Auswahl bleibt auf Verordnung A
+        waehleHeftUndWarte();
+        aufFx(() -> waehle(eintraege, 11));
+        warteBis(() -> !steuerung.laedt());
+        aufFx(() -> {
+            seite = 3;
+            assertNull(steuerung.ausserhalbHinweis());
+            seite = 9;
+            assertEquals("Seite 9 liegt außerhalb von Hefteintrag „Verordnung A“ (S. 2–5)", steuerung.ausserhalbHinweis());
+        });
+    }
+
+    // R9, R10, AK59, AK60 (U3/U4): Neuladen der Heftliste ohne Sprung; Begrenzung folgt oder entfällt
+    @Test
+    void neuladenDerHeftlisteFolgtDerBegrenzungOderHebtSieAuf() throws Throwable {
+        beobachteBegrenzung();
+        waehleHeftUndWarte();
+        aufFx(() -> {
+            assertTrue(steuerung.begrenzeAufAuswahl());
+            blaettern(4);
+            int spruenge = seitenspruenge;
+            Heft geaendert = new Heft();
+            geaendert.setHeftID(1);
+            geaendert.setHeftNummer("1");
+            geaendert.setSeiteVon(1);
+            geaendert.setSeiteBis(15);
+            steuerung.ladeHefteNeu(List.of(geaendert), true);
+            assertEquals(1, auswahl.heft(), "Heft ändern: Heft bleibt gewählt (AK59)");
+            assertSame(geaendert, hefte.getSelectionModel().getSelectedItem());
+            assertEquals(new QuellenAuswahl.Bereich(1, 15), steuerung.begrenzung().bereich(20), "R9");
+            assertEquals("Begrenzung an geänderten Bereich angepasst (S. 1–15).",
+                    begrenzungsmeldungen.getLast().statusmeldung());
+            assertEquals(spruenge, seitenspruenge, "kein Seitensprung");
+            assertEquals(4, seite);
+            steuerung.ladeHefteNeu(List.of(), true);
+            assertFalse(steuerung.begrenzung().aktiv(), "R10: Heft gelöscht");
+            assertEquals(Navigationsbegrenzung.Grund.BEZUG_ENTFALLEN, begrenzungsmeldungen.getLast().grund());
+            assertNull(auswahl.heft());
+            assertEquals(4, seite);
+        });
+    }
+
+    // F1, AK58: nach „Heft erfassen“ ist kein Heft gewählt; eine fremde Begrenzung bleibt unverändert (R11)
+    @Test
+    void neuladenNachHeftErfassenWaehltAbUndLaesstBegrenzungStehen() throws Throwable {
+        waehleHeftUndWarte();
+        aufFx(() -> {
+            assertTrue(steuerung.begrenzeAufAuswahl());
+            Heft neu = new Heft();
+            neu.setHeftID(2);
+            neu.setHeftNummer("2");
+            neu.setSeiteVon(21);
+            neu.setSeiteBis(30);
+            steuerung.ladeHefteNeu(List.of(hefte.getItems().getFirst(), neu), false);
+            assertNull(auswahl.heft());
+            assertNull(hefte.getSelectionModel().getSelectedItem());
+            assertTrue(eintraege.getItems().isEmpty());
+            assertTrue(steuerung.begrenzung().betrifft(HEFT, 1));
+        });
+    }
+
+    // AK17, AK18, AK19 (F4, F5, F3): Hefteintrag ändern; die Begrenzung folgt nur ihrem eigenen Bezug
+    @org.junit.jupiter.params.ParameterizedTest(name = "Synchronisierung {0}")
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void geaenderterHefteintragPasstNurDieEigeneBegrenzungAn(boolean sync) throws Throwable {
+        {
+            beobachteBegrenzung();
+            synchron.set(sync);
+            waehleHeftUndWarte();
+            aufFx(() -> {
+                waehle(eintraege, 12);   // Verordnung B 5–8
+                ladeNachSpeicherung(1, 11);
+                assertFalse(steuerung.begrenzung().aktiv(), "F3: ohne Begrenzung entsteht keine (AK19)");
+                steuerung.begrenzeAuf(HEFTEINTRAG, eintragsbestand.get(1));
+                eintragsbestand = List.of(eintragsbestand.get(0),
+                        eintrag(12, "Verordnung B", "Verordnung", 5, 9), eintragsbestand.get(2));
+                ladeNachSpeicherung(1, 11);   // F5: anderer Eintrag gespeichert
+                assertEquals(new QuellenAuswahl.Bereich(5, 8), steuerung.begrenzung().bereich(20), "AK18");
+                ladeNachSpeicherung(1, 12);   // F4
+                assertEquals(new QuellenAuswahl.Bereich(5, 9), steuerung.begrenzung().bereich(20), "AK17, sync=" + sync);
+                assertEquals("Begrenzung an geänderten Bereich angepasst (S. 5–9).",
+                        begrenzungsmeldungen.getLast().statusmeldung());
+            });
+        }
+    }
+
+    // AK22 (T2), AK23 (T1, K2): Synchronisierung umschalten und Wahl außerhalb lassen die Begrenzung stehen
+    @Test
+    void synchronisierungUndWahlBeiAusgeschalteterSynchronisierungLassenDieBegrenzungStehen() throws Throwable {
+        waehleHeftUndWarte();
+        aufFx(() -> waehle(eintraege, 11));
+        warteBis(() -> !steuerung.laedt());
+        aufFx(() -> {
+            assertTrue(steuerung.begrenzeAufAuswahl());   // Verordnung A 2–5, Seite 2
+            synchron.set(false);
+            synchron.set(true);
+            synchron.set(false);
+            assertTrue(steuerung.begrenzung().betrifft(HEFTEINTRAG, 11), "AK22");
+            waehle(eintraege, 13);
+        });
+        warteBis(() -> !steuerung.laedt());
+        aufFx(() -> {
+            assertEquals(2, seite, "ohne Synchronisierung kein Sprung");
+            assertTrue(steuerung.begrenzung().betrifft(HEFTEINTRAG, 11), "AK23: Begrenzung bleibt");
+            assertEquals(List.of("Heft 1", "Bekanntmachung"), steuerung.kontextteile());
+            assertEquals("Seite 2 liegt außerhalb von Hefteintrag „Bekanntmachung“ (S. 9–10)",
+                    steuerung.ausserhalbHinweis(), "K2");
+        });
+    }
+
+    // R4: Schlosssymbol in der Bezugszeile, ohne Zeilenhintergrund; verschwindet beim Aufheben
+    @Test
+    void schlosssymbolKennzeichnetDieBezugszeile() throws Throwable {
+        waehleHeftUndWarte();
+        aufFx(() -> {
+            steuerung.begrenzeAufAuswahl();
+            explorerInhalt.applyCss();
+            explorerInhalt.layout();
+            assertEquals(1, schloesser(hefte));
+            steuerung.hebeBegrenzungAuf();
+            explorerInhalt.layout();
+            assertEquals(0, schloesser(hefte));
+        });
+    }
+
+    private void ladeNachSpeicherung(int heftId, int eintragId) {
+        try {
+            steuerung.ladeNachSpeicherung(heftId, eintragId);
+        } catch (Exception fehler) {
+            throw new AssertionError(fehler);
+        }
+    }
+
+    private static long schloesser(TableView<?> tabelle) {
+        return tabelle.lookupAll(".table-cell").stream()
+                .filter(z -> z instanceof javafx.scene.control.TableCell<?, ?> zelle && zelle.getGraphic() != null
+                        && zelle.getGraphic().getStyleClass().contains(Explorersteuerung.SCHLOSS))
+                .count();
+    }
+
+    // R3 (Tastatur): Esc im Dokument hebt auf, ohne Wirkung wird es nicht verbraucht
+    @Test
+    void escImDokumentHebtDieBegrenzungAuf() throws Throwable {
+        aufFx(() -> {
+            var dokument = new javafx.scene.control.ScrollPane();
+            var fenster = new javafx.stage.Stage();
+            fenster.setScene(new javafx.scene.Scene(new javafx.scene.layout.StackPane(dokument), 200, 100));
+            fenster.show();
+            int[] aufrufe = {0};
+            boolean[] wirkung = {true};
+            DokumentEingabe.installiereTasten(dokument, () -> {}, () -> {}, () -> {
+                aufrufe[0]++;
+                return wirkung[0];
+            });
+            dokument.requestFocus();
+            var esc = new javafx.scene.input.KeyEvent(javafx.scene.input.KeyEvent.KEY_PRESSED, "", "",
+                    javafx.scene.input.KeyCode.ESCAPE, false, false, false, false);
+            dokument.fireEvent(esc.copyFor(dokument, dokument));
+            assertTrue(dokument.isFocused());
+            assertEquals(1, aufrufe[0]);
+            var strgEsc = new javafx.scene.input.KeyEvent(javafx.scene.input.KeyEvent.KEY_PRESSED, "", "",
+                    javafx.scene.input.KeyCode.ESCAPE, false, true, false, false);
+            dokument.fireEvent(strgEsc.copyFor(dokument, dokument));
+            assertEquals(1, aufrufe[0], "Esc mit Zusatztaste bleibt wirkungslos");
+            var feld = new javafx.scene.control.TextField();
+            ((javafx.scene.layout.StackPane) fenster.getScene().getRoot()).getChildren().add(feld);
+            feld.requestFocus();
+            dokument.fireEvent(esc.copyFor(dokument, dokument));
+            assertEquals(1, aufrufe[0], "Fokus im Textfeld: Esc gehört dem Feld");
+            fenster.hide();
+        });
+    }
 
     private void waehleHeftUndWarte() throws Throwable {
         aufFx(() -> hefte.getSelectionModel().selectFirst());

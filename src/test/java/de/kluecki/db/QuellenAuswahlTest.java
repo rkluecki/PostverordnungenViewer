@@ -104,15 +104,18 @@ class QuellenAuswahlTest {
         assertEquals(List.of(dokument, ocr), QuellenAuswahl.Ansicht.BEIDE.sichtbareBereiche(dokument, ocr));
         assertEquals(List.of(ocr), QuellenAuswahl.Ansicht.OCR.sichtbareBereiche(dokument, ocr));
     }
+    // ORD-NAV-04 (E7): umgeschrieben. Früher setzte die Auswahl eine Grenzkaskade; heute ist die Begrenzung ein
+    // eigener Zustand (T1, AK25). Eine Dokumentmarkierung oder erneute Heftwahl verändert sie nicht.
     @Test
-    void dokumentmarkierungLaesstExpliziteGrenzeErhaltenUndErneuteHeftwahlErweitertSie() {
+    void dokumentmarkierungUndErneuteHeftwahlLassenDieBegrenzungUnveraendert() {
         var auswahl = ausgefuellt();
-        auswahl.begrenze(HEFT, QuellenAuswahl.Bereich.aus(3, 25));
-        auswahl.begrenze(HEFTEINTRAG, QuellenAuswahl.Bereich.aus(8, 20));
+        var begrenzung = new Navigationsbegrenzung();
+        begrenzung.setze(HEFTEINTRAG, 42, "Hefteintrag „A“", QuellenAuswahl.Bereich.aus(8, 20));
         assertTrue(auswahl.waehle(HEFTEINTRAG, 99, DOKUMENT));
-        assertEquals(new QuellenAuswahl.Bereich(8, 20), auswahl.navigationsbereich(50));
-        auswahl.begrenze(HEFT, QuellenAuswahl.Bereich.aus(3, 25));
-        assertEquals(new QuellenAuswahl.Bereich(3, 25), auswahl.navigationsbereich(50));
+        assertEquals(new QuellenAuswahl.Bereich(8, 20), begrenzung.bereich(50));
+        assertTrue(auswahl.waehle(HEFT, 8, EXPLORER));
+        assertEquals(new QuellenAuswahl.Bereich(8, 20), begrenzung.bereich(50), "Auswahl ändert keine Begrenzung");
+        assertTrue(begrenzung.betrifft(HEFTEINTRAG, 42), "Bezug bleibt der Datensatz, nicht die Auswahl");
     }
 
     @Test
@@ -161,12 +164,10 @@ class QuellenAuswahlTest {
         var auswahl = ausgefuellt(); // Heft EXPLORER, Hefteintrag SUCHE, Inhalt EXPLORER
         assertTrue(auswahl.geschuetzt(HEFT));
         assertTrue(auswahl.geschuetzt(INHALT));
-        auswahl.begrenze(HEFTEINTRAG, QuellenAuswahl.Bereich.aus(8, 20));
 
         assertTrue(auswahl.waehle(INHALT, 72, DOKUMENT));
         assertFalse(auswahl.geschuetzt(INHALT), "Dokumentmarkierung ist keine Nutzerauswahl");
         assertTrue(auswahl.geschuetzt(HEFTEINTRAG), "darüberliegende Nutzerauswahl bleibt");
-        assertEquals(new QuellenAuswahl.Bereich(8, 20), auswahl.navigationsbereich(50), "Grenze unverändert");
         assertEquals(42, auswahl.heftEintrag(), "abhängiger Kontext bleibt");
 
         auswahl.bestaetige(INHALT);
@@ -207,15 +208,15 @@ class QuellenAuswahlTest {
         assertFalse(QuellenAuswahl.steuertDokument(false, true, DOKUMENT));
         assertFalse(QuellenAuswahl.steuertDokument(false, true, EXPLORER), "programmgesteuerte Änderung steuert nicht");
 
+        // ORD-NAV-04 (E7): umgeschrieben. Die Synchronisierung ist gegenüber der Begrenzung neutral (R8, T2);
+        // „Zur Dokumentansicht“ übernimmt keinen Bereich mehr (S5).
         var auswahl = ausgefuellt();
-        auswahl.begrenze(HEFT, QuellenAuswahl.Bereich.aus(3, 25));
-        // Synchronisierung aus: Wahl von Heft 8 (Seiten 30–40) ohne Grenze und Sprung
+        var begrenzung = new Navigationsbegrenzung();
+        begrenzung.setze(HEFT, 7, "Heft VII", QuellenAuswahl.Bereich.aus(3, 25));
+        // Synchronisierung aus: Wahl von Heft 8 (Seiten 30–40) ohne Sprung; die Begrenzung bleibt auf Heft VII
         assertTrue(auswahl.waehle(HEFT, 8, EXPLORER));
-        assertEquals(new QuellenAuswahl.Bereich(3, 25), auswahl.navigationsbereich(50), "Dokumentbereich bleibt");
+        assertEquals(new QuellenAuswahl.Bereich(3, 25), begrenzung.bereich(50), "Begrenzung bleibt");
         assertEquals(12, auswahl.seite(), "Seite bleibt");
-        // „Zur Dokumentansicht“ übernimmt den Bereich ausdrücklich
-        auswahl.begrenze(HEFT, QuellenAuswahl.Bereich.aus(30, 40));
-        assertEquals(new QuellenAuswahl.Bereich(30, 40), auswahl.navigationsbereich(50));
         // Wieder einschalten: Rückmarkierung erlaubt, ausdrückliche Wahl bleibt nur innerhalb ihres Bereichs
         auswahl.erlaubeSeitenabgleich();
         assertTrue(auswahl.seitenabgleich());

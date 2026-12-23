@@ -142,6 +142,14 @@ public class PostverordnungenApp extends Application {
     // Bildnavigation
     private final List<Path> aktuelleBildliste = new ArrayList<>();
     private int aktuellerBildIndex = -1;
+    // ORD-NAV-04 Schritt 8: Begrenzungsleiste, Schaltfläche und Außerhalb-Kennzeichen (NAV-03, 6)
+    private HBox begrenzungsleiste;
+    private Label begrenzungstext;
+    private final Tooltip begrenzungsleistenTipp = new Tooltip();
+    private Button btnBegrenzen;
+    private final Tooltip begrenzenTipp = new Tooltip();
+    private Label ausserhalbHinweis;
+    private final PauseTransition randHervorhebung = new PauseTransition(Duration.seconds(1.5));
 
     // Anzeigezustand Bild
     private double zoomFactor = 1.0;
@@ -400,8 +408,7 @@ public class PostverordnungenApp extends Application {
 
                     @Override
                     public void zeigeSeite(int seite) {
-                        aktuellerBildIndex = seite - 1;
-                        ladeAktuellesBild();
+                        springe(seite - 1, Navigationsbegrenzung.Sprungart.EXPLORERSPRUNG);
                     }
 
                     @Override
@@ -414,6 +421,7 @@ public class PostverordnungenApp extends Application {
                         aktiviereDokumentansicht(stage, dokumentansichten, imageScrollPane);
                     }
                 });
+        explorerSteuerung.begrenzung().beobachte(this::begrenzungGeaendert);
         root.setTop(new VBox(menue, createQuellenkopf(explorerFenster.menue())));
         root.setCenter(explorerFenster.dock());
         de.kluecki.db.UI.HilfeKontext.setze(root, de.kluecki.db.UI.Hilfeziel.H02); // ORD-R10.4.5b
@@ -432,6 +440,9 @@ public class PostverordnungenApp extends Application {
                 new KeyCodeCombination(KeyCode.F, KeyCombination.CONTROL_DOWN),
                 () -> recherche.zeige(Recherchearbeitsplatz.Register.VOLLTEXT)
         );
+        // ORD-NAV-04 Schritt 9 (R2, R3, R12): Strg+B begrenzt bzw. hebt auf, auch im eigenständigen Explorer
+        scene.getAccelerators().put(STRG_B, this::schalteBegrenzung);
+        explorerFenster.tastenkuerzel(STRG_B, this::schalteBegrenzung);
 
         stage.setMinWidth(740);
         stage.setMinHeight(440);
@@ -721,10 +732,7 @@ public class PostverordnungenApp extends Application {
                 return;
             }
 
-            wechsleAufBandEbeneFuerFreieNavigation();
-
-            aktuellerBildIndex = 0;
-            ladeAktuellesBild();
+            springe(0, Navigationsbegrenzung.Sprungart.SPRUNG_VON_AUSSEN);
 
             zeigeStatusKurz(
                     "Band aus OCR-Bestandsliste geöffnet: "
@@ -835,10 +843,7 @@ public class PostverordnungenApp extends Application {
             return false;
         }
 
-        wechsleAufBandEbeneFuerFreieNavigation();
-
-        aktuellerBildIndex = index;
-        ladeAktuellesBild();
+        springe(index, Navigationsbegrenzung.Sprungart.SPRUNG_VON_AUSSEN);
         return true;
     }
 
@@ -1287,10 +1292,7 @@ public class PostverordnungenApp extends Application {
             return;
         }
 
-        wechsleAufBandEbeneFuerFreieNavigation();
-
-        aktuellerBildIndex = bildIndex;
-        ladeAktuellesBild();
+        springe(bildIndex, Navigationsbegrenzung.Sprungart.SPRUNG_VON_AUSSEN);
 
         zeigeStatusKurz(
                 "OCR-Auffälligkeit geöffnet: "
@@ -1549,8 +1551,7 @@ public class PostverordnungenApp extends Application {
 
                 if (gebiet.equals(aktuellesGebiet) && band.equals(aktuellesBand)) {
                     aktuellesBand = null;
-                    aktuelleBildliste.clear();
-                    aktuellerBildIndex = -1;
+                    aktuelleBildliste.clear();   // Seite ist durch leereBandAnzeige() bereits geleert
                     currentImage = null;
                     imageView.setImage(null);
                     resetSeitenmarkierung();
@@ -2134,10 +2135,7 @@ public class PostverordnungenApp extends Application {
             InhaltseinheitenWindow.open(heftEintrag, () -> {
                 explorerSteuerung.ladeInhalteNeu(heftEintrag);
                 updateOutputButtons();
-            }, seite -> {
-                aktuellerBildIndex = seite - 1;
-                ladeAktuellesBild();
-            });
+            }, seite -> springe(seite - 1, Navigationsbegrenzung.Sprungart.SPRUNG_VON_AUSSEN));   // W6: K6, R6
         });
 
         heftListView.setFixedCellSize(28);
@@ -2184,8 +2182,20 @@ public class PostverordnungenApp extends Application {
         pfad.textProperty().bind(kontextpfad.textProperty());
         kontextpfad.setTooltip(pfad);
         HBox.setHgrow(kontextpfad, Priority.ALWAYS);
+        // ORD-NAV-04 (K2, S2): Außerhalb-Kennzeichen hinter dem Kontextpfad, Dunkelgrün mit Lucide „info“
+        ausserhalbHinweis = new Label();
+        ausserhalbHinweis.getStyleClass().add("ord-nav-hinweis");
+        ausserhalbHinweis.setGraphic(Symbole.linie(Linie.INFO));
+        ausserhalbHinweis.setMinWidth(0);
+        ausserhalbHinweis.setTextOverrun(OverrunStyle.ELLIPSIS);
+        ausserhalbHinweis.visibleProperty().bind(ausserhalbHinweis.textProperty().isNotEmpty());
+        ausserhalbHinweis.managedProperty().bind(ausserhalbHinweis.visibleProperty());
+        ausserhalbHinweis.accessibleTextProperty().bind(ausserhalbHinweis.textProperty());
+        Tooltip ausserhalbTipp = new Tooltip();
+        ausserhalbTipp.textProperty().bind(ausserhalbHinweis.textProperty());
+        ausserhalbHinweis.setTooltip(ausserhalbTipp);
         HBox kopf = new HBox(8, new Label("Gebiet"), gebietListView, new Label("Band"), bandAuswahl,
-                explorerSchalter, kontextpfad, ansichtsschalter);
+                explorerSchalter, kontextpfad, ausserhalbHinweis, ansichtsschalter);
         kopf.getStyleClass().add("ord-quellenkopf");
         return kopf;
     }
@@ -2221,6 +2231,13 @@ public class PostverordnungenApp extends Application {
         }
         if (explorerSteuerung != null) teile.addAll(explorerSteuerung.kontextteile());
         kontextpfad.setText(String.join(" › ", teile));
+        aktualisiereAusserhalbHinweis();
+    }
+
+    private void aktualisiereAusserhalbHinweis() {
+        if (ausserhalbHinweis == null) return;
+        String hinweis = explorerSteuerung == null ? null : explorerSteuerung.ausserhalbHinweis();
+        ausserhalbHinweis.setText(hinweis == null ? "" : hinweis);
     }
 
 
@@ -2322,7 +2339,7 @@ public class PostverordnungenApp extends Application {
         documentPane.setMinSize(0, 0);
         documentPane.setTop(imageToolbar);
         documentPane.setCenter(bildUndOcrPane);
-        documentPane.setBottom(bildNavigation);
+        documentPane.setBottom(new VBox(begrenzungsleiste, bildNavigation));   // R4: Leiste über der Navigationszeile
         return documentPane;
     }
 
@@ -2498,11 +2515,8 @@ public class PostverordnungenApp extends Application {
             heftRepository.delete(heft.getHeftID());
 
             int bandId = ermittleBandId(aktuellesGebiet, aktuellesBand);
-            heftListView.getItems().setAll(heftRepository.findByBand(bandId));
-            heftListView.getSelectionModel().clearSelection();
-
-            tblHeftEintraege.getItems().clear();
-            lstInhalteDetail.getItems().clear();
+            // ORD-NAV-04 Schritt 5 (U4, R10): Neuladen über die Explorersteuerung
+            explorerSteuerung.ladeHefteNeu(heftRepository.ladeHefte(bandId), false);
 
             resetSeitenmarkierung();
 
@@ -2550,9 +2564,7 @@ public class PostverordnungenApp extends Application {
             int ziel = QuellenAuswahl.logischesSprungziel(eingabe, aktuelleBildliste, this::findeDateinameZuLogischerSeite);
             boolean gesprungen = ziel >= 0;
             if (gesprungen) {
-                wechsleAufBandEbeneFuerFreieNavigation();
-                aktuellerBildIndex = ziel;
-                ladeAktuellesBild();
+                springe(ziel, Navigationsbegrenzung.Sprungart.SPRUNG_VON_AUSSEN);   // W7: K6, R6
             }
 
             if (!gesprungen && !eingabe.isBlank()) {
@@ -2580,9 +2592,26 @@ public class PostverordnungenApp extends Application {
 
         for (Button taste : List.of(btnErsteSeite, minusZehn, minusFuenf, btnZurueck, btnWeiter,
                 plusFuenf, plusZehn, btnLetzteSeite)) taste.getStyleClass().add(Stilklassen.PRIMAER);
+
+        // ORD-NAV-04 Schritt 8 (R2, R4): Schaltfläche und Begrenzungsleiste
+        btnBegrenzen = new Button("Auf Auswahl begrenzen");
+        Symbole.beschrifte(btnBegrenzen, Linie.LOCK, "Auf Auswahl begrenzen (Strg+B)");
+        btnBegrenzen.setMinWidth(Region.USE_PREF_SIZE);
+        btnBegrenzen.setOnAction(e -> {
+            if (explorerSteuerung != null) explorerSteuerung.begrenzeAufAuswahl();
+        });
+        btnBegrenzen.setDisable(true);
+        // Ein deaktiviertes Bedienelement zeigt keinen Tooltip; deshalb liegt er auf der Hülle (AK6).
+        StackPane begrenzenHuelle = new StackPane(btnBegrenzen);
+        begrenzenTipp.setText("Zuerst Heft, Hefteintrag oder Inhaltseinheit wählen");
+        Tooltip.install(begrenzenHuelle, begrenzenTipp);
+        begrenzenHuelle.visibleProperty().bind(btnBegrenzen.visibleProperty());
+        begrenzenHuelle.managedProperty().bind(btnBegrenzen.managedProperty());
+        begrenzungsleiste = erzeugeBegrenzungsleiste();
+
         ToolBar bildNavigation = new ToolBar(btnErsteSeite, minusZehn, minusFuenf, btnZurueck,
                 lblSeitenstand, txtSeiteDirekt, btnWeiter, plusFuenf, plusZehn, btnLetzteSeite,
-                lblSeitenmarkierung, lblForschungsnotiz);
+                begrenzenHuelle, lblSeitenmarkierung, lblForschungsnotiz);
         bildNavigation.getStyleClass().add("ord-seitennavigation");
         return bildNavigation;
     }
@@ -2625,9 +2654,112 @@ public class PostverordnungenApp extends Application {
         int ziel = QuellenAuswahl.sprungziel(aktuellerBildIndex, schritt, getAktiverBereichVon(),
                 getAktiverBereichBis(), aktuelleBildliste.size());
         if (ziel >= 0 && ziel != aktuellerBildIndex) {
-            aktuellerBildIndex = ziel;
-            ladeAktuellesBild();
+            springe(ziel, Navigationsbegrenzung.Sprungart.BLAETTERN);
+        } else if (begrenzungsrandErreicht(schritt)) {
+            hebeBegrenzungsleisteHervor();   // R5: Blätterversuch am Rand, die Begrenzung bleibt
         }
+    }
+
+    /**
+     * ORD-NAV-04 Schritt 2: der zentrale Sprungweg. Außer beim Laden und Leeren eines Bands wird
+     * {@code aktuellerBildIndex} nur hier gesetzt (AK57). Die Regeln R6/R7 der Begrenzung und K6 für Sprünge von
+     * außen liegen an dieser einen Stelle.
+     *
+     * @param index Zielseite, 0-basiert
+     * @return ob gesprungen wurde (false: Ziel ungültig oder Folgesprung außerhalb der Begrenzung)
+     */
+    private boolean springe(int index, Navigationsbegrenzung.Sprungart art) {
+        if (index < 0 || index >= aktuelleBildliste.size()) return false;
+        if (explorerSteuerung != null) {
+            if (!explorerSteuerung.begrenzung().vorSprung(index + 1, art)) return false;
+            if (art == Navigationsbegrenzung.Sprungart.SPRUNG_VON_AUSSEN) explorerSteuerung.behalteAuswahlFuer(index + 1);
+        }
+        aktuellerBildIndex = index;
+        ladeAktuellesBild();
+        return true;
+    }
+
+    /** Wäre ohne Begrenzung in Blätterrichtung noch eine Seite erreichbar? */
+    private boolean begrenzungsrandErreicht(int schritt) {
+        if (explorerSteuerung == null || !explorerSteuerung.begrenzung().aktiv() || aktuellerBildIndex < 0) return false;
+        int frei = QuellenAuswahl.sprungziel(aktuellerBildIndex, schritt, 1, aktuelleBildliste.size(),
+                aktuelleBildliste.size());
+        return frei >= 0 && frei != aktuellerBildIndex;
+    }
+
+    private void hebeBegrenzungsleisteHervor() {
+        if (begrenzungsleiste == null) return;
+        if (!begrenzungsleiste.getStyleClass().contains("ord-begrenzung-rand")) {
+            begrenzungsleiste.getStyleClass().add("ord-begrenzung-rand");
+        }
+        randHervorhebung.setOnFinished(e -> begrenzungsleiste.getStyleClass().remove("ord-begrenzung-rand"));
+        randHervorhebung.playFromStart();
+    }
+
+    static final KeyCodeCombination STRG_B = new KeyCodeCombination(KeyCode.B, KeyCombination.CONTROL_DOWN);
+
+    private HBox erzeugeBegrenzungsleiste() {
+        Label titel = new Label("Begrenzt auf:");
+        titel.getStyleClass().add("ord-begrenzung-titel");
+        titel.setGraphic(Symbole.linie(Linie.LOCK));
+        titel.setMinWidth(Region.USE_PREF_SIZE);
+        begrenzungstext = new Label();
+        begrenzungstext.getStyleClass().add("ord-begrenzung-text");
+        begrenzungstext.setMinWidth(0);
+        begrenzungstext.setMaxWidth(Double.MAX_VALUE);
+        begrenzungstext.setTextOverrun(OverrunStyle.ELLIPSIS);
+        HBox.setHgrow(begrenzungstext, Priority.ALWAYS);
+        Button aufheben = new Button("Begrenzung aufheben");
+        Symbole.beschrifte(aufheben, Linie.X, "Begrenzung aufheben (Strg+B, Esc im Dokument)");
+        aufheben.setMinWidth(Region.USE_PREF_SIZE);
+        aufheben.setOnAction(e -> {
+            if (explorerSteuerung != null) explorerSteuerung.hebeBegrenzungAuf();
+        });
+        HBox leiste = new HBox(titel, begrenzungstext, aufheben);
+        leiste.getStyleClass().add("ord-begrenzungsleiste");
+        leiste.setAccessibleRole(javafx.scene.AccessibleRole.TEXT);
+        Tooltip.install(leiste, begrenzungsleistenTipp);
+        leiste.setVisible(false);
+        leiste.setManaged(false);
+        return leiste;
+    }
+
+    /** Strg+B (R2, R3); wirkt auch bei Fokus in Textfeldern, weil es nur liest (NAV-03, 7). */
+    private void schalteBegrenzung() {
+        if (explorerSteuerung != null) explorerSteuerung.schalteBegrenzung();
+    }
+
+    /** Esc im Dokument (R3): hebt eine aktive Begrenzung auf. @return ob etwas aufgehoben wurde */
+    private boolean hebeBegrenzungPerEscAuf() {
+        return explorerSteuerung != null && explorerSteuerung.hebeBegrenzungAuf();
+    }
+
+    /** Beobachter der Navigationsbegrenzung: Anzeige nachführen und nicht selbst ausgelöste Änderungen melden (T5). */
+    private void begrenzungGeaendert(Navigationsbegrenzung.Aenderung aenderung) {
+        aktualisiereBegrenzungsanzeige();
+        String meldung = aenderung.statusmeldung();
+        if (meldung != null) zeigeStatusKurz(meldung);
+    }
+
+    private void aktualisiereBegrenzungsanzeige() {
+        if (begrenzungsleiste == null || btnBegrenzen == null) return;
+        var bezug = explorerSteuerung == null ? null : explorerSteuerung.begrenzung().bezug();
+        boolean aktiv = bezug != null;
+        begrenzungsleiste.setVisible(aktiv);
+        begrenzungsleiste.setManaged(aktiv);
+        btnBegrenzen.setVisible(!aktiv);
+        btnBegrenzen.setManaged(!aktiv);
+        boolean kann = explorerSteuerung != null && explorerSteuerung.kannBegrenzen();
+        btnBegrenzen.setDisable(!kann);
+        begrenzenTipp.setText(kann ? "Navigation auf die gewählte Zeile begrenzen (Strg+B)"
+                : "Zuerst Heft, Hefteintrag oder Inhaltseinheit wählen");
+        if (aktiv) {
+            begrenzungstext.setText(bezug.text());
+            begrenzungsleiste.setAccessibleText("Begrenzt auf: " + bezug.text());
+        } else {
+            begrenzungsleiste.getStyleClass().remove("ord-begrenzung-rand");
+        }
+        setzeNavigationsgrenzen();
     }
 
     private ScrollPane createImageViewer() {
@@ -3144,17 +3276,13 @@ public class PostverordnungenApp extends Application {
     }
 
 
-    private void wechsleAufBandEbeneFuerFreieNavigation() {
-        explorerSteuerung.waehleBandebene();
-    }
-
     /** Rückmeldung der Explorersteuerung: Kontext, Navigationsgrenzen, Ausgabeaktionen und Kopfzeilen. */
     private void aktualisiereAuswahlanzeige() {
         HeftEintrag eintrag = tblHeftEintraege.getSelectionModel().getSelectedItem();
         String notiz = eintrag == null ? null : eintrag.getForschungsnotiz();
         lblForschungsnotiz.setText(notiz == null || notiz.isBlank() ? "" : "Notiz: " + notiz);
         aktualisiereKontextpfad();
-        setzeNavigationsgrenzen();
+        aktualisiereBegrenzungsanzeige();
         updateOutputButtons();
     }
 
@@ -3182,7 +3310,8 @@ public class PostverordnungenApp extends Application {
     }
 
     private void configureKeyboardNavigation() {
-        DokumentEingabe.installiereTasten(imageScrollPane, this::zeigeVorherigesBild, this::zeigeNaechstesBild);
+        DokumentEingabe.installiereTasten(imageScrollPane, this::zeigeVorherigesBild, this::zeigeNaechstesBild,
+                this::hebeBegrenzungPerEscAuf);
     }
 
     private void zoome(double faktor) {
@@ -3631,6 +3760,35 @@ public class PostverordnungenApp extends Application {
         if (btnLetzteSeite != null) btnLetzteSeite.setDisable(!weiter);
         spruengeZurueck.forEach(taste -> taste.setDisable(!zurueck));
         spruengeWeiter.forEach(taste -> taste.setDisable(!weiter));
+        aktualisiereRandhinweise(zurueck, weiter);
+    }
+
+    /** ORD-NAV-04 (R5, NAV-03 6.2): Tooltips von ⏮/⏭ und Randhinweis an der Begrenzungsleiste. */
+    private void aktualisiereRandhinweise(boolean zurueck, boolean weiter) {
+        var bezug = explorerSteuerung == null ? null : explorerSteuerung.begrenzung().bezug();
+        if (btnErsteSeite != null && btnLetzteSeite != null) {
+            String ersteText = bezug == null ? "Erste Seite des Bands" : "Erste Seite im begrenzten Bereich";
+            String letzteText = bezug == null ? "Letzte Seite des Bands" : "Letzte Seite im begrenzten Bereich";
+            btnErsteSeite.getTooltip().setText(ersteText);
+            btnErsteSeite.setAccessibleText(ersteText);
+            btnLetzteSeite.getTooltip().setText(letzteText);
+            btnLetzteSeite.setAccessibleText(letzteText);
+        }
+        if (bezug == null) {
+            begrenzungsleistenTipp.setText("");
+            return;
+        }
+        String rand = null;
+        if (!weiter && begrenzungsrandErreicht(1)) rand = "Ende der Begrenzung (" + bezug.bezeichnung() + ", S. "
+                + bezug.bereich().bis() + ")";
+        else if (!zurueck && begrenzungsrandErreicht(-1)) rand = "Anfang der Begrenzung (" + bezug.bezeichnung()
+                + ", S. " + bezug.bereich().von() + ")";
+        String tipp = rand == null ? "Begrenzt auf: " + bezug.text() + " – ✕ oder Strg+B hebt sie auf"
+                : rand + " – ✕ oder Strg+B hebt sie auf";
+        begrenzungsleistenTipp.setText(tipp);
+        if (begrenzungstext != null) begrenzungstext.setText(rand == null ? bezug.text() : bezug.text() + " · " + rand);
+        if (btnWeiter != null) btnWeiter.getTooltip().setText(!weiter && rand != null ? tipp : "Nächste Seite");
+        if (btnZurueck != null) btnZurueck.getTooltip().setText(!zurueck && rand != null ? tipp : "Vorherige Seite");
     }
 
     private void updateNavigationState(java.util.function.Supplier<String> logischeSeitenangabe) {
@@ -3639,6 +3797,7 @@ public class PostverordnungenApp extends Application {
                 ? aktuellerBildIndex + 1 : null, QuellenAuswahl.Ursprung.DOKUMENT);
         if (seitenwechsel && explorerSteuerung != null) explorerSteuerung.markiereDokumentseite();
         setzeNavigationsgrenzen();
+        aktualisiereAusserhalbHinweis();
         if (lblSeitenstand != null) {
             if (hatBilder && aktuellerBildIndex >= 0) {
                 String text = (aktuellerBildIndex + 1) + " / " + aktuelleBildliste.size();
@@ -4637,8 +4796,7 @@ public class PostverordnungenApp extends Application {
             int zielSeite = neu.getBildIndex();
 
             if (zielSeite > 0 && zielSeite <= aktuelleBildliste.size()) {
-                aktuellerBildIndex = zielSeite - 1;
-                ladeAktuellesBild();
+                springe(zielSeite - 1, Navigationsbegrenzung.Sprungart.SPRUNG_VON_AUSSEN);   // W11: K6, R6
                 table.refresh();
 
                 Platform.runLater(() -> table.getSelectionModel().clearSelection());
@@ -4893,10 +5051,19 @@ public class PostverordnungenApp extends Application {
             return;
         }
 
+        // ORD-NAV-04 Schritt 6 (K3–K5, S3/S4): Zielheft vor dem Dialog prüfen, nennen und bei Mehrdeutigkeit bestätigen
+        var markiert = new QuellenAuswahl.Bereich(markierteStartSeite, markierteEndeSeite);
+        var heftbereich = QuellenAuswahl.Bereich.aus(aktuellesHeft.getSeiteVon(), aktuellesHeft.getSeiteBis());
+        String zielheft = Explorersteuerung.bezeichnung(aktuellesHeft)
+                + (heftbereich == null ? " (ohne Seitenbereich)" : " (" + Navigationsbegrenzung.seitentext(heftbereich) + ")");
+        if (!pruefeZielheft(aktuellesHeft, heftbereich, markiert, zielheft)) {
+            return;
+        }
+
         Dialog<ButtonType> dialog = new Dialog<>();
         dialog.setTitle("Neuen Hefteintrag anlegen");
         de.kluecki.db.UI.HilfeKontext.setze(dialog, de.kluecki.db.UI.Hilfeziel.H11_3); // ORD-R10.4.5b
-        dialog.setHeaderText("HeftEintrag aus markiertem Seitenbereich anlegen");
+        dialog.setHeaderText("Neuer Hefteintrag in " + zielheft);   // K4
 
         ButtonType speichernButtonType = new ButtonType("Speichern", ButtonBar.ButtonData.OK_DONE);
         ButtonType abbrechenButtonType = new ButtonType("Abbrechen", ButtonBar.ButtonData.CANCEL_CLOSE);
@@ -5033,6 +5200,41 @@ public class PostverordnungenApp extends Application {
         }
             return;
         } // ORD-SEC-02b.1 (W9): Dialog bis zur erfolgreichen Speicherung bzw. zum Abbruch
+    }
+
+    /**
+     * K3: Der markierte Bereich muss vollständig im gewählten Heft liegen; sonst öffnet sich kein Dialog.
+     * K5: Liegt er auch in einem anderen Heft (bestätigte Übergangsseite), wird das Ziel ausdrücklich bestätigt.
+     * Liest nur; nichts wird gespeichert.
+     */
+    private boolean pruefeZielheft(Heft heft, QuellenAuswahl.Bereich heftbereich, QuellenAuswahl.Bereich markiert,
+                                   String zielheft) {
+        if (heftbereich == null || !heftbereich.enthaelt(markiert)) {
+            showAlert("Hefteintrag erfassen", "Der markierte Bereich " + Navigationsbegrenzung.kurz(markiert)
+                    + " liegt nicht vollständig in " + zielheft + ".\n\nBitte das passende Heft wählen oder den "
+                    + "Bereich neu markieren. Es wurde nichts gespeichert.");
+            return false;
+        }
+        List<String> weitere = new ArrayList<>();
+        for (Heft anderes : heftListView.getItems()) {
+            var bereich = QuellenAuswahl.Bereich.aus(anderes.getSeiteVon(), anderes.getSeiteBis());
+            if (anderes.getHeftID() != heft.getHeftID() && bereich != null && bereich.enthaelt(markiert)) {
+                weitere.add(Explorersteuerung.bezeichnung(anderes) + " (" + Navigationsbegrenzung.seitentext(bereich) + ")");
+            }
+        }
+        if (weitere.isEmpty()) return true;
+        ButtonType erfassen = new ButtonType("In " + Explorersteuerung.bezeichnung(heft) + " erfassen",
+                ButtonBar.ButtonData.OK_DONE);
+        ButtonType abbrechen = new ButtonType("Abbrechen", ButtonBar.ButtonData.CANCEL_CLOSE);
+        Alert frage = Meldungsdialoge.alert(Alert.AlertType.CONFIRMATION);
+        frage.setTitle("Zielheft bestätigen");
+        frage.setHeaderText(null);
+        frage.setContentText("Der markierte Bereich " + Navigationsbegrenzung.kurz(markiert) + " liegt auch in "
+                + String.join(", ", weitere) + ".\n\nZiel ist " + zielheft + ". Hefteintrag dort erfassen?");
+        frage.getButtonTypes().setAll(erfassen, abbrechen);
+        ((Button) frage.getDialogPane().lookupButton(erfassen)).setDefaultButton(false);
+        ((Button) frage.getDialogPane().lookupButton(abbrechen)).setDefaultButton(true);
+        return frage.showAndWait().filter(erfassen::equals).isPresent();
     }
 
     private void oeffneHeftEintragDialog(HeftEintrag eintrag,
@@ -5384,26 +5586,6 @@ public class PostverordnungenApp extends Application {
 
                 int bandId = ermittleBandId(aktuellesGebiet, aktuellesBand);
 
-                Integer aktuelleHeftId = null;
-
-                if (istAendern) {
-                    Heft aktuellesHeft = heftListView.getSelectionModel().getSelectedItem();
-                    if (aktuellesHeft != null) {
-                        aktuelleHeftId = aktuellesHeft.getHeftID();
-                    }
-                }
-
-                if (hatUeberschneidungMitVorhandenemHeft(
-                        bandId,
-                        seiteVon,
-                        seiteBis,
-                        aktuelleHeftId
-                )) {
-                    showAlert("Fehler", "Der Seitenbereich überschneidet sich mit einem vorhandenen Heft.");
-                    event.consume();
-                    return;
-                }
-
                 int maxSeiten;
                 try {
                     maxSeiten = loadBilder(aktuellesGebiet, aktuellerBandNavigationEintrag).size();
@@ -5420,11 +5602,21 @@ public class PostverordnungenApp extends Application {
                     return;
                 }
 
+                // ORD-NAV-04 Schritt 7 (D1, NAV-03 5.3): Vorprüfung; bei Sperre oder Abbruch bleibt der Dialog offen
+                Heft geaendertesHeft = istAendern ? heftListView.getSelectionModel().getSelectedItem() : null;
+                java.util.Optional<String> vorpruefung = pruefeHeftueberschneidung(bandId, seiteVon, seiteBis, geaendertesHeft);
+                if (vorpruefung.isEmpty()) {
+                    event.consume();
+                    return;
+                }
+
                 // ORD-SEC-02b.1 (W9): Speichern vor dem Schliessen; bei nachweislich nicht gespeicherter
                 // Eingabe bleibt der Dialog mit allen Eingaben offen.
                 HeftEingabe neueEingabe = new HeftEingabe(nummer, dpDatum.getValue(), txtOrt.getText().trim(),
                         seiteVon, seiteBis);
-                SpeicherAusgang ausgang = eingabe == null ? speichereHeft(neueEingabe) : updateHeft(neueEingabe);
+                String bestaetigung = vorpruefung.get().isEmpty() ? null : vorpruefung.get();   // R1
+                SpeicherAusgang ausgang = eingabe == null ? speichereHeft(neueEingabe, bestaetigung)
+                        : updateHeft(neueEingabe, bestaetigung);
                 if (ausgang == SpeicherAusgang.UNKLAR) {
                     ungeklaert.set(true);
                     sperreSpeichernUngeklaert(dialog, btnOKType);
@@ -5478,7 +5670,18 @@ public class PostverordnungenApp extends Application {
         grid.add(new Label("Seite bis:"), 0, 4);
         grid.add(txtSeiteBis, 1, 4);
 
-        Dialogbausteine.formular(dialog, grid, 590, 330, btnOKType, btnCancelType);
+        // ORD-NAV-04 (D1d, AK61): bestehenden Sperrkonflikt des gespeicherten Bereichs lesend anzeigen
+        String altkonflikt = istAendern ? altkonflikthinweis(heftListView.getSelectionModel().getSelectedItem()) : null;
+        if (altkonflikt != null) {
+            Label hinweis = new Label(altkonflikt);
+            hinweis.getStyleClass().add("ord-nav-hinweis");
+            hinweis.setGraphic(Symbole.linie(Linie.INFO));
+            hinweis.setWrapText(true);
+            hinweis.setMaxWidth(520);
+            grid.add(hinweis, 0, 5, 2, 1);
+        }
+
+        Dialogbausteine.formular(dialog, grid, 590, altkonflikt == null ? 330 : 470, btnOKType, btnCancelType);
         if (wechsel != null) wechsel.binde(dialog, grid);
 
         // ResultConverter für Klick auf OK-Button
@@ -5520,7 +5723,7 @@ public class PostverordnungenApp extends Application {
      * @return GESPEICHERT: Dialog schliessen (auch wenn nichts zu speichern ist); NICHT_GESPEICHERT: offen,
      *         erneut speicherbar; UNKLAR: offen, Speichern gesperrt (ORD-SEC-02b.2e, W9).
      */
-    private SpeicherAusgang speichereHeft(HeftEingabe eingabe) {
+    private SpeicherAusgang speichereHeft(HeftEingabe eingabe, String bestaetigung) {
 
         if (eingabe == null) {
             return SpeicherAusgang.GESPEICHERT;   // nichts zu speichern: schliessen
@@ -5546,17 +5749,7 @@ public class PostverordnungenApp extends Application {
         heft.setSortierung(0);
 
         try {
-            if (hatUeberschneidungMitVorhandenemHeft(
-                    heft.getBandID(),
-                    heft.getSeiteVon(),
-                    heft.getSeiteBis(),
-                    null
-            )) {
-                showAlert("Fehler", "Der Seitenbereich überschneidet sich mit einem vorhandenen Heft.");
-                return SpeicherAusgang.NICHT_GESPEICHERT;
-            }
-
-            heftRepository.insert(heft);
+            heftRepository.insert(heft, bestaetigung);   // D1 erneut im Schreibvorgang unter Sperre
         } catch (Exception e) {
             // ORD-SEC-02b (ORD-005): keine stille Fehlerunterdrueckung; bei UNKLAR keine Anzeige als gespeichert
             SchreibfehlerAnzeige.zeige(null, "Heft anlegen", e);
@@ -5568,18 +5761,9 @@ public class PostverordnungenApp extends Application {
 
             int bandIdReload = ermittleBandId(aktuellesGebiet, aktuellesBand);
 
-            heftListView.getItems().setAll(
-                    heftRepository.findByBand(bandIdReload)
-            );
-
-// Nach dem Anlegen nicht im neuen Heft "hängen bleiben"
-            heftListView.getSelectionModel().clearSelection();
-            tblHeftEintraege.getItems().clear();
-            tblHeftEintraege.getSelectionModel().clearSelection();
-            lstInhalteDetail.getItems().clear();
-            lstInhalteDetail.getSelectionModel().clearSelection();
-
-            lblForschungsnotiz.setText("");
+            // ORD-NAV-04 Schritt 5 (H5, U5): Neuladen über die Explorersteuerung; nach dem Anlegen nicht im
+            // neuen Heft "hängen bleiben" (F1: keine Heftauswahl), eine Begrenzung bleibt unverändert (R11)
+            explorerSteuerung.ladeHefteNeu(heftRepository.ladeHefte(bandIdReload), false);
 
             markierteStartSeite = null;
             markierteEndeSeite = null;
@@ -5587,16 +5771,21 @@ public class PostverordnungenApp extends Application {
 
             updateOutputButtons();
 
-// Direkt auf die nächste Seite springen,
-// damit das nächste Heft sofort markiert werden kann.
+            // Folgesprung (R7): direkt auf die nächste Seite, damit das nächste Heft sofort markiert werden kann;
+            // liegt sie außerhalb einer Begrenzung, bleibt die Seite.
+            String erfolg = "Heft wurde angelegt.";
             if (naechsteSeite >= 1 && naechsteSeite <= aktuelleBildliste.size()) {
-                aktuellerBildIndex = naechsteSeite - 1;
-                ladeAktuellesBild();
+                if (springe(naechsteSeite - 1, Navigationsbegrenzung.Sprungart.FOLGESPRUNG)) {
+                    erfolg += " Weiter auf Seite " + naechsteSeite + ".";
+                } else {
+                    updateNavigationState();
+                    erfolg += " Folgeseite " + naechsteSeite + " liegt außerhalb der Begrenzung; die Seite bleibt.";
+                }
             } else {
                 updateNavigationState();
             }
 
-            showAlert("Erfolg", "Heft wurde angelegt. Weiter auf Seite " + naechsteSeite + ".");
+            showAlert("Erfolg", erfolg);
 
         } catch (Exception e) {
             showAlert("Hinweis", "Heft wurde gespeichert, die Anzeige konnte aber nicht aktualisiert werden:\n"
@@ -5606,7 +5795,7 @@ public class PostverordnungenApp extends Application {
     }
 
     /** Rueckgabe wie {@link #speichereHeft}; Modellwerte nur nach bestaetigter Speicherung (ORD-SEC-02b.2e). */
-    private SpeicherAusgang updateHeft(HeftEingabe eingabe) {
+    private SpeicherAusgang updateHeft(HeftEingabe eingabe, String bestaetigung) {
 
         Heft heft = heftListView.getSelectionModel().getSelectedItem();
 
@@ -5617,21 +5806,6 @@ public class PostverordnungenApp extends Application {
         if (eingabe.seiteVon() > eingabe.seiteBis()) {
             showAlert("Fehler", "Seite bis darf nicht kleiner als Seite von sein.");
             return SpeicherAusgang.NICHT_GESPEICHERT;
-        }
-
-        try {
-            if (hatUeberschneidungMitVorhandenemHeft(
-                    heft.getBandID(),
-                    eingabe.seiteVon(),
-                    eingabe.seiteBis(),
-                    heft.getHeftID()
-            )) {
-                showAlert("Fehler", "Der Seitenbereich überschneidet sich mit einem vorhandenen Heft.");
-                return SpeicherAusgang.NICHT_GESPEICHERT;
-            }
-        } catch (Exception e) {
-            SchreibfehlerAnzeige.zeige(null, "Heft ändern", e);
-            return SpeicherAusgang.NICHT_GESPEICHERT;   // Lesepruefung, nichts geschrieben
         }
 
         var altNummer = heft.getHeftNummer();
@@ -5652,7 +5826,7 @@ public class PostverordnungenApp extends Application {
             heft.setOrt(altOrt);
             heft.setSeiteVon(altVon);
             heft.setSeiteBis(altBis);
-        }, () -> heftRepository.update(heft));
+        }, () -> heftRepository.update(heft, bestaetigung));
 
         if (erg.fehler() != null) {
             SchreibfehlerAnzeige.zeige(null, "Heft ändern", erg.fehler());
@@ -5660,15 +5834,9 @@ public class PostverordnungenApp extends Application {
         }
 
         try {
-            List<Heft> liste = heftRepository.findByBand(heft.getBandID());
-            heftListView.getItems().setAll(liste);
-
-            for (Heft h : liste) {
-                if (h.getHeftID() == heft.getHeftID()) {
-                    heftListView.getSelectionModel().select(h);
-                    break;
-                }
-            }
+            // ORD-NAV-04 Schritt 5 (U3, R9, AK59): Heft bleibt ohne Seitensprung gewählt, keine neue Begrenzung;
+            // eine Begrenzung auf dieses Heft folgt dem gespeicherten Bereich
+            explorerSteuerung.ladeHefteNeu(heftRepository.ladeHefte(heft.getBandID()), true);
 
             showAlert("Erfolg", "Heft wurde geändert.");
 
@@ -5677,6 +5845,64 @@ public class PostverordnungenApp extends Application {
                     + e.getMessage());
         }
         return SpeicherAusgang.GESPEICHERT;
+    }
+
+    /**
+     * ORD-NAV-04 Schritt 7 (D1, NAV-03 5.3): Vorprüfung im Heftdialog mit derselben Einordnungsregel wie das
+     * Repository. D1d: Bei „Heft ändern“ mit unverändertem wirksamem Bereich entfällt die Prüfung.
+     *
+     * @return leer: nicht speichern (Sperre oder „Zurück zur Eingabe“); sonst die Bestätigung der angezeigten
+     *         Übergangsseiten (R1, ORD-NAV-04.4) bzw. "" ohne Übergangsseite
+     */
+    private java.util.Optional<String> pruefeHeftueberschneidung(int bandId, int von, int bis, Heft geaendert) {
+        if (geaendert != null && Heftueberschneidung.unveraendert(geaendert.getSeiteVon(), geaendert.getSeiteBis(),
+                von, bis)) {
+            return java.util.Optional.of("");
+        }
+        List<Heftueberschneidung.Heftbereich> andere;
+        try {
+            andere = heftbereiche(heftRepository.ladeHefte(bandId), geaendert);
+        } catch (java.sql.SQLException fehler) {
+            Lesefehler.melde("Hefte für die Überschneidungsprüfung", fehler);
+            return java.util.Optional.empty();   // ohne Vorprüfung kein Speichern; nichts geschrieben
+        }
+        var ergebnis = Heftueberschneidung.pruefe(von, bis, andere);
+        if (ergebnis.gesperrt()) {
+            showAlert("Speichern nicht möglich", ergebnis.sperrmeldung());
+            return java.util.Optional.empty();
+        }
+        if (!ergebnis.brauchtBestaetigung()) return java.util.Optional.of("");
+        ButtonType speichern = new ButtonType("Als Übergangsseite speichern", ButtonBar.ButtonData.OK_DONE);
+        ButtonType zurueck = new ButtonType("Zurück zur Eingabe", ButtonBar.ButtonData.CANCEL_CLOSE);
+        Alert frage = Meldungsdialoge.alert(Alert.AlertType.CONFIRMATION);
+        frage.setTitle("Gemeinsame Übergangsseite");
+        frage.setHeaderText(null);
+        frage.setContentText(ergebnis.bestaetigungsfrage());
+        frage.getButtonTypes().setAll(speichern, zurueck);
+        ((Button) frage.getDialogPane().lookupButton(speichern)).setDefaultButton(false);
+        ((Button) frage.getDialogPane().lookupButton(zurueck)).setDefaultButton(true);
+        return frage.showAndWait().filter(speichern::equals).isPresent()
+                ? java.util.Optional.of(ergebnis.bestaetigung()) : java.util.Optional.empty();
+    }
+
+    private static List<Heftueberschneidung.Heftbereich> heftbereiche(List<Heft> hefte, Heft ausser) {
+        List<Heftueberschneidung.Heftbereich> bereiche = new ArrayList<>();
+        for (Heft h : hefte) {
+            if (ausser != null && h.getHeftID() == ausser.getHeftID()) continue;
+            bereiche.add(Heftueberschneidung.Heftbereich.aus(h.getHeftID(), h.getHeftNummer(), h.getSeiteVon(),
+                    h.getSeiteBis()));
+        }
+        return bereiche;
+    }
+
+    /** D1d (AK61): Hinweis, wenn der gespeicherte Bereich des Hefts unzulässig überschneidet; sonst {@code null}. */
+    private String altkonflikthinweis(Heft heft) {
+        if (heft == null || heft.getSeiteVon() <= 0) return null;
+        List<Heft> hefte = new ArrayList<>(heftListView.getItems());
+        var eigener = Heftueberschneidung.Heftbereich.aus(heft.getHeftID(), heft.getHeftNummer(), heft.getSeiteVon(),
+                heft.getSeiteBis());
+        var ergebnis = Heftueberschneidung.pruefe(eigener.von(), eigener.bis(), heftbereiche(hefte, heft));
+        return ergebnis.gesperrt() ? ergebnis.altkonflikthinweis() : null;
     }
 
     private void heftAendern() {
@@ -5724,28 +5950,17 @@ public class PostverordnungenApp extends Application {
     }
 
     private int getAktiverBereichVon() {
-        return quellenAuswahl.navigationsbereich(aktuelleBildliste.size()).von();
+        return navigationsbereich().von();
     }
 
     private int getAktiverBereichBis() {
-        return quellenAuswahl.navigationsbereich(aktuelleBildliste.size()).bis();
+        return navigationsbereich().bis();
     }
 
-    private boolean hatUeberschneidungMitVorhandenemHeft(int bandId, int seiteVon, int seiteBis, Integer aktuelleHeftId) {
-        List<Heft> vorhandeneHefte = heftRepository.findByBand(bandId);
-
-        for (Heft vorhandenesHeft : vorhandeneHefte) {
-
-            if (aktuelleHeftId != null && vorhandenesHeft.getHeftID() == aktuelleHeftId) {
-                continue;
-            }
-
-            if (seiteVon <= vorhandenesHeft.getSeiteBis() && seiteBis >= vorhandenesHeft.getSeiteVon()) {
-                return true;
-            }
-        }
-
-        return false;
+    /** ORD-NAV-04 (R1): ohne Begrenzung der ganze Band. */
+    private QuellenAuswahl.Bereich navigationsbereich() {
+        return explorerSteuerung == null ? new QuellenAuswahl.Bereich(1, aktuelleBildliste.size())
+                : explorerSteuerung.begrenzung().bereich(aktuelleBildliste.size());
     }
 
     static void aktualisiereHauptbandauswahl(ComboBox<String> auswahl, List<String> titel) {

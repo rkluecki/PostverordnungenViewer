@@ -7,6 +7,10 @@ import javafx.application.Platform;
 import javafx.beans.property.BooleanProperty;
 import javafx.scene.Node;
 import javafx.scene.control.ComboBox;
+import javafx.scene.control.ContextMenu;
+import javafx.scene.control.MenuItem;
+import javafx.scene.control.TableCell;
+import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableRow;
 import javafx.scene.control.TableView;
 import javafx.scene.input.MouseButton;
@@ -41,7 +45,7 @@ final class Explorersteuerung implements AutoCloseable {
         /** Zeigt die Seite an; die Seitenmeldung kommt wie beim Blättern über {@link #markiereDokumentseite()}. */
         void zeigeSeite(int seite);
 
-        /** Kontextpfad, Navigationsgrenzen und Ausgabeaktionen nachführen. */
+        /** Kontextpfad, Navigationsanzeige und Ausgabeaktionen nachführen. */
         void auswahlGeaendert();
 
         void aktiviereAnsicht();
@@ -76,7 +80,12 @@ final class Explorersteuerung implements AutoCloseable {
     private final Leseauftraege inhalteLader = new Leseauftraege(Platform::runLater, "Inhaltseinheiten");
     private Suchauswahl gesuchterTreffer;
     private Vorgang vorgang = Vorgang.NUTZER;
+    /** ORD-NAV-04 (R2): Zeilenwahl über das Kontextmenü „Begrenzen“ springt nicht selbst. */
+    private boolean sprungUnterdrueckt;
     private boolean geschlossen;
+    /** ORD-NAV-04 Schritt 1: eigener Zustand, getrennt von Auswahl und Synchronisierung (NAV-03, 2.1). */
+    private final Navigationsbegrenzung begrenzung = new Navigationsbegrenzung();
+    private final javafx.beans.property.IntegerProperty begrenzungsstand = new javafx.beans.property.SimpleIntegerProperty();
     private final javafx.beans.value.ChangeListener<String> filterListener;
     private final javafx.beans.value.ChangeListener<Boolean> synchronListener;
 
@@ -105,6 +114,7 @@ final class Explorersteuerung implements AutoCloseable {
         };
         typfilter.valueProperty().addListener(filterListener);
         synchron.addListener(synchronListener);
+        begrenzung.beobachte(aenderung -> begrenzungsstand.set(begrenzungsstand.get() + 1));
 
         hefte.setRowFactory(tabelle -> {
             TableRow<Heft> zeile = new TableRow<>();
@@ -114,9 +124,6 @@ final class Explorersteuerung implements AutoCloseable {
                         || zeile.isEmpty() || !zeile.isSelected()) return;
                 auswahl.sperreSeitenabgleich();
                 auswahl.bestaetige(QuellenAuswahl.Ebene.HEFT);
-                Heft heft = zeile.getItem();
-                if (synchron.get()) auswahl.begrenze(QuellenAuswahl.Ebene.HEFT,
-                        QuellenAuswahl.Bereich.aus(heft.getSeiteVon(), heft.getSeiteBis()));
                 eintraege.getSelectionModel().clearSelection();
                 inhalte.getSelectionModel().clearSelection();
                 dokument.auswahlGeaendert();
@@ -131,11 +138,7 @@ final class Explorersteuerung implements AutoCloseable {
             if (!suche) gesuchterTreffer = null;
             var ursprung = ursprung(suche);
             if (!auswahl.waehle(QuellenAuswahl.Ebene.HEFT, id, ursprung)) return;
-            if (steuert(ursprung)) {
-                auswahl.begrenze(QuellenAuswahl.Ebene.HEFT, neu == null ? null
-                        : QuellenAuswahl.Bereich.aus(neu.getSeiteVon(), neu.getSeiteBis()));
-                if (neu != null) springeZuSeite(neu.getSeiteVon());
-            }
+            if (steuert(ursprung) && neu != null) springeZuSeite(neu.getSeiteVon());
             ladeHefteintraege(neu);
             dokument.auswahlGeaendert();
         });
@@ -152,11 +155,7 @@ final class Explorersteuerung implements AutoCloseable {
             Integer id = neu == null ? null : neu.getInhaltseinheitId();
             var ursprung = ursprung(false);
             if (!auswahl.waehle(QuellenAuswahl.Ebene.INHALT, id, ursprung)) return;
-            if (steuert(ursprung)) {
-                auswahl.begrenze(QuellenAuswahl.Ebene.INHALT, neu == null ? null
-                        : QuellenAuswahl.Bereich.aus(neu.getSeiteVon(), neu.getSeiteBis()));
-                if (neu != null && neu.getSeiteVon() != null) springeZuSeite(neu.getSeiteVon());
-            }
+            if (steuert(ursprung) && neu != null && neu.getSeiteVon() != null) springeZuSeite(neu.getSeiteVon());
             dokument.auswahlGeaendert();
         });
 
@@ -168,6 +167,14 @@ final class Explorersteuerung implements AutoCloseable {
                 eintrag -> QuellenAuswahl.Bereich.aus(eintrag.getSeiteVon(), eintrag.getSeiteBis()));
         navigiereBeiDoppelklick(inhalte, QuellenAuswahl.Ebene.INHALT,
                 inhalt -> QuellenAuswahl.Bereich.aus(inhalt.getSeiteVon(), inhalt.getSeiteBis()));
+
+        // ORD-NAV-04 Schritt 8 (R2, R3, R4): Kontextmenü und Schloss in der Bezugszeile
+        kontextmenue(hefte, QuellenAuswahl.Ebene.HEFT, "Auf dieses Heft begrenzen");
+        kontextmenue(eintraege, QuellenAuswahl.Ebene.HEFTEINTRAG, "Auf diesen Hefteintrag begrenzen");
+        kontextmenue(inhalte, QuellenAuswahl.Ebene.INHALT, "Auf diese Inhaltseinheit begrenzen");
+        zeigeSchloss(hefte, QuellenAuswahl.Ebene.HEFT);
+        zeigeSchloss(eintraege, QuellenAuswahl.Ebene.HEFTEINTRAG);
+        zeigeSchloss(inhalte, QuellenAuswahl.Ebene.INHALT);
     }
 
     private QuellenAuswahl.Ursprung ursprung(boolean suche) {
@@ -176,17 +183,14 @@ final class Explorersteuerung implements AutoCloseable {
     }
 
     private boolean steuert(QuellenAuswahl.Ursprung ursprung) {
-        return QuellenAuswahl.steuertDokument(vorgang == Vorgang.NUTZER, synchron.get(), ursprung);
+        return !sprungUnterdrueckt
+                && QuellenAuswahl.steuertDokument(vorgang == Vorgang.NUTZER, synchron.get(), ursprung);
     }
 
     private void uebernehmeEintrag(HeftEintrag neu, QuellenAuswahl.Ursprung ursprung, boolean steuern) {
         Integer id = neu == null ? null : neu.getHeftEintragID();
         if (!auswahl.waehle(QuellenAuswahl.Ebene.HEFTEINTRAG, id, ursprung)) return;
-        if (steuern) {
-            auswahl.begrenze(QuellenAuswahl.Ebene.HEFTEINTRAG, neu == null ? null
-                    : QuellenAuswahl.Bereich.aus(neu.getSeiteVon(), neu.getSeiteBis()));
-            if (neu != null) springeZuSeite(neu.getSeiteVon());
-        }
+        if (steuern && neu != null) springeZuSeite(neu.getSeiteVon());
         ladeInhalte(neu);
         dokument.auswahlGeaendert();
     }
@@ -264,7 +268,7 @@ final class Explorersteuerung implements AutoCloseable {
      * ORD-R04b.6: Der Filterwechsel ist ein zusammenhängender Auswahlvorgang. Eine weiterhin sichtbare
      * Auswahl bleibt über ihre stabile ID erhalten, samt Inhaltsliste und ausdrücklichem Schutz.
      * Eine tatsächlich ausgefilterte Auswahl wird abgewählt; wie bisher steuert der Filter weder Seite
-     * noch Navigationsgrenze.
+     * noch Navigationsbegrenzung (R10: ein nur ausgeblendeter Bezug bleibt begrenzend).
      */
     void wendeTypfilterAn() {
         if (vorgang == Vorgang.LISTENAUSTAUSCH || geschlossen) return;
@@ -329,9 +333,29 @@ final class Explorersteuerung implements AutoCloseable {
 
     /** Inhaltseinheiten des gewählten Hefteintrags nach einer Bearbeitung neu laden. */
     void ladeInhalteNeu(HeftEintrag heftEintrag) {
-        if (heftEintrag == null || !Objects.equals(auswahl.heftEintrag(), heftEintrag.getHeftEintragID())) return;
-        inhaltCache.verwerfe(heftEintrag.getHeftEintragID());
+        if (heftEintrag == null) return;
+        int id = heftEintrag.getHeftEintragID();
+        inhaltCache.verwerfe(id);
+        var bezug = begrenzung.bezug();
+        if (bezug != null && bezug.ebene() == QuellenAuswahl.Ebene.INHALT && Objects.equals(inhaltsElternteil, id)) {
+            // R9/R10 (P7): Begrenzung auf eine Inhaltseinheit dieses Hefteintrags folgt dem gespeicherten Stand
+            try {
+                aktualisiereInhaltsbegrenzung(inhaltCache.neuLaden(id, () -> quellen.inhalte(id)));
+            } catch (Exception fehler) {
+                Lesefehler.melde("Inhaltseinheiten nach Speicherung", fehler);
+            }
+        }
+        if (!Objects.equals(auswahl.heftEintrag(), id)) return;
         ladeInhalte(heftEintrag);
+    }
+
+    private void aktualisiereInhaltsbegrenzung(List<InhaltTabellenEintrag> liste) {
+        var bezug = begrenzung.bezug();
+        if (bezug == null || bezug.ebene() != QuellenAuswahl.Ebene.INHALT) return;
+        InhaltTabellenEintrag inhalt = liste.stream().filter(i -> i.getInhaltseinheitId() == bezug.id())
+                .findFirst().orElse(null);
+        begrenzung.aktualisiere(QuellenAuswahl.Ebene.INHALT, bezug.id(), inhalt == null ? null : bezeichnung(inhalt),
+                inhalt == null ? null : QuellenAuswahl.Bereich.aus(inhalt.getSeiteVon(), inhalt.getSeiteBis()));
     }
 
     private void ladeInhalte(HeftEintrag eintrag) {
@@ -359,6 +383,7 @@ final class Explorersteuerung implements AutoCloseable {
 
     private void zeigeGeladeneInhalte(List<InhaltTabellenEintrag> liste) {
         Listenzustand.setze(inhalte, Listenzustand.leer("Keine Inhaltseinheiten vorhanden."));
+        if (Objects.equals(inhaltsElternteil, auswahl.heftEintrag())) aktualisiereInhaltsbegrenzung(liste);
         inhalte.getItems().setAll(liste);
         markiereDokumentseite();
         dokument.auswahlGeaendert();
@@ -367,7 +392,8 @@ final class Explorersteuerung implements AutoCloseable {
     /**
      * Lädt die Hefteinträge nach einer Speicherung neu (ORD-R04b.4 N1) und zeigt den gespeicherten Eintrag.
      * Ein neuer Eintrag wird wie eine Explorerwahl gewählt; ein bereits gewählter bleibt ohne Seitensprung
-     * gewählt, seine Grenze folgt dem gespeicherten Bereich.
+     * gewählt. ORD-NAV-04 (R9, F4/F5): Eine Begrenzung auf den gespeicherten Eintrag folgt seinem Bereich,
+     * unabhängig von Synchronisierung, Auswahl und Typfilter; andere Begrenzungen bleiben unverändert.
      *
      * @throws Exception Lesefehler; der Zwischenspeicher ist dann verworfen
      */
@@ -390,6 +416,9 @@ final class Explorersteuerung implements AutoCloseable {
 
         HeftEintrag gespeichert = liste.stream()
                 .filter(e -> e.getHeftEintragID() == eintragId).findFirst().orElse(null);
+        begrenzung.aktualisiere(QuellenAuswahl.Ebene.HEFTEINTRAG, eintragId,
+                gespeichert == null ? null : bezeichnung(gespeichert),
+                gespeichert == null ? null : QuellenAuswahl.Bereich.aus(gespeichert.getSeiteVon(), gespeichert.getSeiteBis()));
         boolean bereitsGewaehlt = Objects.equals(auswahl.heftEintrag(), eintragId);
         tauscheAus(() -> {
             aktualisiereTypfilter();
@@ -404,13 +433,15 @@ final class Explorersteuerung implements AutoCloseable {
 
         if (bereitsGewaehlt) {
             auswahl.bestaetige(QuellenAuswahl.Ebene.HEFTEINTRAG);
-            if (synchron.get()) {
-                auswahl.aktualisiereGrenze(QuellenAuswahl.Ebene.HEFTEINTRAG,
-                        QuellenAuswahl.Bereich.aus(gespeichert.getSeiteVon(), gespeichert.getSeiteBis()));
-            }
             dokument.auswahlGeaendert();
         } else {
-            eintraege.getSelectionModel().select(gespeichert);
+            // ORD-NAV-04 (F1, Ereignismatrix): der neue Eintrag wird gewählt, die Seite bleibt (AK2, AK3)
+            sprungUnterdrueckt = true;
+            try {
+                eintraege.getSelectionModel().select(gespeichert);
+            } finally {
+                sprungUnterdrueckt = false;
+            }
             eintraege.scrollTo(gespeichert);
         }
     }
@@ -452,8 +483,10 @@ final class Explorersteuerung implements AutoCloseable {
         }
     }
 
+    /** Explorersprung (NAV-03, 4): R6 vor dem Seitenwechsel, danach wie bisher. */
     private void springeZuSeite(int seite) {
         if (seite < 1 || seite > dokument.seitenzahl()) return;
+        begrenzung.vorSprung(seite, Navigationsbegrenzung.Sprungart.EXPLORERSPRUNG);
         auswahl.seiteAuswahl(seite);
         if (seite == dokument.aktuelleSeite()) return;
         dokument.zeigeSeite(seite);
@@ -475,16 +508,12 @@ final class Explorersteuerung implements AutoCloseable {
         } else if (heft != null) {
             springeZurAuswahl(QuellenAuswahl.Ebene.HEFT,
                     QuellenAuswahl.Bereich.aus(heft.getSeiteVon(), heft.getSeiteBis()));
-        } else {
-            auswahl.begrenze(QuellenAuswahl.Ebene.HEFT, null);
-        }
+        }   // ORD-NAV-04 (U13): ohne Auswahl wirkungslos; eine Begrenzung hebt nur R3 auf
         dokument.auswahlGeaendert();
         dokument.aktiviereAnsicht();
     }
 
     private void springeZurAuswahl(QuellenAuswahl.Ebene ebene, QuellenAuswahl.Bereich bereich) {
-        auswahl.begrenze(QuellenAuswahl.Ebene.HEFT, null);
-        auswahl.begrenze(ebene, bereich);
         auswahl.bestaetige(ebene);
         if (bereich != null) springeZuSeite(bereich.von());
     }
@@ -515,8 +544,6 @@ final class Explorersteuerung implements AutoCloseable {
             HeftEintrag aktuell = eintraege.getSelectionModel().getSelectedItem();
             if (aktuell != null && aktuell.getHeftEintragID() == treffer.heftEintragId()) {
                 auswahl.bestaetige(QuellenAuswahl.Ebene.HEFTEINTRAG);
-                auswahl.begrenze(QuellenAuswahl.Ebene.HEFTEINTRAG,
-                        QuellenAuswahl.Bereich.aus(aktuell.getSeiteVon(), aktuell.getSeiteBis()));
                 springeZuSeite(aktuell.getSeiteVon());
                 auswahl.sperreSeitenabgleich();
                 dokument.auswahlGeaendert();
@@ -534,20 +561,255 @@ final class Explorersteuerung implements AutoCloseable {
         }
     }
 
-    /** Freie Navigation im ganzen Band: fachliche Auswahl unterhalb des Bandes aufheben. */
-    void waehleBandebene() {
-        auswahl.begrenze(QuellenAuswahl.Ebene.HEFT, null);
-        auswahl.waehle(QuellenAuswahl.Ebene.HEFT, null, QuellenAuswahl.Ursprung.DOKUMENT);
-        ladeHefteintraege(null);
-        inhalte.getSelectionModel().clearSelection();
-        eintraege.getSelectionModel().clearSelection();
-        hefte.getSelectionModel().clearSelection();
+    /**
+     * ORD-NAV-04 (K6, ersetzt {@code waehleBandebene}): vor einem Sprung von außen auf {@code seite} bleibt die
+     * Auswahl bis zur tiefsten Ebene erhalten, deren Bereich die Seite enthält; tiefere oder nicht passende Ebenen
+     * entfallen. Die Begrenzung bleibt hier unberührt (R6 regelt der Sprungweg).
+     */
+    void behalteAuswahlFuer(int seite) {
+        Heft heft = hefte.getSelectionModel().getSelectedItem();
+        HeftEintrag eintrag = eintraege.getSelectionModel().getSelectedItem();
+        InhaltTabellenEintrag inhalt = inhalte.getSelectionModel().getSelectedItem();
+        gesuchterTreffer = null;
+        if (auswahl.heft() != null && (heft == null || !enthaelt(heft.getSeiteVon(), heft.getSeiteBis(), seite))) {
+            waehleAb(QuellenAuswahl.Ebene.HEFT);
+        } else if (auswahl.heftEintrag() != null
+                && (eintrag == null || !enthaelt(eintrag.getSeiteVon(), eintrag.getSeiteBis(), seite))) {
+            waehleAb(QuellenAuswahl.Ebene.HEFTEINTRAG);
+        } else if (auswahl.inhalt() != null
+                && (inhalt == null || !enthaelt(inhalt.getSeiteVon(), inhalt.getSeiteBis(), seite))) {
+            waehleAb(QuellenAuswahl.Ebene.INHALT);
+        }
         dokument.auswahlGeaendert();
     }
 
+    private static boolean enthaelt(Integer von, Integer bis, int seite) {
+        var bereich = QuellenAuswahl.Bereich.aus(von, bis);
+        return bereich != null && bereich.enthaelt(seite);
+    }
+
+    /** Programmgesteuerte Abwahl einer Ebene samt tieferer Ebenen (keine Nutzerwahl, kein Sprung). */
+    private void waehleAb(QuellenAuswahl.Ebene ebene) {
+        auswahl.waehle(ebene, null, QuellenAuswahl.Ursprung.DOKUMENT);
+        tauscheAus(() -> {
+            inhalte.getSelectionModel().clearSelection();
+            if (ebene != QuellenAuswahl.Ebene.INHALT) eintraege.getSelectionModel().clearSelection();
+            if (ebene == QuellenAuswahl.Ebene.HEFT) hefte.getSelectionModel().clearSelection();
+        });
+        if (ebene == QuellenAuswahl.Ebene.HEFT) ladeHefteintraege(null);
+        else if (ebene == QuellenAuswahl.Ebene.HEFTEINTRAG) ladeInhalte(null);
+    }
+
+    /**
+     * ORD-NAV-04 Schritt 5 (H5, U3–U5): die Heftliste nach „Heft erfassen“, „Heft ändern“ oder „Heft löschen“ neu
+     * setzen. {@code auswahlBehalten}: das gewählte Heft bleibt (über seine ID) ohne Seitensprung gewählt, auch mit
+     * Eintrags- und Inhaltsauswahl; sonst oder wenn es fehlt, wird es programmgesteuert abgewählt (F1).
+     * R9/R10: Eine Begrenzung auf ein Heft folgt seinem gespeicherten Bereich oder entfällt mit dem Heft.
+     */
+    void ladeHefteNeu(List<Heft> liste, boolean auswahlBehalten) {
+        Integer gewaehlt = auswahl.heft();
+        Heft bleibt = !auswahlBehalten || gewaehlt == null ? null
+                : liste.stream().filter(h -> h.getHeftID() == gewaehlt).findFirst().orElse(null);
+        if (gewaehlt != null && bleibt == null) waehleAb(QuellenAuswahl.Ebene.HEFT);
+        tauscheAus(() -> {
+            hefte.getItems().setAll(liste);
+            if (bleibt != null) hefte.getSelectionModel().select(bleibt);
+            else hefte.getSelectionModel().clearSelection();
+        });
+        var bezug = begrenzung.bezug();
+        if (bezug != null && bezug.ebene() == QuellenAuswahl.Ebene.HEFT) {
+            Heft heft = liste.stream().filter(h -> h.getHeftID() == bezug.id()).findFirst().orElse(null);
+            begrenzung.aktualisiere(QuellenAuswahl.Ebene.HEFT, bezug.id(), heft == null ? null : bezeichnung(heft),
+                    heft == null ? null : QuellenAuswahl.Bereich.aus(heft.getSeiteVon(), heft.getSeiteBis()));
+        }
+        dokument.auswahlGeaendert();
+    }
+
+    // ---------------------------------------------------------------- Navigationsbegrenzung (ORD-NAV-04)
+
+    Navigationsbegrenzung begrenzung() {
+        return begrenzung;
+    }
+
+    /** R2: Bezug für Schaltfläche und Strg+B ist die tiefste gewählte Ebene mit gültigem Bereich. */
+    boolean kannBegrenzen() {
+        return begrenzbareAuswahl() != null;
+    }
+
+    private Runnable begrenzbareAuswahl() {
+        InhaltTabellenEintrag inhalt = auswahl.inhalt() == null ? null : inhalte.getSelectionModel().getSelectedItem();
+        if (inhalt != null && QuellenAuswahl.Bereich.aus(inhalt.getSeiteVon(), inhalt.getSeiteBis()) != null) {
+            return () -> begrenzeAuf(QuellenAuswahl.Ebene.INHALT, inhalt);
+        }
+        HeftEintrag eintrag = auswahl.heftEintrag() == null ? null : eintraege.getSelectionModel().getSelectedItem();
+        if (eintrag != null && QuellenAuswahl.Bereich.aus(eintrag.getSeiteVon(), eintrag.getSeiteBis()) != null) {
+            return () -> begrenzeAuf(QuellenAuswahl.Ebene.HEFTEINTRAG, eintrag);
+        }
+        Heft heft = auswahl.heft() == null ? null : hefte.getSelectionModel().getSelectedItem();
+        if (heft != null && QuellenAuswahl.Bereich.aus(heft.getSeiteVon(), heft.getSeiteBis()) != null) {
+            return () -> begrenzeAuf(QuellenAuswahl.Ebene.HEFT, heft);
+        }
+        return null;
+    }
+
+    /** „Auf Auswahl begrenzen“ (R2). @return ob eine Begrenzung gesetzt wurde */
+    boolean begrenzeAufAuswahl() {
+        Runnable setzen = begrenzbareAuswahl();
+        if (setzen == null) return false;
+        setzen.run();
+        return true;
+    }
+
+    /** Strg+B (R2, R3): hebt eine aktive Begrenzung immer auf, sonst begrenzt es auf die Auswahl. */
+    boolean schalteBegrenzung() {
+        if (begrenzung.hebeAuf(Navigationsbegrenzung.Grund.NUTZER)) return true;
+        return begrenzeAufAuswahl();
+    }
+
+    /** R3: Aufheben ändert weder Auswahl noch Seite noch Synchronisierung. */
+    boolean hebeBegrenzungAuf() {
+        return begrenzung.hebeAuf(Navigationsbegrenzung.Grund.NUTZER);
+    }
+
+    /**
+     * R2: Begrenzung auf eine Zeile setzen. Liegt die aktuelle Seite außerhalb, führt die Ansicht zur Anfangsseite;
+     * Auswahl und Synchronisierung bleiben unverändert (T3).
+     */
+    void begrenzeAuf(QuellenAuswahl.Ebene ebene, Object zeile) {
+        QuellenAuswahl.Bereich bereich;
+        int id;
+        String text;
+        switch (zeile) {
+            case Heft h -> { bereich = QuellenAuswahl.Bereich.aus(h.getSeiteVon(), h.getSeiteBis()); id = h.getHeftID(); text = bezeichnung(h); }
+            case HeftEintrag e -> { bereich = QuellenAuswahl.Bereich.aus(e.getSeiteVon(), e.getSeiteBis()); id = e.getHeftEintragID(); text = bezeichnung(e); }
+            case InhaltTabellenEintrag i -> { bereich = QuellenAuswahl.Bereich.aus(i.getSeiteVon(), i.getSeiteBis()); id = i.getInhaltseinheitId(); text = bezeichnung(i); }
+            default -> throw new IllegalArgumentException("Keine Explorerzeile: " + zeile);
+        }
+        if (bereich == null) return;
+        if (zeile instanceof InhaltTabellenEintrag) inhaltsElternteil = auswahl.heftEintrag();
+        begrenzung.setze(ebene, id, text, bereich);
+        int seite = dokument.aktuelleSeite();
+        if (seite > 0 && !bereich.enthaelt(seite) && bereich.von() <= dokument.seitenzahl()) springeZuSeite(bereich.von());
+        dokument.auswahlGeaendert();
+    }
+
+    /** Hefteintrag, zu dem eine Begrenzung auf eine Inhaltseinheit gehört (für R9/R10 beim Neuladen). */
+    private Integer inhaltsElternteil;
+
+    static String bezeichnung(Heft heft) {
+        return "Heft " + heft.getHeftNummer();
+    }
+
+    static String bezeichnung(HeftEintrag eintrag) {
+        String titel = eintrag.getTitel();
+        return "Hefteintrag „" + (titel == null || titel.isBlank() ? "ohne Titel" : titel) + "“";
+    }
+
+    static String bezeichnung(InhaltTabellenEintrag inhalt) {
+        String titel = inhalt.getTitel();
+        return "Inhaltseinheit „" + (titel == null || titel.isBlank() ? "ohne Titel" : titel) + "“";
+    }
+
+    /**
+     * K2 (S2): Liegt die aktuelle Seite außerhalb der tiefsten gewählten Einheit, wird das dauerhaft benannt,
+     * z. B. „Seite 9 liegt außerhalb von Heft I (S. 1–6)“; sonst {@code null}.
+     */
+    String ausserhalbHinweis() {
+        int seite = dokument.aktuelleSeite();
+        if (seite <= 0) return null;
+        String einheit = null;
+        QuellenAuswahl.Bereich bereich = null;
+        InhaltTabellenEintrag inhalt = inhalte.getSelectionModel().getSelectedItem();
+        HeftEintrag eintrag = eintraege.getSelectionModel().getSelectedItem();
+        Heft heft = hefte.getSelectionModel().getSelectedItem();
+        if (auswahl.inhalt() != null && inhalt != null) {
+            einheit = bezeichnung(inhalt);
+            bereich = QuellenAuswahl.Bereich.aus(inhalt.getSeiteVon(), inhalt.getSeiteBis());
+        } else if (auswahl.heftEintrag() != null && eintrag != null) {
+            einheit = bezeichnung(eintrag);
+            bereich = QuellenAuswahl.Bereich.aus(eintrag.getSeiteVon(), eintrag.getSeiteBis());
+        } else if (auswahl.heft() != null && heft != null) {
+            einheit = bezeichnung(heft);
+            bereich = QuellenAuswahl.Bereich.aus(heft.getSeiteVon(), heft.getSeiteBis());
+        }
+        if (bereich == null || bereich.enthaelt(seite)) return null;
+        return "Seite " + seite + " liegt außerhalb von " + einheit + " (" + Navigationsbegrenzung.kurz(bereich) + ")";
+    }
+
+    private <T> void kontextmenue(TableView<T> tabelle, QuellenAuswahl.Ebene ebene, String text) {
+        MenuItem begrenzen = new MenuItem(text);
+        MenuItem aufheben = new MenuItem("Begrenzung aufheben");
+        begrenzen.setOnAction(e -> {
+            T zeile = tabelle.getSelectionModel().getSelectedItem();
+            if (zeile != null) begrenzeAuf(ebene, zeile);
+        });
+        aufheben.setOnAction(e -> hebeBegrenzungAuf());
+        ContextMenu menue = new ContextMenu(begrenzen, aufheben);
+        menue.setOnShowing(e -> {
+            T zeile = tabelle.getSelectionModel().getSelectedItem();
+            begrenzen.setDisable(zeile == null || bereichVon(zeile) == null);
+            aufheben.setDisable(!begrenzung.aktiv());
+        });
+        tabelle.setContextMenu(menue);
+    }
+
+    private static QuellenAuswahl.Bereich bereichVon(Object zeile) {
+        return switch (zeile) {
+            case Heft h -> QuellenAuswahl.Bereich.aus(h.getSeiteVon(), h.getSeiteBis());
+            case HeftEintrag e -> QuellenAuswahl.Bereich.aus(e.getSeiteVon(), e.getSeiteBis());
+            case InhaltTabellenEintrag i -> QuellenAuswahl.Bereich.aus(i.getSeiteVon(), i.getSeiteBis());
+            default -> null;
+        };
+    }
+
+    private static int idVon(Object zeile) {
+        return switch (zeile) {
+            case Heft h -> h.getHeftID();
+            case HeftEintrag e -> e.getHeftEintragID();
+            case InhaltTabellenEintrag i -> i.getInhaltseinheitId();
+            default -> -1;
+        };
+    }
+
+    /** R4: Lucide „lock“ in der Bezugszeile (erste Spalte), ohne eigenen Zeilenhintergrund. */
+    @SuppressWarnings("unchecked")
+    private <T> void zeigeSchloss(TableView<T> tabelle, QuellenAuswahl.Ebene ebene) {
+        if (tabelle.getColumns().isEmpty()) return;
+        TableColumn<T, Object> spalte = (TableColumn<T, Object>) tabelle.getColumns().getFirst();
+        var basis = spalte.getCellFactory();
+        spalte.setCellFactory(col -> {
+            TableCell<T, Object> zelle = basis.call(col);
+            Runnable nachfuehren = () -> {
+                int index = zelle.getIndex();
+                T zeile = zelle.isEmpty() || index < 0 || index >= tabelle.getItems().size()
+                        ? null : tabelle.getItems().get(index);
+                boolean bezug = zeile != null && begrenzung.betrifft(ebene, idVon(zeile));
+                if (bezug && !(zelle.getGraphic() != null && zelle.getGraphic().getStyleClass().contains(SCHLOSS))) {
+                    var schloss = de.kluecki.db.UI.gestaltung.Symbole.linie(de.kluecki.db.UI.gestaltung.Symbole.Linie.LOCK);
+                    schloss.getStyleClass().add(SCHLOSS);
+                    zelle.setGraphic(schloss);
+                    zelle.setAccessibleHelp("Navigation ist auf diese Zeile begrenzt");
+                } else if (!bezug && zelle.getGraphic() != null && zelle.getGraphic().getStyleClass().contains(SCHLOSS)) {
+                    zelle.setGraphic(null);
+                    zelle.setAccessibleHelp(null);
+                }
+            };
+            zelle.indexProperty().addListener((o, a, n) -> nachfuehren.run());
+            zelle.itemProperty().addListener((o, a, n) -> nachfuehren.run());
+            zelle.emptyProperty().addListener((o, a, n) -> nachfuehren.run());
+            // starke Referenz an der Zelle, schwacher Beobachter an der Steuerung (Zellen werden wiederverwendet)
+            javafx.beans.value.ChangeListener<Number> beobachter = (o, a, n) -> nachfuehren.run();
+            zelle.getProperties().put(SCHLOSS, beobachter);
+            begrenzungsstand.addListener(new javafx.beans.value.WeakChangeListener<>(beobachter));
+            return zelle;
+        });
+    }
+
+    static final String SCHLOSS = "ord-begrenzung-schloss";
+
     /** Bandwechsel: Listen, Zwischenspeicher und laufende Leseaufträge verwerfen. */
     void leere() {
-        auswahl.begrenze(QuellenAuswahl.Ebene.HEFT, null);
+        begrenzung.hebeAuf(Navigationsbegrenzung.Grund.BANDWECHSEL);   // R13
         heftCache.leere();
         inhaltCache.leere();
         eintraegeLader.verwerfe();

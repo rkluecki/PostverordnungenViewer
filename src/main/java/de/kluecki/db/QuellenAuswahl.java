@@ -34,31 +34,20 @@ final class QuellenAuswahl {
     }
 
     private final EnumMap<Ebene, Object> werte = new EnumMap<>(Ebene.class);
-    private final EnumMap<Ebene, Bereich> grenzen = new EnumMap<>(Ebene.class);
     private Ursprung ursprung;
 
     record Bereich(int von, int bis) {
         static Bereich aus(Integer von, Integer bis) {
             return von == null || von <= 0 ? null : new Bereich(von, bis == null ? von : Math.max(von, bis));
         }
-    }
 
-    void begrenze(Ebene ebene, Bereich bereich) {
-        grenzen.keySet().removeIf(tiefe -> tiefe.ordinal() >= ebene.ordinal());
-        if (bereich != null) grenzen.put(ebene, bereich);
-    }
-
-    /** Aktualisiert eine Elternposition, ohne eine ausdrücklich gesetzte tiefere Grenze zu löschen. */
-    void aktualisiereGrenze(Ebene ebene, Bereich bereich) {
-        if (bereich == null) grenzen.remove(ebene);
-        else grenzen.put(ebene, bereich);
-    }
-
-    Bereich navigationsbereich(int bildzahl) {
-        for (Ebene ebene : List.of(Ebene.INHALT, Ebene.HEFTEINTRAG, Ebene.HEFT)) {
-            if (grenzen.containsKey(ebene)) return grenzen.get(ebene);
+        boolean enthaelt(int seite) {
+            return seite >= von && seite <= bis;
         }
-        return new Bereich(1, bildzahl);
+
+        boolean enthaelt(Bereich anderer) {
+            return anderer != null && anderer.von >= von && anderer.bis <= bis;
+        }
     }
 
     static <T> T eindeutigerSeitentreffer(List<T> liste, int seite,
@@ -126,8 +115,9 @@ final class QuellenAuswahl {
     }
 
     /**
-     * ORD-R04b.4 (N3): Nur eine Nutzerauswahl steuert Dokumentseite und Navigationsgrenze, und nur bei
-     * eingeschalteter Synchronisierung oder als Suchtreffer. Programmgesteuerte Markierungen steuern nie.
+     * ORD-R04b.4 (N3), neu gefasst in ORD-NAV-04 (T2, R8): Nur eine Nutzerauswahl steuert die Dokumentseite, und nur
+     * bei eingeschalteter Synchronisierung oder als Suchtreffer. Über die Navigationsbegrenzung entscheidet diese
+     * Funktion nicht mehr ({@link Navigationsbegrenzung}). Programmgesteuerte Markierungen steuern nie.
      */
     static boolean steuertDokument(boolean nutzeraktion, boolean synchron, Ursprung ursprung) {
         return nutzeraktion && (synchron || ursprung == Ursprung.SUCHE);
