@@ -111,9 +111,7 @@ class FeinschliffFxTest {
                 sync.pseudoClassStateChanged(PseudoClass.getPseudoClass("focused"), true);
                 pruefung.wurzel().applyCss();
                 assertNotEquals(normal, ((Region) sync.lookup(".box")).getBackground());
-                assertTrue(pruefung.wurzel().lookup(".ord-geplant").isDisabled());
-                assertEquals(1, pruefung.wurzel().lookup(".ord-geplant").getOpacity());
-                assertEquals(1, pruefung.wurzel().lookup(".ord-geplant-etikett").getOpacity());
+                assertNull(pruefung.wurzel().lookup(".ord-geplant"), "ORD-040.2: die Spalte Abschnitte ist aktiv");
                 assertTrue(pruefung.tabelle().getColumns().get(1).getWidth() >= 45);
                 assertEquals(breite == 1920, pruefung.tabelle().getColumns().get(3).isVisible());
                 assertEquals(breite == 1920, pruefung.tabelle().getColumns().get(4).isVisible());
@@ -383,6 +381,8 @@ class FeinschliffFxTest {
             hefte.getItems().add(heft);
             var inhalte = Quellenexplorer.tabelle(
                     Quellenexplorer.spalte("Titel", 180, FLEXIBEL, InhaltTabellenEintrag::getTitel));
+            var abschnitte = Quellenexplorer.tabelle(
+                    Quellenexplorer.spalte("Titel", 180, FLEXIBEL, InhaltTabellenEintrag::getTitel));
             var eintrag = new HeftEintrag();
             eintrag.setNro("12");
             eintrag.setTitel("Dienstvorschriften für die Postämter");
@@ -400,7 +400,8 @@ class FeinschliffFxTest {
             var ziel = new Button("Zur Dokumentansicht");
             ziel.setMinWidth(Region.USE_PREF_SIZE);
             Symbole.beschrifte(ziel, Symbole.Linie.BOOK_OPEN, ziel.getText());
-            var explorer = new Quellenexplorer(hefte, eintraege, inhalte, filter, new Button("Bearbeiten"),
+            var explorer = new Quellenexplorer(hefte, eintraege, inhalte, abschnitte, filter,
+                    new Button("Bearbeiten"), new Button("Bearbeiten"),
                     () -> {}, sync, ziel);
 
             label(app, "lblSeitenmarkierung", PostverordnungenApp.navigationshinweis(

@@ -23,9 +23,10 @@ final class Navigationsbegrenzung {
     /** Bezugsdatensatz einer Begrenzung mit dem aus ihm gelesenen Bereich. */
     record Bezug(QuellenAuswahl.Ebene ebene, int id, String bezeichnung, QuellenAuswahl.Bereich bereich) {
         Bezug {
-            if (!List.of(QuellenAuswahl.Ebene.HEFT, QuellenAuswahl.Ebene.HEFTEINTRAG, QuellenAuswahl.Ebene.INHALT)
-                    .contains(ebene)) {
-                throw new IllegalArgumentException("Begrenzung nur auf Heft, Hefteintrag oder Inhaltseinheit: " + ebene);
+            if (!List.of(QuellenAuswahl.Ebene.HEFT, QuellenAuswahl.Ebene.HEFTEINTRAG, QuellenAuswahl.Ebene.INHALT,
+                    QuellenAuswahl.Ebene.ABSCHNITT).contains(ebene)) {
+                throw new IllegalArgumentException(
+                        "Begrenzung nur auf Heft, Hefteintrag, Inhaltseinheit oder Abschnitt: " + ebene);
             }
             Objects.requireNonNull(bereich, "bereich");
             Objects.requireNonNull(bezeichnung, "bezeichnung");

@@ -110,7 +110,7 @@ class NavigationsbegrenzungTest {
             if (aufruf.matcher(zeile).find()) aendernde.add(aktuell);
         }
         // T2 (Synchronisierung) und die Auswahlbeobachter fehlen bewusst
-        assertEquals(java.util.Set.of("aktualisiereInhaltsbegrenzung", "begrenzeAuf", "hebeBegrenzungAuf", "ladeHefteNeu",
+        assertEquals(java.util.Set.of("aktualisiereBegrenzung", "begrenzeAuf", "hebeBegrenzungAuf", "ladeHefteNeu",
                 "ladeNachSpeicherung", "leere", "schalteBegrenzung", "springeZuSeite"), aendernde);
     }
 

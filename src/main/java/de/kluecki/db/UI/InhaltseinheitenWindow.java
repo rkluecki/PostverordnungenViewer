@@ -29,32 +29,35 @@ import java.util.function.IntConsumer;
 import de.kluecki.db.model.Inhaltstyp;
 
 
+/** Erfassung der Inhaltseinheiten. ORD-040.2: jedes Fenster hat eigene Felder, kein gemeinsamer statischer Zustand. */
 public class InhaltseinheitenWindow {
 
-    private static TextField txtNr;
-    private static TextField txtTitel;
-    private static TextField txtSeiteVon;
-    private static TextField txtSeiteBis;
-    private static TextArea txtBeschreibung;
-    private static ComboBox<Inhaltstyp> cmbTyp;
+    private final TextField txtNr = new TextField();
+    private final TextField txtTitel = new TextField();
+    private final TextField txtSeiteVon = new TextField();
+    private final TextField txtSeiteBis = new TextField();
+    private final TextArea txtBeschreibung = new TextArea();
+    private final ComboBox<Inhaltstyp> cmbTyp = new ComboBox<>();
 
-    public static void open(HeftEintrag heftEintrag, Runnable onChanged, IntConsumer onSeiteAuswaehlen) {
+    public static void open(HeftEintrag heftEintrag, Runnable onChanged, IntConsumer onAbschnitteGeaendert,
+                            IntConsumer onSeiteAuswaehlen) {
+        Stage stage = new InhaltseinheitenWindow().baue(heftEintrag, new InhaltstypRepository().findAllInhaltstypen(),
+                () -> new InhaltseinheitRepository().findByHeftEintragId(heftEintrag.getHeftEintragID()),
+                onChanged, onAbschnitteGeaendert, onSeiteAuswaehlen);
+        if (stage != null) stage.showAndWait();
+    }
 
-        txtNr = new TextField();
+    /** Baut das Fenster, ohne es anzuzeigen; null, wenn der Bestand nicht gelesen werden konnte (bereits gemeldet). */
+    Stage baue(HeftEintrag heftEintrag, java.util.List<Inhaltstyp> typen,
+               java.util.function.Supplier<java.util.List<InhaltTabellenEintrag>> lader, Runnable onChanged,
+               IntConsumer onAbschnitteGeaendert, IntConsumer onSeiteAuswaehlen) {
+
         txtNr.setEditable(false);
         txtNr.setFocusTraversable(false);
-        txtTitel = new TextField();
-        txtSeiteVon = new TextField();
-        txtSeiteBis = new TextField();
 
-        cmbTyp = new ComboBox<>();
-
-        InhaltstypRepository inhaltstypRepository = new InhaltstypRepository();
-        cmbTyp.getItems().addAll(inhaltstypRepository.findAllInhaltstypen());
+        cmbTyp.getItems().addAll(typen);
 
         cmbTyp.setEditable(false);
-
-        txtBeschreibung = new TextArea();
 
         txtNr.setOnAction(e -> txtTitel.requestFocus());
         txtTitel.setOnAction(e -> txtSeiteVon.requestFocus());
@@ -91,8 +94,8 @@ public class InhaltseinheitenWindow {
         InhaltseinheitRepository repository = new InhaltseinheitRepository();
 
         // ORD-REST-04 (ORD-085): bei Lesefehler nicht mit leerer Liste oeffnen
-        if (!ladeNeu(daten, repository, heftEintrag.getHeftEintragID())) {
-            return;
+        if (!ladeNeu(daten, lader)) {
+            return null;
         }
 
         TableColumn<InhaltTabellenEintrag, String> colNr = new TableColumn<>("Nr.");
@@ -170,14 +173,18 @@ public class InhaltseinheitenWindow {
             navigation.aktualisiere();
             if (neu == null || stelleAuswahlWiederHer.get()) return;
             if (!wechselErlaubt.getAsBoolean()) {
+                // ORD-040.2: erst nach dem laufenden Auswahlwechsel zurücknehmen; JavaFX meldet ihn sonst ein
+                // zweites Mal und die Rückfrage erschiene doppelt
                 stelleAuswahlWiederHer.set(true);
-                try {
-                    if (alt == null) table.getSelectionModel().clearSelection();
-                    else table.getSelectionModel().select(alt);
-                } finally {
-                    stelleAuswahlWiederHer.set(false);
-                    navigation.aktualisiere();
-                }
+                Platform.runLater(() -> {
+                    try {
+                        if (alt == null) table.getSelectionModel().clearSelection();
+                        else table.getSelectionModel().select(alt);
+                    } finally {
+                        stelleAuswahlWiederHer.set(false);
+                        navigation.aktualisiere();
+                    }
+                });
                 return;
             }
 
@@ -204,7 +211,16 @@ public class InhaltseinheitenWindow {
             }
         });
 
-        VBox leftBox = new VBox(8, lblListe, table);
+        // ORD-040.2: Zugang zur Abschnittserfassung, nur für eine gespeicherte Inhaltseinheit
+        Button btnAbschnitte = new Button("Abschnitte bearbeiten");
+        Dialogbausteine.aktion(btnAbschnitte, Symbole.Linie.LIST, false);
+        btnAbschnitte.disableProperty().bind(javafx.beans.binding.Bindings.createBooleanBinding(
+                () -> !hatIdentitaet(table.getSelectionModel().getSelectedItem()),
+                table.getSelectionModel().selectedItemProperty()));
+        btnAbschnitte.setOnAction(e -> AbschnitteWindow.open(stage, heftEintrag,
+                table.getSelectionModel().getSelectedItem(), onAbschnitteGeaendert, onSeiteAuswaehlen));
+
+        VBox leftBox = new VBox(8, lblListe, table, Dialogbausteine.aktionsleiste(btnAbschnitte));
         leftBox.setPadding(new Insets(10));
         VBox.setVgrow(table, Priority.ALWAYS);
 
@@ -354,7 +370,7 @@ public class InhaltseinheitenWindow {
 
             if (aktuellBearbeitet == null) {
                 // ORD-REST-03: neu laden, damit auch der neue Eintrag seine Datenbank-ID traegt
-                if (!ladeNeu(daten, repository, heftEintrag.getHeftEintragID())) {
+                if (!ladeNeu(daten, lader)) {
                     // ORD-REST-04: gespeichert, aber Liste nicht lesbar - nicht mit veralteter Liste weiterarbeiten
                     stage.close();
                     return;
@@ -495,7 +511,7 @@ public class InhaltseinheitenWindow {
 
         stage.setScene(scene);
         Fensterregeln.platziereStartfenster(stage, 1100, 700, 760, 500);
-        stage.showAndWait();
+        return stage;
     }
 
     /** ORD-REST-03: Anzeige- und Bearbeitungsreihenfolge nach laufender Nummer, bei Gleichstand nach ID. */
@@ -523,9 +539,9 @@ public class InhaltseinheitenWindow {
     }
 
     /** ORD-REST-04 (ORD-085): false bei Lesefehler; die Liste ist dann leer und der Fehler wurde gemeldet. */
-    private static boolean ladeNeu(ObservableList<InhaltTabellenEintrag> daten, InhaltseinheitRepository repository,
-                                   int heftEintragId) {
-        RuntimeException fehler = ersetze(daten, () -> repository.findByHeftEintragId(heftEintragId));
+    private static boolean ladeNeu(ObservableList<InhaltTabellenEintrag> daten,
+                                   java.util.function.Supplier<java.util.List<InhaltTabellenEintrag>> lader) {
+        RuntimeException fehler = ersetze(daten, lader);
         if (fehler == null) {
             return true;
         }
@@ -577,13 +593,17 @@ public class InhaltseinheitenWindow {
     }
 
     static Seitenbereich eingabebereich(String von, String bis, Seitenbereich eltern) {
+        return eingabebereich(von, bis, eltern, "des Hefteintrags");
+    }
+
+    static Seitenbereich eingabebereich(String von, String bis, Seitenbereich eltern, String bezug) {
         var bereich = new Seitenbereich(seitenzahl(von, "Seite von"),
                 bis.isEmpty() ? null : seitenzahl(bis, "Seite bis"));
         if (bereich.ende() < bereich.von()) {
             throw new IllegalArgumentException("Seite bis darf nicht kleiner als Seite von sein.");
         }
         if (!eltern.enthaelt(bereich)) {
-            throw new IllegalArgumentException("Die Seiten müssen innerhalb des Hefteintrags liegen ("
+            throw new IllegalArgumentException("Die Seiten müssen innerhalb " + bezug + " liegen ("
                     + eltern.von() + " bis " + eltern.ende() + ").");
         }
         return bereich;

@@ -42,6 +42,11 @@ public class InhaltTabellenEintrag {
         return nr == null || nr.isBlank() ? "–" : nr;
     }
 
+    /** ORD-040.2: hierarchische Anzeige eines Abschnitts, z. B. „3.2“; nur berechnet, nie gespeichert. */
+    public String getNrAnzeige(InhaltTabellenEintrag eltern) {
+        return eltern == null ? getNrAnzeige() : eltern.getNrAnzeige() + "." + getNrAnzeige();
+    }
+
     /** ORD-REST-03b: Nummer als Zahl; null bei fehlender Nummer (SQL NULL), nie stillschweigend 0. */
     public Integer getLfdNrWert() {
         return nr == null || !nr.matches("\\d+") ? null : Integer.valueOf(nr);

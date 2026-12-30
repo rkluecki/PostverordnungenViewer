@@ -8,7 +8,7 @@ import java.util.Objects;
 
 /** Auswahl im JavaFX-Thread. IDs bleiben auch beim Austausch geladener Objekte stabil. */
 final class QuellenAuswahl {
-    enum Ebene { GEBIET, BAND, HEFT, HEFTEINTRAG, INHALT, SEITE }
+    enum Ebene { GEBIET, BAND, HEFT, HEFTEINTRAG, INHALT, ABSCHNITT, SEITE }
     enum Ursprung { KOPF, EXPLORER, DOKUMENT, SUCHE }
 
     enum Ansicht {
@@ -75,7 +75,7 @@ final class QuellenAuswahl {
         return eindeutigerSeitentreffer(liste, seite, von, bis);
     }
 
-    private static final List<Ebene> FACHEBENEN = List.of(Ebene.HEFT, Ebene.HEFTEINTRAG, Ebene.INHALT);
+    private static final List<Ebene> FACHEBENEN = List.of(Ebene.HEFT, Ebene.HEFTEINTRAG, Ebene.INHALT, Ebene.ABSCHNITT);
     /** Ebenen, die der Nutzer ausdrücklich gewählt hat (Explorer, Suche), im Unterschied zu Dokumentmarkierungen. */
     private final java.util.EnumSet<Ebene> ausdruecklich = java.util.EnumSet.noneOf(Ebene.class);
     private Ursprung seitenausloeser;
@@ -89,6 +89,7 @@ final class QuellenAuswahl {
             case HEFT, SEITE -> band() == null;
             case HEFTEINTRAG -> heft() == null;
             case INHALT -> heftEintrag() == null;
+            case ABSCHNITT -> inhalt() == null;
         }) return false;
         if (Objects.equals(werte.get(ebene), wert)) return false;
 
@@ -157,6 +158,7 @@ final class QuellenAuswahl {
     Integer heft() { return (Integer) werte.get(Ebene.HEFT); }
     Integer heftEintrag() { return (Integer) werte.get(Ebene.HEFTEINTRAG); }
     Integer inhalt() { return (Integer) werte.get(Ebene.INHALT); }
+    Integer abschnitt() { return (Integer) werte.get(Ebene.ABSCHNITT); }
     Integer seite() { return (Integer) werte.get(Ebene.SEITE); }
     Ursprung ursprung() { return ursprung; }
     Ursprung seitenausloeser() { return seitenausloeser; }

@@ -106,6 +106,104 @@ class AbschnittSqlServerTest {
         }
     }
 
+    // ------------------------------------------------------------------ ORD-040.2: Oberfläche bis Datenbank
+
+    /** Produktiver Weg: Fenster „Inhaltseinheiten“ → „Abschnitte bearbeiten“ → Repository → SQL Server. */
+    @Test
+    void erfassungsfensterSpeichertUeberDenProduktivenWeg() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeFalse(java.awt.GraphicsEnvironment.isHeadless());
+        try {
+            javafx.application.Platform.startup(() -> { });
+        } catch (IllegalStateException bereitsAktiv) {
+            // Toolkit läuft bereits
+        }
+        javafx.application.Platform.setImplicitExit(false);
+        HeftEintrag eintrag = new HeftEintrag();
+        eintrag.setHeftEintragID(eintragA);
+        eintrag.setTitel("ABS-A");
+        eintrag.setSeiteVon(5);
+        eintrag.setSeiteBis(20);
+        List<Integer> gemeldet = java.util.Collections.synchronizedList(new ArrayList<>());
+        javafx.application.Platform.runLater(() -> de.kluecki.db.UI.InhaltseinheitenWindow.open(
+                eintrag, null, gemeldet::add, null));
+        var liste = fenster("Inhaltseinheiten");
+        try {
+            fx(() -> {
+                tabelle(liste).getSelectionModel().select(0);
+                javafx.application.Platform.runLater(taste(liste, "Abschnitte bearbeiten")::fire);   // modal
+                return null;
+            });
+            var s = fenster("Abschnitte bearbeiten");
+            fx(() -> {
+                erfasse(s, "Eins", "5", "6");
+                erfasse(s, "Zwei", "6", "");
+                assertEquals(List.of("Eins 1", "Zwei 2"), nummern());
+                var gelesen = repo.findAbschnitte(x).getLast();
+                assertEquals("Abschnitt", gelesen.getTyp().getBezeichnung(), "Vorbelegung aus dbo.Inhaltstyp");
+                assertNull(gelesen.getSeiteBis());
+                tabelle(s).getSelectionModel().select(1);
+                taste(s, "Nach oben").fire();
+                assertEquals(List.of("Zwei 1", "Eins 2"), nummern());
+                felder(s).get(1).setText("Zwei geändert");
+                taste(s, "Speichern").fire();
+                assertEquals(List.of("Zwei geändert 1", "Eins 2"), nummern());
+                assertEquals("1.1", felder(s).get(0).getText());
+                assertEquals(List.of(x, x, x, x), gemeldet);
+                s.hide();
+                return null;
+            });
+        } finally {
+            fx(() -> {
+                liste.hide();
+                return null;
+            });
+        }
+    }
+
+    private List<String> nummern() {
+        return repo.findAbschnitte(x).stream().map(a -> a.getTitel() + " " + a.getNr()).toList();
+    }
+
+    private static <T> T fx(Callable<T> arbeit) throws Exception {
+        var auftrag = new java.util.concurrent.FutureTask<>(arbeit);
+        javafx.application.Platform.runLater(auftrag);
+        return auftrag.get(20, TimeUnit.SECONDS);
+    }
+
+    private static javafx.stage.Stage fenster(String titel) throws Exception {
+        for (int i = 0; i < 100; i++) {
+            var gefunden = fx(() -> javafx.stage.Window.getWindows().stream()
+                    .filter(w -> w instanceof javafx.stage.Stage s && titel.equals(s.getTitle()) && s.isShowing())
+                    .map(javafx.stage.Stage.class::cast).findFirst().orElse(null));
+            if (gefunden != null) return gefunden;
+            Thread.sleep(100);
+        }
+        return fail("Fenster fehlt: " + titel);
+    }
+
+    private static javafx.scene.control.TableView<?> tabelle(javafx.stage.Stage s) {
+        return (javafx.scene.control.TableView<?>) s.getScene().getRoot().lookup(".table-view");
+    }
+
+    private static javafx.scene.control.Button taste(javafx.stage.Stage s, String text) {
+        return s.getScene().getRoot().lookupAll(".button").stream()
+                .filter(k -> k instanceof javafx.scene.control.Button b && text.equals(b.getText()))
+                .map(javafx.scene.control.Button.class::cast).findFirst().orElseThrow();
+    }
+
+    /** 0 Nummer, 1 Titel, 2 Seite von, 3 Seite bis. */
+    private static List<javafx.scene.control.TextField> felder(javafx.stage.Stage s) {
+        return s.getScene().getRoot().lookupAll(".text-field").stream().map(javafx.scene.control.TextField.class::cast)
+                .sorted(java.util.Comparator.comparingDouble(f -> f.getBoundsInParent().getMinY())).toList();
+    }
+
+    private static void erfasse(javafx.stage.Stage s, String titel, String von, String bis) {
+        felder(s).get(1).setText(titel);
+        felder(s).get(2).setText(von);
+        felder(s).get(3).setText(bis);
+        taste(s, "Speichern").fire();
+    }
+
     // ------------------------------------------------------------------ unmittelbare SQL-Zugriffe
 
     @Test

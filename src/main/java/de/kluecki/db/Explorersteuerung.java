@@ -21,8 +21,8 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * ORD-R04b.6: Auswahlverdrahtung des Quellenexplorers (Hefte, Hefteinträge, Inhaltseinheiten, Typfilter,
- * Rückwärtssynchronisierung). Das Hauptfenster liefert Datenquelle und Dokumentseite über zwei schmale
+ * ORD-R04b.6: Auswahlverdrahtung des Quellenexplorers (Hefte, Hefteinträge, Inhaltseinheiten, Abschnitte,
+ * Typfilter, Rückwärtssynchronisierung). Das Hauptfenster liefert Datenquelle und Dokumentseite über zwei schmale
  * Schnittstellen; dadurch ist dieselbe Verdrahtung ohne Datenbank und Bilddateien prüfbar.
  * Alle Methoden laufen im FX-Thread.
  */
@@ -33,6 +33,8 @@ final class Explorersteuerung implements AutoCloseable {
         List<HeftEintrag> hefteintraege(int heftId) throws Exception;
 
         List<InhaltTabellenEintrag> inhalte(int heftEintragId) throws Exception;
+
+        List<InhaltTabellenEintrag> abschnitte(int inhaltseinheitId) throws Exception;
     }
 
     /** Dokumentseite des Hauptfensters. */
@@ -65,19 +67,27 @@ final class Explorersteuerung implements AutoCloseable {
     private record Suchauswahl(int heftId, int heftEintragId) {
     }
 
+    /** ORD-040.2: Auswahl vor einem Neuladen, die über ihre ID ohne Seitensprung wiederhergestellt wird. */
+    private record Wiederwahl(Integer inhalt, boolean inhaltAusdruecklich,
+                              Integer abschnitt, boolean abschnittAusdruecklich) {
+    }
+
     private final QuellenAuswahl auswahl;
     private final BooleanProperty synchron;
     private final TableView<Heft> hefte;
     private final TableView<HeftEintrag> eintraege;
     private final TableView<InhaltTabellenEintrag> inhalte;
+    private final TableView<InhaltTabellenEintrag> abschnitte;
     private final ComboBox<String> typfilter;
     private final Quellen quellen;
     private final Dokument dokument;
     private final List<HeftEintrag> eintragsliste = new ArrayList<>();
     private final Ladecache<HeftEintrag> heftCache = new Ladecache<>();
     private final Ladecache<InhaltTabellenEintrag> inhaltCache = new Ladecache<>();
+    private final Ladecache<InhaltTabellenEintrag> abschnittCache = new Ladecache<>();
     private final Leseauftraege eintraegeLader = new Leseauftraege(Platform::runLater, "Hefteinträge");
     private final Leseauftraege inhalteLader = new Leseauftraege(Platform::runLater, "Inhaltseinheiten");
+    private final Leseauftraege abschnitteLader = new Leseauftraege(Platform::runLater, "Abschnitte");
     private Suchauswahl gesuchterTreffer;
     private Vorgang vorgang = Vorgang.NUTZER;
     /** ORD-NAV-04 (R2): Zeilenwahl über das Kontextmenü „Begrenzen“ springt nicht selbst. */
@@ -91,12 +101,13 @@ final class Explorersteuerung implements AutoCloseable {
 
     Explorersteuerung(QuellenAuswahl auswahl, BooleanProperty synchron, TableView<Heft> hefte,
                       TableView<HeftEintrag> eintraege, TableView<InhaltTabellenEintrag> inhalte,
-                      ComboBox<String> typfilter, Quellen quellen, Dokument dokument) {
+                      TableView<InhaltTabellenEintrag> abschnitte, ComboBox<String> typfilter, Quellen quellen, Dokument dokument) {
         this.auswahl = auswahl;
         this.synchron = synchron;
         this.hefte = hefte;
         this.eintraege = eintraege;
         this.inhalte = inhalte;
+        this.abschnitte = abschnitte;
         this.typfilter = typfilter;
         this.quellen = quellen;
         this.dokument = dokument;
@@ -104,6 +115,7 @@ final class Explorersteuerung implements AutoCloseable {
         Listenzustand.setze(hefte, Listenzustand.keineAuswahl("Bitte einen Band wählen."));
         Listenzustand.setze(eintraege, Listenzustand.keineAuswahl("Bitte ein Heft wählen."));
         Listenzustand.setze(inhalte, Listenzustand.keineAuswahl("Bitte einen Hefteintrag wählen."));
+        Listenzustand.setze(abschnitte, Listenzustand.keineAuswahl("Bitte eine Inhaltseinheit wählen."));
         // Wertänderung statt onAction: die Aktion feuert JavaFX nur über den Skin der ComboBox.
         filterListener = (obs, alt, neu) -> wendeTypfilterAn();
         synchronListener = (obs, alt, neu) -> {
@@ -156,25 +168,39 @@ final class Explorersteuerung implements AutoCloseable {
             var ursprung = ursprung(false);
             if (!auswahl.waehle(QuellenAuswahl.Ebene.INHALT, id, ursprung)) return;
             if (steuert(ursprung) && neu != null && neu.getSeiteVon() != null) springeZuSeite(neu.getSeiteVon());
+            ladeAbschnitte(neu, null);
+            dokument.auswahlGeaendert();
+        });
+
+        abschnitte.getSelectionModel().selectedItemProperty().addListener((obs, alt, neu) -> {
+            if (geschlossen || vorgang == Vorgang.LISTENAUSTAUSCH) return;
+            Integer id = neu == null ? null : neu.getInhaltseinheitId();
+            var ursprung = ursprung(false);
+            if (!auswahl.waehle(QuellenAuswahl.Ebene.ABSCHNITT, id, ursprung)) return;
+            if (steuert(ursprung) && neu != null && neu.getSeiteVon() != null) springeZuSeite(neu.getSeiteVon());
             dokument.auswahlGeaendert();
         });
 
         bestaetigeBeiKlick(eintraege, QuellenAuswahl.Ebene.HEFTEINTRAG);
         bestaetigeBeiKlick(inhalte, QuellenAuswahl.Ebene.INHALT);
+        bestaetigeBeiKlick(abschnitte, QuellenAuswahl.Ebene.ABSCHNITT);
         navigiereBeiDoppelklick(hefte, QuellenAuswahl.Ebene.HEFT,
                 heft -> QuellenAuswahl.Bereich.aus(heft.getSeiteVon(), heft.getSeiteBis()));
         navigiereBeiDoppelklick(eintraege, QuellenAuswahl.Ebene.HEFTEINTRAG,
                 eintrag -> QuellenAuswahl.Bereich.aus(eintrag.getSeiteVon(), eintrag.getSeiteBis()));
         navigiereBeiDoppelklick(inhalte, QuellenAuswahl.Ebene.INHALT,
                 inhalt -> QuellenAuswahl.Bereich.aus(inhalt.getSeiteVon(), inhalt.getSeiteBis()));
+        navigiereBeiDoppelklick(abschnitte, QuellenAuswahl.Ebene.ABSCHNITT, Explorersteuerung::bereichVon);
 
         // ORD-NAV-04 Schritt 8 (R2, R3, R4): Kontextmenü und Schloss in der Bezugszeile
         kontextmenue(hefte, QuellenAuswahl.Ebene.HEFT, "Auf dieses Heft begrenzen");
         kontextmenue(eintraege, QuellenAuswahl.Ebene.HEFTEINTRAG, "Auf diesen Hefteintrag begrenzen");
         kontextmenue(inhalte, QuellenAuswahl.Ebene.INHALT, "Auf diese Inhaltseinheit begrenzen");
+        kontextmenue(abschnitte, QuellenAuswahl.Ebene.ABSCHNITT, "Auf diesen Abschnitt begrenzen");
         zeigeSchloss(hefte, QuellenAuswahl.Ebene.HEFT);
         zeigeSchloss(eintraege, QuellenAuswahl.Ebene.HEFTEINTRAG);
         zeigeSchloss(inhalte, QuellenAuswahl.Ebene.INHALT);
+        zeigeSchloss(abschnitte, QuellenAuswahl.Ebene.ABSCHNITT);
     }
 
     private QuellenAuswahl.Ursprung ursprung(boolean suche) {
@@ -191,7 +217,7 @@ final class Explorersteuerung implements AutoCloseable {
         Integer id = neu == null ? null : neu.getHeftEintragID();
         if (!auswahl.waehle(QuellenAuswahl.Ebene.HEFTEINTRAG, id, ursprung)) return;
         if (steuern && neu != null) springeZuSeite(neu.getSeiteVon());
-        ladeInhalte(neu);
+        ladeInhalte(neu, null);
         dokument.auswahlGeaendert();
     }
 
@@ -239,7 +265,8 @@ final class Explorersteuerung implements AutoCloseable {
                         var bereich = seitenbereich.apply(gewaehlt);
                         if (bereich == null || bereich.von() > dokument.seitenzahl()) return;
                         if (ebene == QuellenAuswahl.Ebene.HEFT) eintraege.getSelectionModel().clearSelection();
-                        if (ebene != QuellenAuswahl.Ebene.INHALT) inhalte.getSelectionModel().clearSelection();
+                        if (ebene.ordinal() < QuellenAuswahl.Ebene.INHALT.ordinal()) inhalte.getSelectionModel().clearSelection();
+                        if (ebene != QuellenAuswahl.Ebene.ABSCHNITT) abschnitte.getSelectionModel().clearSelection();
                         springeZurAuswahl(ebene, bereich);
                         dokument.auswahlGeaendert();
                         dokument.aktiviereAnsicht();
@@ -296,7 +323,7 @@ final class Explorersteuerung implements AutoCloseable {
         eintraegeLader.verwerfe();
         eintragsliste.clear();
         eintraege.getItems().clear();
-        ladeInhalte(null);
+        ladeInhalte(null, null);
         if (heft == null) {
             gesuchterTreffer = null;
             Listenzustand.setze(eintraege, Listenzustand.keineAuswahl("Bitte ein Heft wählen."));
@@ -340,27 +367,50 @@ final class Explorersteuerung implements AutoCloseable {
         if (bezug != null && bezug.ebene() == QuellenAuswahl.Ebene.INHALT && Objects.equals(inhaltsElternteil, id)) {
             // R9/R10 (P7): Begrenzung auf eine Inhaltseinheit dieses Hefteintrags folgt dem gespeicherten Stand
             try {
-                aktualisiereInhaltsbegrenzung(inhaltCache.neuLaden(id, () -> quellen.inhalte(id)));
+                aktualisiereBegrenzung(QuellenAuswahl.Ebene.INHALT, inhaltCache.neuLaden(id, () -> quellen.inhalte(id)));
             } catch (Exception fehler) {
                 Lesefehler.melde("Inhaltseinheiten nach Speicherung", fehler);
             }
         }
         if (!Objects.equals(auswahl.heftEintrag(), id)) return;
-        ladeInhalte(heftEintrag);
+        ladeInhalte(heftEintrag, wiederwahl());
     }
 
-    private void aktualisiereInhaltsbegrenzung(List<InhaltTabellenEintrag> liste) {
+    private Wiederwahl wiederwahl() {
+        return new Wiederwahl(auswahl.inhalt(), auswahl.geschuetzt(QuellenAuswahl.Ebene.INHALT),
+                auswahl.abschnitt(), auswahl.geschuetzt(QuellenAuswahl.Ebene.ABSCHNITT));
+    }
+
+    /** ORD-040.2: Abschnitte einer Inhaltseinheit nach einer Bearbeitung neu laden; Begrenzung wie bei R9/R10. */
+    void ladeAbschnitteNeu(int inhaltseinheitId) {
+        abschnittCache.verwerfe(inhaltseinheitId);
         var bezug = begrenzung.bezug();
-        if (bezug == null || bezug.ebene() != QuellenAuswahl.Ebene.INHALT) return;
+        if (bezug != null && bezug.ebene() == QuellenAuswahl.Ebene.ABSCHNITT
+                && Objects.equals(abschnittsElternteil, inhaltseinheitId)) {
+            try {
+                aktualisiereBegrenzung(QuellenAuswahl.Ebene.ABSCHNITT,
+                        abschnittCache.neuLaden(inhaltseinheitId, () -> quellen.abschnitte(inhaltseinheitId)));
+            } catch (Exception fehler) {
+                Lesefehler.melde("Abschnitte nach Speicherung", fehler);
+            }
+        }
+        if (!Objects.equals(auswahl.inhalt(), inhaltseinheitId)) return;
+        ladeAbschnitte(inhalte.getSelectionModel().getSelectedItem(), wiederwahl());
+    }
+
+    private void aktualisiereBegrenzung(QuellenAuswahl.Ebene ebene, List<InhaltTabellenEintrag> liste) {
+        var bezug = begrenzung.bezug();
+        if (bezug == null || bezug.ebene() != ebene) return;
         InhaltTabellenEintrag inhalt = liste.stream().filter(i -> i.getInhaltseinheitId() == bezug.id())
                 .findFirst().orElse(null);
-        begrenzung.aktualisiere(QuellenAuswahl.Ebene.INHALT, bezug.id(), inhalt == null ? null : bezeichnung(inhalt),
+        begrenzung.aktualisiere(ebene, bezug.id(), inhalt == null ? null : bezeichnung(inhalt),
                 inhalt == null ? null : QuellenAuswahl.Bereich.aus(inhalt.getSeiteVon(), inhalt.getSeiteBis()));
     }
 
-    private void ladeInhalte(HeftEintrag eintrag) {
+    private void ladeInhalte(HeftEintrag eintrag, Wiederwahl vorher) {
         inhalteLader.verwerfe();
         inhalte.getItems().clear();
+        ladeAbschnitte(null, null);
         if (eintrag == null) {
             Listenzustand.setze(inhalte, Listenzustand.keineAuswahl("Bitte einen Hefteintrag wählen."));
             return;
@@ -369,24 +419,75 @@ final class Explorersteuerung implements AutoCloseable {
         int id = eintrag.getHeftEintragID();
         var vorhanden = inhaltCache.vorhanden(id);
         if (vorhanden != null) {
-            zeigeGeladeneInhalte(vorhanden);
+            zeigeGeladeneInhalte(vorhanden, vorher);
         } else {
             inhalteLader.lade(pruefe -> quellen.inhalte(id), liste -> {
                 if (!Objects.equals(auswahl.heftEintrag(), id)) return;
                 inhaltCache.merke(id, liste);
-                zeigeGeladeneInhalte(liste);
+                zeigeGeladeneInhalte(liste, vorher);
             }, fehler -> Listenzustand.setze(inhalte,
                     Listenzustand.fehler("Inhaltseinheiten konnten nicht geladen werden.",
-                            () -> ladeInhalteNeu(eintrag))));
+                            () -> ladeInhalte(eintrag, vorher))));
         }
     }
 
-    private void zeigeGeladeneInhalte(List<InhaltTabellenEintrag> liste) {
+    private void zeigeGeladeneInhalte(List<InhaltTabellenEintrag> liste, Wiederwahl vorher) {
         Listenzustand.setze(inhalte, Listenzustand.leer("Keine Inhaltseinheiten vorhanden."));
-        if (Objects.equals(inhaltsElternteil, auswahl.heftEintrag())) aktualisiereInhaltsbegrenzung(liste);
+        if (Objects.equals(inhaltsElternteil, auswahl.heftEintrag())) aktualisiereBegrenzung(QuellenAuswahl.Ebene.INHALT, liste);
         inhalte.getItems().setAll(liste);
+        if (vorher != null) {
+            var zeile = waehleWieder(inhalte, QuellenAuswahl.Ebene.INHALT, vorher.inhalt(), vorher.inhaltAusdruecklich());
+            if (zeile != null) ladeAbschnitte(zeile, vorher);
+        }
         markiereDokumentseite();
         dokument.auswahlGeaendert();
+    }
+
+    private void ladeAbschnitte(InhaltTabellenEintrag inhalt, Wiederwahl vorher) {
+        abschnitteLader.verwerfe();
+        abschnitte.getItems().clear();
+        if (inhalt == null || inhalt.getInhaltseinheitId() == null) {
+            Listenzustand.setze(abschnitte, Listenzustand.keineAuswahl("Bitte eine Inhaltseinheit wählen."));
+            return;
+        }
+        Listenzustand.setze(abschnitte, Listenzustand.laedt("Abschnitte werden geladen …"));
+        int id = inhalt.getInhaltseinheitId();
+        var vorhanden = abschnittCache.vorhanden(id);
+        if (vorhanden != null) {
+            zeigeGeladeneAbschnitte(vorhanden, vorher);
+        } else {
+            abschnitteLader.lade(pruefe -> quellen.abschnitte(id), liste -> {
+                if (!Objects.equals(auswahl.inhalt(), id)) return;
+                abschnittCache.merke(id, liste);
+                zeigeGeladeneAbschnitte(liste, vorher);
+            }, fehler -> Listenzustand.setze(abschnitte,
+                    Listenzustand.fehler("Abschnitte konnten nicht geladen werden.",
+                            () -> ladeAbschnitte(inhalt, vorher))));
+        }
+    }
+
+    private void zeigeGeladeneAbschnitte(List<InhaltTabellenEintrag> liste, Wiederwahl vorher) {
+        Listenzustand.setze(abschnitte, Listenzustand.leer("Keine Abschnitte vorhanden."));
+        if (Objects.equals(abschnittsElternteil, auswahl.inhalt())) {
+            aktualisiereBegrenzung(QuellenAuswahl.Ebene.ABSCHNITT, liste);
+        }
+        abschnitte.getItems().setAll(liste);
+        if (vorher != null) {
+            waehleWieder(abschnitte, QuellenAuswahl.Ebene.ABSCHNITT, vorher.abschnitt(), vorher.abschnittAusdruecklich());
+        }
+        markiereDokumentseite();
+        dokument.auswahlGeaendert();
+    }
+
+    /** Stellt eine Auswahl nach dem Neuladen über ihre ID wieder her: kein Seitensprung, Auswahlschutz wie zuvor. */
+    private InhaltTabellenEintrag waehleWieder(TableView<InhaltTabellenEintrag> tabelle, QuellenAuswahl.Ebene ebene,
+                                               Integer id, boolean ausdruecklich) {
+        var zeile = id == null ? null : tabelle.getItems().stream()
+                .filter(z -> id.equals(z.getInhaltseinheitId())).findFirst().orElse(null);
+        if (zeile == null) return null;
+        auswahl.waehle(ebene, id, ausdruecklich ? QuellenAuswahl.Ursprung.EXPLORER : QuellenAuswahl.Ursprung.DOKUMENT);
+        tauscheAus(() -> tabelle.getSelectionModel().select(zeile));
+        return zeile;
     }
 
     /**
@@ -466,13 +567,20 @@ final class Explorersteuerung implements AutoCloseable {
             if (!eintraege.getItems().contains(eintrag)) eintrag = null;
             markiereZeile(eintraege, eintrag);
             if (eintrag == null) return;
-            markiereZeile(inhalte, QuellenAuswahl.markierungsziel(inhalte.getItems(),
-                    inhalte.getSelectionModel().getSelectedItem(),
-                    auswahl.geschuetzt(QuellenAuswahl.Ebene.INHALT), seite,
-                    InhaltTabellenEintrag::getSeiteVon, InhaltTabellenEintrag::getSeiteBis));
+            if (markiereInhaltszeile(inhalte, QuellenAuswahl.Ebene.INHALT, seite)) {
+                markiereInhaltszeile(abschnitte, QuellenAuswahl.Ebene.ABSCHNITT, seite);
+            }
         } finally {
             vorgang = Vorgang.NUTZER;
         }
+    }
+
+    private boolean markiereInhaltszeile(TableView<InhaltTabellenEintrag> tabelle, QuellenAuswahl.Ebene ebene, int seite) {
+        var ziel = QuellenAuswahl.markierungsziel(tabelle.getItems(), tabelle.getSelectionModel().getSelectedItem(),
+                auswahl.geschuetzt(ebene), seite,
+                InhaltTabellenEintrag::getSeiteVon, InhaltTabellenEintrag::getSeiteBis);
+        markiereZeile(tabelle, ziel);
+        return ziel != null;
     }
 
     private static <T> void markiereZeile(TableView<T> tabelle, T zeile) {
@@ -496,10 +604,13 @@ final class Explorersteuerung implements AutoCloseable {
 
     /** „Im Hauptfenster öffnen“: ausdrücklicher Sprung zur gewählten tiefsten Ebene. */
     void zumDokument() {
+        var abschnitt = abschnitte.getSelectionModel().getSelectedItem();
         var inhalt = inhalte.getSelectionModel().getSelectedItem();
         var eintrag = eintraege.getSelectionModel().getSelectedItem();
         var heft = hefte.getSelectionModel().getSelectedItem();
-        if (inhalt != null && inhalt.getSeiteVon() != null && inhalt.getSeiteVon() > 0) {
+        if (abschnitt != null && bereichVon(abschnitt) != null) {
+            springeZurAuswahl(QuellenAuswahl.Ebene.ABSCHNITT, bereichVon(abschnitt));
+        } else if (inhalt != null && inhalt.getSeiteVon() != null && inhalt.getSeiteVon() > 0) {
             springeZurAuswahl(QuellenAuswahl.Ebene.INHALT,
                     QuellenAuswahl.Bereich.aus(inhalt.getSeiteVon(), inhalt.getSeiteBis()));
         } else if (eintrag != null && eintrag.getSeiteVon() > 0) {
@@ -570,6 +681,7 @@ final class Explorersteuerung implements AutoCloseable {
         Heft heft = hefte.getSelectionModel().getSelectedItem();
         HeftEintrag eintrag = eintraege.getSelectionModel().getSelectedItem();
         InhaltTabellenEintrag inhalt = inhalte.getSelectionModel().getSelectedItem();
+        InhaltTabellenEintrag abschnitt = abschnitte.getSelectionModel().getSelectedItem();
         gesuchterTreffer = null;
         if (auswahl.heft() != null && (heft == null || !enthaelt(heft.getSeiteVon(), heft.getSeiteBis(), seite))) {
             waehleAb(QuellenAuswahl.Ebene.HEFT);
@@ -579,6 +691,9 @@ final class Explorersteuerung implements AutoCloseable {
         } else if (auswahl.inhalt() != null
                 && (inhalt == null || !enthaelt(inhalt.getSeiteVon(), inhalt.getSeiteBis(), seite))) {
             waehleAb(QuellenAuswahl.Ebene.INHALT);
+        } else if (auswahl.abschnitt() != null
+                && (abschnitt == null || !enthaelt(abschnitt.getSeiteVon(), abschnitt.getSeiteBis(), seite))) {
+            waehleAb(QuellenAuswahl.Ebene.ABSCHNITT);
         }
         dokument.auswahlGeaendert();
     }
@@ -592,12 +707,14 @@ final class Explorersteuerung implements AutoCloseable {
     private void waehleAb(QuellenAuswahl.Ebene ebene) {
         auswahl.waehle(ebene, null, QuellenAuswahl.Ursprung.DOKUMENT);
         tauscheAus(() -> {
-            inhalte.getSelectionModel().clearSelection();
-            if (ebene != QuellenAuswahl.Ebene.INHALT) eintraege.getSelectionModel().clearSelection();
+            abschnitte.getSelectionModel().clearSelection();
+            if (ebene != QuellenAuswahl.Ebene.ABSCHNITT) inhalte.getSelectionModel().clearSelection();
+            if (ebene.ordinal() < QuellenAuswahl.Ebene.INHALT.ordinal()) eintraege.getSelectionModel().clearSelection();
             if (ebene == QuellenAuswahl.Ebene.HEFT) hefte.getSelectionModel().clearSelection();
         });
         if (ebene == QuellenAuswahl.Ebene.HEFT) ladeHefteintraege(null);
-        else if (ebene == QuellenAuswahl.Ebene.HEFTEINTRAG) ladeInhalte(null);
+        else if (ebene == QuellenAuswahl.Ebene.HEFTEINTRAG) ladeInhalte(null, null);
+        else if (ebene == QuellenAuswahl.Ebene.INHALT) ladeAbschnitte(null, null);
     }
 
     /**
@@ -637,6 +754,11 @@ final class Explorersteuerung implements AutoCloseable {
     }
 
     private Runnable begrenzbareAuswahl() {
+        InhaltTabellenEintrag abschnitt = auswahl.abschnitt() == null ? null
+                : abschnitte.getSelectionModel().getSelectedItem();
+        if (abschnitt != null && bereichVon(abschnitt) != null) {
+            return () -> begrenzeAuf(QuellenAuswahl.Ebene.ABSCHNITT, abschnitt);
+        }
         InhaltTabellenEintrag inhalt = auswahl.inhalt() == null ? null : inhalte.getSelectionModel().getSelectedItem();
         if (inhalt != null && QuellenAuswahl.Bereich.aus(inhalt.getSeiteVon(), inhalt.getSeiteBis()) != null) {
             return () -> begrenzeAuf(QuellenAuswahl.Ebene.INHALT, inhalt);
@@ -686,7 +808,8 @@ final class Explorersteuerung implements AutoCloseable {
             default -> throw new IllegalArgumentException("Keine Explorerzeile: " + zeile);
         }
         if (bereich == null) return;
-        if (zeile instanceof InhaltTabellenEintrag) inhaltsElternteil = auswahl.heftEintrag();
+        if (ebene == QuellenAuswahl.Ebene.INHALT) inhaltsElternteil = auswahl.heftEintrag();
+        if (ebene == QuellenAuswahl.Ebene.ABSCHNITT) abschnittsElternteil = auswahl.inhalt();
         begrenzung.setze(ebene, id, text, bereich);
         int seite = dokument.aktuelleSeite();
         if (seite > 0 && !bereich.enthaelt(seite) && bereich.von() <= dokument.seitenzahl()) springeZuSeite(bereich.von());
@@ -695,6 +818,8 @@ final class Explorersteuerung implements AutoCloseable {
 
     /** Hefteintrag, zu dem eine Begrenzung auf eine Inhaltseinheit gehört (für R9/R10 beim Neuladen). */
     private Integer inhaltsElternteil;
+    /** Inhaltseinheit, zu der eine Begrenzung auf einen Abschnitt gehört. */
+    private Integer abschnittsElternteil;
 
     static String bezeichnung(Heft heft) {
         return "Heft " + heft.getHeftNummer();
@@ -707,7 +832,7 @@ final class Explorersteuerung implements AutoCloseable {
 
     static String bezeichnung(InhaltTabellenEintrag inhalt) {
         String titel = inhalt.getTitel();
-        return "Inhaltseinheit „" + (titel == null || titel.isBlank() ? "ohne Titel" : titel) + "“";
+        return (inhalt.getElternId() == null ? "Inhaltseinheit „" : "Abschnitt „") + (titel == null || titel.isBlank() ? "ohne Titel" : titel) + "“";
     }
 
     /**
@@ -719,10 +844,14 @@ final class Explorersteuerung implements AutoCloseable {
         if (seite <= 0) return null;
         String einheit = null;
         QuellenAuswahl.Bereich bereich = null;
+        InhaltTabellenEintrag abschnitt = abschnitte.getSelectionModel().getSelectedItem();
         InhaltTabellenEintrag inhalt = inhalte.getSelectionModel().getSelectedItem();
         HeftEintrag eintrag = eintraege.getSelectionModel().getSelectedItem();
         Heft heft = hefte.getSelectionModel().getSelectedItem();
-        if (auswahl.inhalt() != null && inhalt != null) {
+        if (auswahl.abschnitt() != null && abschnitt != null) {
+            einheit = bezeichnung(abschnitt);
+            bereich = bereichVon(abschnitt);
+        } else if (auswahl.inhalt() != null && inhalt != null) {
             einheit = bezeichnung(inhalt);
             bereich = QuellenAuswahl.Bereich.aus(inhalt.getSeiteVon(), inhalt.getSeiteBis());
         } else if (auswahl.heftEintrag() != null && eintrag != null) {
@@ -812,19 +941,24 @@ final class Explorersteuerung implements AutoCloseable {
         begrenzung.hebeAuf(Navigationsbegrenzung.Grund.BANDWECHSEL);   // R13
         heftCache.leere();
         inhaltCache.leere();
+        abschnittCache.leere();
         eintraegeLader.verwerfe();
         inhalteLader.verwerfe();
+        abschnitteLader.verwerfe();
         gesuchterTreffer = null;
         Listenzustand.setze(hefte, Listenzustand.keineAuswahl("Bitte einen Band wählen."));
         Listenzustand.setze(eintraege, Listenzustand.keineAuswahl("Bitte ein Heft wählen."));
         Listenzustand.setze(inhalte, Listenzustand.keineAuswahl("Bitte einen Hefteintrag wählen."));
+        Listenzustand.setze(abschnitte, Listenzustand.keineAuswahl("Bitte eine Inhaltseinheit wählen."));
         hefte.getSelectionModel().clearSelection();
         eintraege.getSelectionModel().clearSelection();
         inhalte.getSelectionModel().clearSelection();
+        abschnitte.getSelectionModel().clearSelection();
         hefte.getItems().clear();
         eintragsliste.clear();
         eintraege.getItems().clear();
         inhalte.getItems().clear();
+        abschnitte.getItems().clear();
     }
 
     /** Kontextpfad unterhalb von Gebiet und Band; nur fachlich gewählte Ebenen. */
@@ -836,6 +970,10 @@ final class Explorersteuerung implements AutoCloseable {
         if (auswahl.heftEintrag() != null && eintrag != null && eintrag.getTitel() != null) teile.add(eintrag.getTitel());
         InhaltTabellenEintrag inhalt = inhalte.getSelectionModel().getSelectedItem();
         if (auswahl.inhalt() != null && inhalt != null && inhalt.getTitel() != null) teile.add(inhalt.getTitel());
+        InhaltTabellenEintrag abschnitt = abschnitte.getSelectionModel().getSelectedItem();
+        if (auswahl.abschnitt() != null && abschnitt != null && abschnitt.getTitel() != null) {
+            teile.add(abschnitt.getTitel());
+        }
         return teile;
     }
 
@@ -846,9 +984,9 @@ final class Explorersteuerung implements AutoCloseable {
                 inhalte.getSelectionModel().getSelectedItem() != null);
     }
 
-    /** Läuft noch ein Leseauftrag für Hefteinträge oder Inhaltseinheiten? */
+    /** Läuft noch ein Leseauftrag für Hefteinträge, Inhaltseinheiten oder Abschnitte? */
     boolean laedt() {
-        return eintraegeLader.laedt() || inhalteLader.laedt();
+        return eintraegeLader.laedt() || inhalteLader.laedt() || abschnitteLader.laedt();
     }
 
     @Override
@@ -859,7 +997,9 @@ final class Explorersteuerung implements AutoCloseable {
         typfilter.valueProperty().removeListener(filterListener);
         heftCache.leere();
         inhaltCache.leere();
+        abschnittCache.leere();
         eintraegeLader.close();
         inhalteLader.close();
+        abschnitteLader.close();
     }
 }

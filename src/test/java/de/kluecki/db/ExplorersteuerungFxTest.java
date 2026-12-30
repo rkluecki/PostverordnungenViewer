@@ -40,6 +40,9 @@ class ExplorersteuerungFxTest {
     private TableView<Heft> hefte;
     private TableView<HeftEintrag> eintraege;
     private TableView<InhaltTabellenEintrag> inhalte;
+    private TableView<InhaltTabellenEintrag> abschnitte;
+    /** ORD-040.2: Abschnitte je Inhaltseinheit; fehlt der Schlüssel, ist der Bestand leer, null = Lesefehler. */
+    private final Map<Integer, List<InhaltTabellenEintrag>> abschnittsbestand = new java.util.HashMap<>();
     private ComboBox<String> typfilter;
     private Explorersteuerung steuerung;
     private int seite;
@@ -71,6 +74,8 @@ class ExplorersteuerungFxTest {
             eintraege = Quellenexplorer.tabelle(Quellenexplorer.spalte("Titel", 120, FLEXIBEL, HeftEintrag::getTitel));
             inhalte = Quellenexplorer.tabelle(
                     Quellenexplorer.spalte("Titel", 120, FLEXIBEL, InhaltTabellenEintrag::getTitel));
+            abschnitte = Quellenexplorer.tabelle(Quellenexplorer.spalte("Nr.", 58, FLEXIBEL,
+                    a -> a.getNrAnzeige(inhalte.getSelectionModel().getSelectedItem())));
             typfilter = new ComboBox<>();
             typfilter.getItems().add("Alle");
             typfilter.getSelectionModel().selectFirst();
@@ -82,7 +87,7 @@ class ExplorersteuerungFxTest {
                     11, List.of(inhalt(101, "I1", 2, 3), inhalt(102, "I2", 3, 5)),
                     12, List.of(inhalt(103, "I3", 5, 8)),
                     13, List.of());
-            steuerung = new Explorersteuerung(auswahl, synchron, hefte, eintraege, inhalte, typfilter,
+            steuerung = new Explorersteuerung(auswahl, synchron, hefte, eintraege, inhalte, abschnitte, typfilter,
                     new Explorersteuerung.Quellen() {
                         @Override
                         public List<HeftEintrag> hefteintraege(int heftId) {
@@ -96,6 +101,13 @@ class ExplorersteuerungFxTest {
                         public List<InhaltTabellenEintrag> inhalte(int heftEintragId) {
                             inhaltsabrufe.incrementAndGet();
                             return inhaltsbestand.get(heftEintragId);
+                        }
+
+                        @Override
+                        public List<InhaltTabellenEintrag> abschnitte(int inhaltseinheitId) {
+                            var liste = abschnittsbestand.getOrDefault(inhaltseinheitId, List.of());
+                            if (liste == null) throw new IllegalStateException("Testlesefehler");
+                            return liste;
                         }
                     }, new Explorersteuerung.Dokument() {
                         @Override
@@ -125,7 +137,7 @@ class ExplorersteuerungFxTest {
                         }
                     });
             // wie im Hauptfenster: Controls in einer Szene mit Skins
-            var wurzel = explorerInhalt = new javafx.scene.layout.HBox(hefte, eintraege, inhalte, typfilter);
+            var wurzel = explorerInhalt = new javafx.scene.layout.HBox(hefte, eintraege, inhalte, abschnitte, typfilter);
             new javafx.scene.Scene(wurzel, 900, 400);
             wurzel.applyCss();
             wurzel.layout();
@@ -814,6 +826,221 @@ class ExplorersteuerungFxTest {
             dokument.fireEvent(esc.copyFor(dokument, dokument));
             assertEquals(1, aufrufe[0], "Fokus im Textfeld: Esc gehört dem Feld");
             fenster.hide();
+        });
+    }
+
+    // ------------------------------------------------------------ ORD-040.2: Abschnittsebene
+
+    private static InhaltTabellenEintrag abschnitt(int id, String nr, String titel, int von, Integer bis) {
+        var a = new InhaltTabellenEintrag(nr, titel, bis == null ? "" + von : von + "-" + bis, null, null, null, null, von, bis);
+        a.setInhaltseinheitId(id);
+        a.setElternId(102);
+        return a;
+    }
+
+    /** I2 (3–5) mit A1 (3), A2 (4–5); I1 ohne Abschnitte. Danach ist I2 gewählt. */
+    private void waehleI2MitAbschnitten() throws Throwable {
+        abschnittsbestand.put(102, List.of(abschnitt(201, "1", "A1", 3, null), abschnitt(202, "2", "A2", 4, 5)));
+        waehleHeftUndWarte();
+        aufFx(() -> waehle(eintraege, 11));
+        warteBis(() -> !steuerung.laedt());
+        aufFx(() -> waehle(inhalte, 102));
+        warteBis(() -> !steuerung.laedt());
+    }
+
+    private static String platzhalter(TableView<?> tabelle) {
+        return ((javafx.scene.layout.VBox) tabelle.getPlaceholder()).getChildren().stream()
+                .filter(javafx.scene.control.Label.class::isInstance)
+                .map(k -> ((javafx.scene.control.Label) k).getText()).findFirst().orElseThrow();
+    }
+
+    @Test
+    void abschnitteFolgenDerInhaltseinheitUndZustaendeBleibenUnterscheidbar() throws Throwable {
+        aufFx(() -> assertEquals("Bitte eine Inhaltseinheit wählen.", platzhalter(abschnitte)));
+        waehleI2MitAbschnitten();
+        aufFx(() -> {
+            assertEquals(List.of("1.1", "1.2"), abschnitte.getItems().stream()
+                    .map(a -> abschnitte.getColumns().getFirst().getCellData(a)).toList());
+            assertNull(auswahl.abschnitt(), "Laden wählt nichts aus");
+            waehle(inhalte, 101);
+        });
+        warteBis(() -> !steuerung.laedt());
+        aufFx(() -> {
+            assertTrue(abschnitte.getItems().isEmpty());
+            assertEquals("Keine Abschnitte vorhanden.", platzhalter(abschnitte));
+            abschnittsbestand.put(102, null);
+            steuerung.ladeAbschnitteNeu(102);          // nicht gewählt: nur der Zwischenspeicher entfällt
+            waehle(inhalte, 102);
+            assertEquals("Abschnitte werden geladen …", platzhalter(abschnitte));
+        });
+        warteBis(() -> !steuerung.laedt());
+        aufFx(() -> {
+            assertEquals("Abschnitte konnten nicht geladen werden.", platzhalter(abschnitte));
+            abschnittsbestand.put(102, List.of(abschnitt(201, "1", "A1", 3, null)));
+            ((javafx.scene.layout.VBox) abschnitte.getPlaceholder()).getChildren().stream()
+                    .filter(javafx.scene.control.Button.class::isInstance)
+                    .forEach(k -> ((javafx.scene.control.Button) k).fire());
+        });
+        warteBis(() -> !steuerung.laedt());
+        aufFx(() -> {
+            assertEquals(1, abschnitte.getItems().size(), "Erneut laden");
+            waehle(eintraege, 12);
+            assertTrue(abschnitte.getItems().isEmpty());
+            assertEquals("Bitte eine Inhaltseinheit wählen.", platzhalter(abschnitte));
+        });
+    }
+
+    @Test
+    void abschnittswahlSpringtMarkiertUndErscheintImKontext() throws Throwable {
+        waehleI2MitAbschnitten();
+        aufFx(() -> {
+            waehle(abschnitte, 202);
+            assertEquals(4, seite);
+            assertEquals(List.of("Heft 1", "Verordnung A", "I2", "A2"), steuerung.kontextteile());
+            assertFalse(steuerung.begrenzung().aktiv(), "eine Auswahl setzt keine Begrenzung");
+            blaettern(5);
+            assertEquals(202, auswahl.abschnitt());
+            blaettern(3);
+            assertEquals(201, auswahl.abschnitt(), "Rückmarkierung folgt der Seite");
+            assertEquals(102, auswahl.inhalt());
+            assertFalse(auswahl.geschuetzt(ABSCHNITT));
+            pruefeDoppelklick(abschnitte, 3, 3, 0);
+            synchron.set(false);
+            waehle(abschnitte, 202);
+            assertEquals(3, seite, "ohne Synchronisierung kein Sprung durch Auswahl");
+            assertEquals("Seite 3 liegt außerhalb von Abschnitt „A2“ (S. 4–5)", steuerung.ausserhalbHinweis());
+            pruefeDoppelklick(abschnitte, 18, 4, 1);
+            pruefeDoppelklick(inhalte, 18, 3, 1);
+            assertNull(auswahl.abschnitt(), "Doppelklick auf die Inhaltseinheit führt zu ihrer Ebene zurück");
+            assertEquals(2, abschnitte.getItems().size());
+        });
+    }
+
+    private void pruefeDoppelklick(TableView<?> tabelle, int start, int ziel, int wechsel) {
+        blaettern(start);
+        int vorher = seitenspruenge;
+        klicke(zeileFuerAuswahl(tabelle), 2);
+        assertEquals(ziel, seite);
+        assertEquals(wechsel, seitenspruenge - vorher);
+        assertFalse(steuerung.begrenzung().aktiv());
+    }
+
+    @Test
+    void begrenzungAufAbschnittIstAusdruecklichUndFolgtDemGespeichertenStand() throws Throwable {
+        beobachteBegrenzung();
+        waehleI2MitAbschnitten();
+        aufFx(() -> {
+            waehle(abschnitte, 202);
+            assertFalse(steuerung.begrenzung().aktiv());
+            assertTrue(steuerung.schalteBegrenzung(), "Strg+B: tiefste gewählte Ebene");
+            assertEquals("Abschnitt „A2“ · Seiten 4–5", steuerung.begrenzung().bezug().text());
+            assertTrue(steuerung.begrenzung().betrifft(ABSCHNITT, 202));
+            abschnitte.applyCss();
+            abschnitte.layout();
+            assertEquals(1, schloesser(abschnitte));
+            assertEquals("Auf diesen Abschnitt begrenzen", abschnitte.getContextMenu().getItems().getFirst().getText());
+
+            abschnittsbestand.put(102, List.of(abschnitt(202, "1", "A2 neu", 5, null), abschnitt(201, "2", "A1", 3, null)));
+            steuerung.ladeAbschnitteNeu(102);
+        });
+        warteBis(() -> !steuerung.laedt());
+        aufFx(() -> {
+            assertEquals("Abschnitt „A2 neu“ · Seite 5", steuerung.begrenzung().bezug().text());
+            assertEquals("Begrenzung an geänderten Bereich angepasst (S. 5).",
+                    begrenzungsmeldungen.getLast().statusmeldung());
+            assertEquals(202, auswahl.abschnitt(), "Auswahl bleibt über die ID");
+            assertEquals("A2 neu", abschnitte.getSelectionModel().getSelectedItem().getTitel());
+            assertEquals(4, seite, "Neuladen springt nicht");
+            assertTrue(auswahl.geschuetzt(ABSCHNITT));
+
+            abschnittsbestand.put(102, List.of(abschnitt(201, "2", "A1", 3, null)));
+            steuerung.ladeAbschnitteNeu(102);
+        });
+        warteBis(() -> !steuerung.laedt());
+        aufFx(() -> {
+            assertFalse(steuerung.begrenzung().aktiv(), "R10: Bezug entfallen");
+            assertNotNull(begrenzungsmeldungen.getLast().statusmeldung());
+            assertNull(auswahl.abschnitt());
+        });
+    }
+
+    @Test
+    void sprungNachAussenHebtDieAbschnittsbegrenzungAufUndKuerztDieAuswahl() throws Throwable {
+        waehleI2MitAbschnitten();
+        aufFx(() -> {
+            waehle(abschnitte, 202);
+            assertTrue(steuerung.begrenzeAufAuswahl());
+            steuerung.behalteAuswahlFuer(3);
+            assertNull(auswahl.abschnitt(), "K6: A2 enthält Seite 3 nicht");
+            assertEquals(102, auswahl.inhalt());
+            assertEquals(2, abschnitte.getItems().size(), "die Liste der Inhaltseinheit bleibt");
+            assertTrue(steuerung.begrenzung().aktiv(), "die Auswahl entscheidet nicht über die Begrenzung");
+            waehle(abschnitte, 201);
+            assertFalse(steuerung.begrenzung().aktiv(), "R6: Ziel außerhalb");
+            steuerung.leere();
+            assertTrue(abschnitte.getItems().isEmpty());
+            assertNull(steuerung.begrenzung().bezug());
+        });
+    }
+
+    @Test
+    void neuladenDerInhaltseinheitenErhaeltInhaltUndAbschnittOhneSprung() throws Throwable {
+        waehleI2MitAbschnitten();
+        aufFx(() -> {
+            waehle(abschnitte, 202);
+            int vorher = seitenspruenge;
+            steuerung.ladeInhalteNeu(eintraege.getSelectionModel().getSelectedItem());
+            assertEquals(vorher, seitenspruenge);
+        });
+        warteBis(() -> !steuerung.laedt());
+        aufFx(() -> {
+            assertEquals(102, auswahl.inhalt());
+            assertEquals(102, inhalte.getSelectionModel().getSelectedItem().getInhaltseinheitId());
+            assertEquals(202, auswahl.abschnitt());
+            assertEquals(202, abschnitte.getSelectionModel().getSelectedItem().getInhaltseinheitId());
+            assertTrue(auswahl.geschuetzt(ABSCHNITT));
+            assertEquals(4, seite);
+        });
+    }
+
+    /** Bildnachweis: nur mit -Dordinata.040.nachweis=&lt;Ordner&gt;. */
+    @Test
+    void bildnachweisDerAbschnittsspalte() throws Throwable {
+        String ablage = System.getProperty("ordinata.040.nachweis");
+        org.junit.jupiter.api.Assumptions.assumeTrue(ablage != null);
+        waehleI2MitAbschnitten();
+        aufFx(() -> {
+            for (var t : List.of(inhalte, abschnitte)) {
+                boolean stufe2 = t == abschnitte;
+                t.getColumns().get(0).setText(stufe2 ? "Nr." : "Titel");
+                if (stufe2) t.getColumns().add(Quellenexplorer.spalte("Titel", 180, FLEXIBEL, InhaltTabellenEintrag::getTitel));
+                t.getColumns().add(Quellenexplorer.spalte("Seiten", 70, Quellenexplorer.Spaltenrolle.KOMPAKT,
+                        InhaltTabellenEintrag::getSeite));
+            }
+            waehle(abschnitte, 202);
+            assertTrue(steuerung.schalteBegrenzung());
+            explorerInhalt.getChildren().clear();
+            var bearbeiten = new javafx.scene.control.Button("Bearbeiten");
+            var abschnitteBearbeiten = new javafx.scene.control.Button("Bearbeiten");
+            for (var b : List.of(bearbeiten, abschnitteBearbeiten)) {
+                de.kluecki.db.UI.gestaltung.Symbole.beschrifte(b, de.kluecki.db.UI.gestaltung.Symbole.Linie.PENCIL, "Bearbeiten");
+            }
+            var explorer = new Quellenexplorer(hefte, eintraege, inhalte, abschnitte, typfilter, bearbeiten,
+                    abschnitteBearbeiten, () -> {});
+            var buehne = new javafx.stage.Stage();
+            var szene = new javafx.scene.Scene(explorer, 1280, 330);
+            de.kluecki.db.UI.gestaltung.Gestaltung.anwenden(szene);
+            buehne.setScene(szene);
+            buehne.show();
+            explorer.applyCss();
+            explorer.layout();
+            try {
+                javax.imageio.ImageIO.write(javafx.embed.swing.SwingFXUtils.fromFXImage(explorer.snapshot(null, null), null),
+                        "png", java.nio.file.Path.of(ablage, "04_Explorer_Abschnitte_begrenzt.png").toFile());
+            } catch (java.io.IOException fehler) {
+                throw new AssertionError(fehler);
+            }
+            buehne.hide();
         });
     }
 

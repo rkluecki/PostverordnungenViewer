@@ -12,7 +12,6 @@ import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Control;
-import javafx.scene.control.Label;
 import javafx.scene.control.TableCell;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
@@ -30,17 +29,12 @@ final class Quellenexplorer extends VBox {
     enum Spaltenrolle { FLEXIBEL, KOMPAKT }
 
     Quellenexplorer(TableView<Heft> hefte, TableView<HeftEintrag> eintraege,
-                    TableView<InhaltTabellenEintrag> inhalte, ComboBox<String> filter,
-                    Button bearbeiten, Runnable schliessen, Node... kopfaktionen) {
+                    TableView<InhaltTabellenEintrag> inhalte, TableView<InhaltTabellenEintrag> abschnitte,
+                    ComboBox<String> filter, Button inhalteBearbeiten, Button abschnitteBearbeiten, Runnable schliessen, Node... kopfaktionen) {
         getStyleClass().add("ord-quellenexplorer");
         setMinHeight(0);
         Button ausblenden = Symbole.taste(Symbole.Linie.X, "Quellenexplorer schließen");
         ausblenden.setOnAction(e -> schliessen.run());
-        Label geplant = new Label("Geplant");
-        geplant.getStyleClass().add(Stilklassen.GEPLANT_ETIKETT);
-        Bereich abschnitte = new Bereich("Abschnitte", new VBox(geplant));
-        abschnitte.getStyleClass().add(Stilklassen.GEPLANT);
-        abschnitte.setDisable(true);
 
         GridPane spalten = new GridPane();
         spalten.setHgap(8);
@@ -50,7 +44,8 @@ final class Quellenexplorer extends VBox {
             spalten.getColumnConstraints().add(breite);
         }
         spalten.addRow(0, spalte("Hefte", hefte, null),
-                spalte("Hefteinträge", eintraege, filter), spalte("Inhaltseinheiten", inhalte, bearbeiten), abschnitte);
+                spalte("Hefteinträge", eintraege, filter), spalte("Inhaltseinheiten", inhalte, inhalteBearbeiten),
+                spalte("Abschnitte", abschnitte, abschnitteBearbeiten));
         for (var spalte : spalten.getChildren()) GridPane.setVgrow(spalte, Priority.ALWAYS);
         Bereich explorer = new Bereich("Quellenexplorer", spalten);
         explorer.getStyleClass().add("ord-explorer-kopf");

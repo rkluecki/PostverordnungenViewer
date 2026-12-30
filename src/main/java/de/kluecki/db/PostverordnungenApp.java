@@ -29,6 +29,7 @@
 package de.kluecki.db;
 
 import de.kluecki.AppResourcePaths;
+import de.kluecki.db.UI.AbschnitteWindow;
 import de.kluecki.db.UI.DocumentViewerWindow;
 import de.kluecki.db.UI.HilfeDialog;
 import de.kluecki.db.UI.HilfeEditorDialog;
@@ -196,6 +197,8 @@ public class PostverordnungenApp extends Application {
     private TableView<HeftEintrag> tblHeftEintraege; // neue Zielstruktur
 
     private TableView<InhaltTabellenEintrag> lstInhalteDetail;
+    private TableView<InhaltTabellenEintrag> tblAbschnitte;
+    private Button btnAbschnitte;
 
     // Repository Zugriff (Datenbank)
     private HeftEintragRepository heftEintragRepository; // neue Struktur
@@ -364,6 +367,15 @@ public class PostverordnungenApp extends Application {
                 Quellenexplorer.spalte("Seiten", 70, Quellenexplorer.Spaltenrolle.KOMPAKT,
                         InhaltTabellenEintrag::getSeite));
 
+        // ORD-040.2: Abschnitte der gewählten Inhaltseinheit; Nummer „3.2“ nur berechnet
+        tblAbschnitte = Quellenexplorer.tabelle(
+                Quellenexplorer.spalte("Nr.", 66, Quellenexplorer.Spaltenrolle.KOMPAKT,
+                        abschnitt -> abschnitt.getNrAnzeige(lstInhalteDetail.getSelectionModel().getSelectedItem())),
+                Quellenexplorer.spalte("Titel", 180, Quellenexplorer.Spaltenrolle.FLEXIBEL,
+                        InhaltTabellenEintrag::getTitel),
+                Quellenexplorer.spalte("Seiten", 70, Quellenexplorer.Spaltenrolle.KOMPAKT,
+                        InhaltTabellenEintrag::getSeite));
+
 
         currentImage = new Image(getClass().getResourceAsStream("/images/Ordinata_splash.png"));
         imageScrollPane = createImageViewer();
@@ -385,7 +397,7 @@ public class PostverordnungenApp extends Application {
                     }
                 }, null);
         explorerSteuerung = new Explorersteuerung(quellenAuswahl, explorerSynchron, heftListView, tblHeftEintraege,
-                lstInhalteDetail, cmbTypFilter, new Explorersteuerung.Quellen() {
+                lstInhalteDetail, tblAbschnitte, cmbTypFilter, new Explorersteuerung.Quellen() {
                     @Override
                     public List<HeftEintrag> hefteintraege(int heftId) {
                         return heftEintragRepository.findByHeft(heftId);
@@ -394,6 +406,11 @@ public class PostverordnungenApp extends Application {
                     @Override
                     public List<InhaltTabellenEintrag> inhalte(int heftEintragId) throws Exception {
                         return new InhaltseinheitRepository().findByHeftEintragId(heftEintragId);
+                    }
+
+                    @Override
+                    public List<InhaltTabellenEintrag> abschnitte(int inhaltseinheitId) {
+                        return new InhaltseinheitRepository().findAbschnitte(inhaltseinheitId);
                     }
                 }, new Explorersteuerung.Dokument() {
                     @Override
@@ -2135,7 +2152,20 @@ public class PostverordnungenApp extends Application {
             InhaltseinheitenWindow.open(heftEintrag, () -> {
                 explorerSteuerung.ladeInhalteNeu(heftEintrag);
                 updateOutputButtons();
-            }, seite -> springe(seite - 1, Navigationsbegrenzung.Sprungart.SPRUNG_VON_AUSSEN));   // W6: K6, R6
+            }, explorerSteuerung::ladeAbschnitteNeu,
+                    seite -> springe(seite - 1, Navigationsbegrenzung.Sprungart.SPRUNG_VON_AUSSEN));   // W6: K6, R6
+        });
+
+        btnAbschnitte = new Button("Bearbeiten");
+        Symbole.beschrifte(btnAbschnitte, Linie.PENCIL, "Abschnitte der Inhaltseinheit bearbeiten");
+        btnAbschnitte.setDisable(true);
+        btnAbschnitte.setOnAction(e -> {
+            HeftEintrag heftEintrag = tblHeftEintraege.getSelectionModel().getSelectedItem();
+            InhaltTabellenEintrag inhalt = lstInhalteDetail.getSelectionModel().getSelectedItem();
+            if (heftEintrag == null || inhalt == null) return;
+            AbschnitteWindow.open(btnAbschnitte.getScene().getWindow(), heftEintrag, inhalt,
+                    explorerSteuerung::ladeAbschnitteNeu,
+                    seite -> springe(seite - 1, Navigationsbegrenzung.Sprungart.SPRUNG_VON_AUSSEN));
         });
 
         heftListView.setFixedCellSize(28);
@@ -2145,8 +2175,8 @@ public class PostverordnungenApp extends Application {
         Symbole.beschrifte(zumDokument, Linie.BOOK_OPEN, zumDokument.getText());
         zumDokument.setMinWidth(Region.USE_PREF_SIZE);
         zumDokument.setOnAction(e -> explorerSteuerung.zumDokument());
-        return new Quellenexplorer(heftListView, tblHeftEintraege, lstInhalteDetail,
-                cmbTypFilter, btnInhaltseinheiten, schliessen, synchronisieren, zumDokument);
+        return new Quellenexplorer(heftListView, tblHeftEintraege, lstInhalteDetail, tblAbschnitte,
+                cmbTypFilter, btnInhaltseinheiten, btnAbschnitte, schliessen, synchronisieren, zumDokument);
     }
 
 
@@ -2603,7 +2633,7 @@ public class PostverordnungenApp extends Application {
         btnBegrenzen.setDisable(true);
         // Ein deaktiviertes Bedienelement zeigt keinen Tooltip; deshalb liegt er auf der Hülle (AK6).
         StackPane begrenzenHuelle = new StackPane(btnBegrenzen);
-        begrenzenTipp.setText("Zuerst Heft, Hefteintrag oder Inhaltseinheit wählen");
+        begrenzenTipp.setText("Zuerst Heft, Hefteintrag, Inhaltseinheit oder Abschnitt wählen");
         Tooltip.install(begrenzenHuelle, begrenzenTipp);
         begrenzenHuelle.visibleProperty().bind(btnBegrenzen.visibleProperty());
         begrenzenHuelle.managedProperty().bind(btnBegrenzen.managedProperty());
@@ -2752,7 +2782,7 @@ public class PostverordnungenApp extends Application {
         boolean kann = explorerSteuerung != null && explorerSteuerung.kannBegrenzen();
         btnBegrenzen.setDisable(!kann);
         begrenzenTipp.setText(kann ? "Navigation auf die gewählte Zeile begrenzen (Strg+B)"
-                : "Zuerst Heft, Hefteintrag oder Inhaltseinheit wählen");
+                : "Zuerst Heft, Hefteintrag, Inhaltseinheit oder Abschnitt wählen");
         if (aktiv) {
             begrenzungstext.setText(bezug.text());
             begrenzungsleiste.setAccessibleText("Begrenzt auf: " + bezug.text());
@@ -3395,6 +3425,7 @@ public class PostverordnungenApp extends Application {
         btnHeftEintragAendern.setDisable(!heftEintragSelected
                 || istGesperrt(Schreibeinstieg.HEFTEINTRAG_AENDERN));
         btnInhaltseinheiten.setDisable(!heftEintragSelected);
+        btnAbschnitte.setDisable(!inhaltSelected);
 
         boolean heftSelected = ausgaben.heft();
 

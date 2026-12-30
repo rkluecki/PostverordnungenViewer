@@ -69,7 +69,8 @@ class ArbeitsplatzFxTest {
             Dokumentansichten ansicht = new Dokumentansichten(dokument, ocr);
 
             var explorer = new Quellenexplorer(new TableView<Heft>(), new TableView<HeftEintrag>(),
-                    new TableView<InhaltTabellenEintrag>(), new ComboBox<>(), new Button("Bearbeiten"),
+                    new TableView<InhaltTabellenEintrag>(), new TableView<InhaltTabellenEintrag>(), new ComboBox<>(),
+                    new Button("Bearbeiten"), new Button("Bearbeiten"),
                     () -> {});
             try (var steuerung = new ExplorerFenster(new javafx.stage.Stage(), ansicht, explorer)) {
                 var mitte = steuerung.dock();
@@ -105,7 +106,8 @@ class ArbeitsplatzFxTest {
                 wurzel.layout();
                 assertEquals(List.of(ansicht, explorer), mitte.getItems());
                 assertTrue(dokument.getHeight() < volleHoehe, "Der Explorer erhält einen Teil der Höhe");
-                assertTrue(explorer.lookup(".ord-geplant").isDisabled());
+                assertNull(explorer.lookup(".ord-geplant"), "ORD-040.2: die Spalte Abschnitte ist aktiv");
+                assertEquals(4, explorer.lookupAll(".table-view").size());
                 mitte.setDividerPositions(0.55);
                 wurzel.layout();
                 double position = mitte.getDividerPositions()[0];
