@@ -64,7 +64,14 @@ final class Explorersteuerung implements AutoCloseable {
      */
     private enum Vorgang { NUTZER, DOKUMENTMARKIERUNG, LISTENAUSTAUSCH }
 
-    private record Suchauswahl(int heftId, int heftEintragId) {
+    /**
+     * ORD-SUCHE.02: Ziel eines Suchtreffers über stabile IDs. Bei Inhaltseinheit und Abschnitt werden die Ebenen
+     * nacheinander geladen und gewählt; gesprungen wird erst am Ziel.
+     */
+    private record Suchauswahl(int heftId, int heftEintragId, Integer inhaltId, Integer abschnittId, Runnable fehlt) {
+        boolean tiefer() {
+            return inhaltId != null;
+        }
     }
 
     /** ORD-040.2: Auswahl vor einem Neuladen, die über ihre ID ohne Seitensprung wiederhergestellt wird. */
@@ -165,7 +172,7 @@ final class Explorersteuerung implements AutoCloseable {
         inhalte.getSelectionModel().selectedItemProperty().addListener((obs, alt, neu) -> {
             if (geschlossen || vorgang == Vorgang.LISTENAUSTAUSCH) return;
             Integer id = neu == null ? null : neu.getInhaltseinheitId();
-            var ursprung = ursprung(false);
+            var ursprung = ursprung(gesuchterTreffer != null && id != null && id.equals(gesuchterTreffer.inhaltId()));
             if (!auswahl.waehle(QuellenAuswahl.Ebene.INHALT, id, ursprung)) return;
             if (steuert(ursprung) && neu != null && neu.getSeiteVon() != null) springeZuSeite(neu.getSeiteVon());
             ladeAbschnitte(neu, null);
@@ -175,7 +182,7 @@ final class Explorersteuerung implements AutoCloseable {
         abschnitte.getSelectionModel().selectedItemProperty().addListener((obs, alt, neu) -> {
             if (geschlossen || vorgang == Vorgang.LISTENAUSTAUSCH) return;
             Integer id = neu == null ? null : neu.getInhaltseinheitId();
-            var ursprung = ursprung(false);
+            var ursprung = ursprung(gesuchterTreffer != null && id != null && id.equals(gesuchterTreffer.abschnittId()));
             if (!auswahl.waehle(QuellenAuswahl.Ebene.ABSCHNITT, id, ursprung)) return;
             if (steuert(ursprung) && neu != null && neu.getSeiteVon() != null) springeZuSeite(neu.getSeiteVon());
             dokument.auswahlGeaendert();
@@ -209,7 +216,7 @@ final class Explorersteuerung implements AutoCloseable {
     }
 
     private boolean steuert(QuellenAuswahl.Ursprung ursprung) {
-        return !sprungUnterdrueckt
+        return !sprungUnterdrueckt && (gesuchterTreffer == null || !gesuchterTreffer.tiefer())
                 && QuellenAuswahl.steuertDokument(vorgang == Vorgang.NUTZER, synchron.get(), ursprung);
     }
 
@@ -425,9 +432,11 @@ final class Explorersteuerung implements AutoCloseable {
                 if (!Objects.equals(auswahl.heftEintrag(), id)) return;
                 inhaltCache.merke(id, liste);
                 zeigeGeladeneInhalte(liste, vorher);
-            }, fehler -> Listenzustand.setze(inhalte,
-                    Listenzustand.fehler("Inhaltseinheiten konnten nicht geladen werden.",
-                            () -> ladeInhalte(eintrag, vorher))));
+            }, fehler -> {
+                Listenzustand.setze(inhalte, Listenzustand.fehler("Inhaltseinheiten konnten nicht geladen werden.",
+                        () -> ladeInhalte(eintrag, vorher)));
+                if (gesuchterTreffer != null) beendeTreffersuche(eintrag.getSeiteVon(), true);
+            });
         }
     }
 
@@ -439,6 +448,7 @@ final class Explorersteuerung implements AutoCloseable {
             var zeile = waehleWieder(inhalte, QuellenAuswahl.Ebene.INHALT, vorher.inhalt(), vorher.inhaltAusdruecklich());
             if (zeile != null) ladeAbschnitte(zeile, vorher);
         }
+        if (gesuchterTreffer != null && gesuchterTreffer.tiefer()) waehleGesuchtenInhalt();
         markiereDokumentseite();
         dokument.auswahlGeaendert();
     }
@@ -460,9 +470,11 @@ final class Explorersteuerung implements AutoCloseable {
                 if (!Objects.equals(auswahl.inhalt(), id)) return;
                 abschnittCache.merke(id, liste);
                 zeigeGeladeneAbschnitte(liste, vorher);
-            }, fehler -> Listenzustand.setze(abschnitte,
-                    Listenzustand.fehler("Abschnitte konnten nicht geladen werden.",
-                            () -> ladeAbschnitte(inhalt, vorher))));
+            }, fehler -> {
+                Listenzustand.setze(abschnitte, Listenzustand.fehler("Abschnitte konnten nicht geladen werden.",
+                        () -> ladeAbschnitte(inhalt, vorher)));
+                if (gesuchterTreffer != null) beendeTreffersuche(inhalt.getSeiteVon(), true);
+            });
         }
     }
 
@@ -475,6 +487,7 @@ final class Explorersteuerung implements AutoCloseable {
         if (vorher != null) {
             waehleWieder(abschnitte, QuellenAuswahl.Ebene.ABSCHNITT, vorher.abschnitt(), vorher.abschnittAusdruecklich());
         }
+        if (gesuchterTreffer != null && gesuchterTreffer.abschnittId() != null) waehleGesuchtenAbschnitt();
         markiereDokumentseite();
         dokument.auswahlGeaendert();
     }
@@ -631,7 +644,17 @@ final class Explorersteuerung implements AutoCloseable {
 
     /** Suchtreffer: Heft wählen und den Hefteintrag nach dem Laden auswählen. */
     void waehleSuchtreffer(int heftId, int heftEintragId) {
-        gesuchterTreffer = new Suchauswahl(heftId, heftEintragId);
+        waehleSuchtreffer(heftId, heftEintragId, null, null, () -> { });
+    }
+
+    /**
+     * ORD-SUCHE.02: Suchtreffer auf Hefteintrag, Inhaltseinheit oder Abschnitt. Setzt nie eine Begrenzung.
+     *
+     * @param fehlt wird gerufen, wenn das Ziel nicht mehr vorhanden oder nicht lesbar ist; dann bleibt die
+     *              nächsthöhere gefundene Ebene gewählt
+     */
+    void waehleSuchtreffer(int heftId, int heftEintragId, Integer inhaltId, Integer abschnittId, Runnable fehlt) {
+        gesuchterTreffer = new Suchauswahl(heftId, heftEintragId, inhaltId, abschnittId, fehlt);
         for (Heft heft : hefte.getItems()) {
             if (heft.getHeftID() == heftId) {
                 hefte.getSelectionModel().select(heft);
@@ -641,7 +664,8 @@ final class Explorersteuerung implements AutoCloseable {
         }
         if (!Objects.equals(auswahl.heft(), heftId)) {
             gesuchterTreffer = null;
-        } else if (!eintraegeLader.laedt()) {
+            fehlt.run();
+        } else if (gesuchterTreffer != null && !eintraegeLader.laedt()) {
             waehleGesuchtenHeftEintrag();
         }
     }
@@ -649,12 +673,22 @@ final class Explorersteuerung implements AutoCloseable {
     private void waehleGesuchtenHeftEintrag() {
         Suchauswahl treffer = gesuchterTreffer;
         if (treffer == null || !Objects.equals(auswahl.heft(), treffer.heftId())) return;
+        if (eintragsliste.stream().noneMatch(e -> e.getHeftEintragID() == treffer.heftEintragId())) {
+            var heft = hefte.getSelectionModel().getSelectedItem();
+            beendeTreffersuche(treffer.tiefer() && heft != null ? heft.getSeiteVon() : null, true);
+            return;
+        }
         try {
             typfilter.getSelectionModel().selectFirst();
             wendeTypfilterAn();
             HeftEintrag aktuell = eintraege.getSelectionModel().getSelectedItem();
             if (aktuell != null && aktuell.getHeftEintragID() == treffer.heftEintragId()) {
                 auswahl.bestaetige(QuellenAuswahl.Ebene.HEFTEINTRAG);
+                if (treffer.tiefer()) {
+                    if (!inhalteLader.laedt()) waehleGesuchtenInhalt();
+                    return;
+                }
+                inhalte.getSelectionModel().clearSelection();   // ORD-SUCHE.02a: Ziel ist der Hefteintrag selbst
                 springeZuSeite(aktuell.getSeiteVon());
                 auswahl.sperreSeitenabgleich();
                 dokument.auswahlGeaendert();
@@ -668,8 +702,58 @@ final class Explorersteuerung implements AutoCloseable {
                 }
             }
         } finally {
-            gesuchterTreffer = null;
+            if (!treffer.tiefer()) gesuchterTreffer = null;
         }
+    }
+
+    private void waehleGesuchtenInhalt() {
+        Suchauswahl treffer = gesuchterTreffer;
+        if (!Objects.equals(auswahl.heftEintrag(), treffer.heftEintragId())) return;
+        var zeile = zeileMit(inhalte, treffer.inhaltId());
+        if (zeile == null) {
+            var eintrag = eintraege.getSelectionModel().getSelectedItem();
+            beendeTreffersuche(eintrag == null ? null : eintrag.getSeiteVon(), true);
+            return;
+        }
+        inhalte.scrollTo(zeile);
+        boolean bereitsGewaehlt = Objects.equals(auswahl.inhalt(), treffer.inhaltId());
+        if (bereitsGewaehlt) auswahl.bestaetige(QuellenAuswahl.Ebene.INHALT);
+        else inhalte.getSelectionModel().select(zeile);   // lädt die Abschnitte; das Abschnittsziel folgt danach
+        if (treffer.abschnittId() == null) {
+            abschnitte.getSelectionModel().clearSelection();
+            beendeTreffersuche(zeile.getSeiteVon(), false);
+        } else if (bereitsGewaehlt && !abschnitteLader.laedt()) {
+            waehleGesuchtenAbschnitt();
+        }
+    }
+
+    private void waehleGesuchtenAbschnitt() {
+        Suchauswahl treffer = gesuchterTreffer;
+        if (!Objects.equals(auswahl.inhalt(), treffer.inhaltId())) return;
+        var zeile = zeileMit(abschnitte, treffer.abschnittId());
+        if (zeile == null) {
+            var inhalt = inhalte.getSelectionModel().getSelectedItem();
+            beendeTreffersuche(inhalt == null ? null : inhalt.getSeiteVon(), true);
+            return;
+        }
+        abschnitte.scrollTo(zeile);
+        if (Objects.equals(auswahl.abschnitt(), treffer.abschnittId())) auswahl.bestaetige(QuellenAuswahl.Ebene.ABSCHNITT);
+        else abschnitte.getSelectionModel().select(zeile);
+        beendeTreffersuche(zeile.getSeiteVon(), false);
+    }
+
+    private static InhaltTabellenEintrag zeileMit(TableView<InhaltTabellenEintrag> tabelle, Integer id) {
+        return tabelle.getItems().stream().filter(z -> id.equals(z.getInhaltseinheitId())).findFirst().orElse(null);
+    }
+
+    /** Schließt den Sprung ab: einmaliger Seitenwechsel, danach bleibt die gewählte Ebene bestehen. */
+    private void beendeTreffersuche(Integer seite, boolean fehlt) {
+        Suchauswahl treffer = gesuchterTreffer;
+        gesuchterTreffer = null;
+        if (seite != null) springeZuSeite(seite);
+        auswahl.sperreSeitenabgleich();
+        dokument.auswahlGeaendert();
+        if (fehlt) treffer.fehlt().run();
     }
 
     /**

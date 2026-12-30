@@ -1,0 +1,129 @@
+# ORD-SUCHE.02 – Prüfkriterien P1, P4, P5, P10
+# Anfrage | Schalter | OCR-Original | korrigierte Fassung | erwartet | Fundstellen im unveränderten Text
+# Schalter: G = ganzes Wort, O = ohne vermutete Trennungen. ⏎ = Zeilenwechsel, · = Leerzeichen am Rand.
+# erwartet: „-“ kein Treffer, sonst Suchgrund; Zusätze: [K] in korrigierter Fassung, [B] beide Fassungen, [?] Ausschluss vermutet
+#
+# --- L1 Worttrennung mit Strich
+Prinzbach | | Lahr und Prinz-⏎bach | | normalisiert: am Zeilenende getrennt | Prinz-⏎bach
+Prinz-bach | | Lahr und Prinz-⏎bach | | normalisiert: Zeilenumbruch | Prinz-⏎bach
+Prinzbach | G | nach Prinz-⏎bach. | | normalisiert: am Zeilenende getrennt | Prinz-⏎bach
+Prinzbach | | nach Prinz¬⏎  bach | | normalisiert: am Zeilenende getrennt | Prinz¬⏎  bach
+Prinzbach | | nach Prinz=⏎bach | | normalisiert: am Zeilenende getrennt | Prinz=⏎bach
+Prinzbach | | nach Prinz-bach | | - |
+bach | G | nach Prinz-⏎bach | | wörtlich | bach
+"Haupt- und" | | Haupt-⏎und Nebenbahn | | normalisiert: Zeilenumbruch | Haupt-⏎und
+# --- L2 Wortfolge über Zeilenumbruch und Leerraum
+"Lahr Prinzbach" | | von Lahr⏎Prinzbach | | normalisiert: Zeilenumbruch | Lahr⏎Prinzbach
+"Lahr nach" | | von Lahr⏎nach Biberach | | normalisiert: Zeilenumbruch | Lahr⏎nach
+"Lahr Prinzbach" | | von Lahr   Prinzbach | | normalisiert: abweichender Leerraum | Lahr   Prinzbach
+"Lahr Prinzbach" | | von Lahr Prinzbach | | wörtlich | Lahr Prinzbach
+"von Lahr" | | von⏎Lahr, von Lahr | | wörtlich | von⏎Lahr ; von Lahr
+"Lahr Prinzbach" | | von Lahr, Prinzbach | | - |
+"hr Prinz" | | von Lahr Prinzbach | | wörtlich | hr Prinz
+"hr Prinz" | G | von Lahr Prinzbach | | - |
+# --- L3 langes s
+Post | | Königliche Poſt | | normalisiert: langes ſ | Poſt
+Poſt | | Königliche Poſt | | wörtlich | Poſt
+Poſt | | Königliche Post | | normalisiert: langes ſ | Post
+Post | G | Königliche Poſt, Poſtamt | | normalisiert: langes ſ | Poſt
+# --- L4 Platzhalter
+Pr*bach | | nach Prinzbach | | wörtlich | Prinzbach
+Pr?nzbach | | nach Prinzbach | | wörtlich | Prinzbach
+Pr?bach | | nach Prinzbach | | - |
+Lahr*bach | | Lahr und Prinzbach | | - |
+könig* | G | der Königliche | | wörtlich | Königliche
+könig* | G | großköniglich | | - |
+*lich | G | amtlich, lichter | | wörtlich | amtlich
+*lich* | G | lichter | | wörtlich | lichter
+Post* | G | die Post | | wörtlich | Post
+Pr*bach | | nach Prinz-⏎bach | | normalisiert: am Zeilenende getrennt | Prinz-⏎bach
+"Lahr * Porto" | | Lahr ohne Porto | | wörtlich | Lahr ohne Porto
+5\* | | Fußnote 5* | | wörtlich | 5*
+5\? | | Fußnote 5a | | - |
+100% | | also 100% Zuschlag | | wörtlich | 100%
+a_b | | a_b und axb | | wörtlich | a_b
+[Lahr] | | Ort [Lahr] | | wörtlich | [Lahr]
+# --- S1 Wortteil und ganzes Wort
+bach | | Prinzbach | | wörtlich | bach
+bach | G | Prinzbach | | - |
+PRINZ | | prinzbach | | wörtlich | prinz
+# --- S8 vermutete Trennung
+Prinzbach | | Prinz⏎⏎bach | | - |
+Prinzbach | | Prinz⏎  ⏎  bach | | - |
+Prinzbach | | Prinz⏎  bach | | Trennung vermutet: kein Trennstrich im Text | Prinz⏎  bach
+"Prinz bach" | | Prinz⏎⏎bach | | normalisiert: Zeilenumbruch | Prinz⏎⏎bach
+Porto | | Por⏎to | | - |
+Lahr NICHT Prinzbach | | Lahr | Prinz⏎⏎bach | wörtlich | Lahr
+Prinzbach | | nach Prinz⏎bach | | Trennung vermutet: kein Trennstrich im Text | Prinz⏎bach
+Prinzbach | O | nach Prinz⏎bach | | - |
+Prinzbach | | nach Prinz⏎Bach | | - |
+Prinzbach | | nach Prinz bach | | - |
+Prinzbach | | Prinz⏎bach und Prinzbach | | wörtlich | Prinz⏎bach ; Prinzbach
+Prinzbach | | Prinz⏎bach und Prinz-⏎bach | | normalisiert: am Zeilenende getrennt | Prinz⏎bach ; Prinz-⏎bach
+Prinzbach | G | nach Prinz⏎bach. | | Trennung vermutet: kein Trennstrich im Text | Prinz⏎bach
+derPost | | in der⏎post | | Trennung vermutet: kein Trennstrich im Text | der⏎post
+indes | | in⏎des | | - |
+nzbach | | Prinz⏎bach | | - |
+inzbach | | Prinz⏎bach | | Trennung vermutet: kein Trennstrich im Text | inz⏎bach
+P*bach | | Prinz⏎bach | | - |
+# --- UND, ODER, NICHT, Klammern, Vorrang
+Lahr Prinzbach | | Prinzbach bei Lahr | | wörtlich | Prinzbach ; Lahr
+Lahr UND Prinzbach | | Lahr | | - |
+Lahr und Prinzbach | | Lahr, Prinzbach | | - |
+Lahr ODER Biberach Porto | | Lahr | | wörtlich | Lahr
+Lahr ODER Biberach Porto | | Biberach | | - |
+(Lahr ODER Biberach) Porto | | Lahr | | - |
+(Lahr ODER Biberach) Porto | | Porto Biberach | | wörtlich | Porto ; Biberach
+Lahr NICHT Offenburg | | Lahr | | wörtlich | Lahr
+Lahr NICHT Offenburg | | Lahr Offenburg | | - |
+Lahr NICHT Offenburg Porto | | Lahr Porto | | wörtlich | Lahr ; Porto
+Lahr NICHT (Offenburg ODER Kehl) | | Lahr Kehl | | - |
+Lahr NICHT Prinzbach | | Lahr Prinz-⏎bach | | - |
+Lahr NICHT Prinzbach | | Lahr Prinz⏎bach | | wörtlich [?] | Lahr
+Lahr NICHT Prinzbach | O | Lahr Prinz⏎bach | | wörtlich | Lahr
+Lahr NICHT Post | G | Lahr Post-⏎amt | | wörtlich | Lahr
+"UND" | G | dies und das | | wörtlich | und
+# --- NAHE
+Taxe NAHE/5 "§ 4" | | Taxe § 4 | | wörtlich | Taxe ; § 4
+Taxe NAHE/0 "§ 4" | | Taxe § 4 | | wörtlich | Taxe ; § 4
+Taxe NAHE/0 "§ 4" | | Taxe nach § 4 | | - |
+Taxe NAHE/1 "§ 4" | | Taxe nach § 4 | | wörtlich | Taxe ; § 4
+"§ 4" NAHE/0 Taxe | | Taxe § 4 | | wörtlich | Taxe ; § 4
+Taxe NAHE/0 "§ 4" | | § 4 Taxe | | wörtlich | § 4 ; Taxe
+"§ 4" NAHE/0 Taxe | | § 4 nach Taxe | | - |
+Taxe NAHE/0 "Nr. 4" | | Taxe Nr. 4 | | wörtlich | Taxe ; Nr. 4
+Taxe NAHE/0 "(4)" | | Taxe (4) | | wörtlich | Taxe ; (4)
+"№ 4" NAHE/0 Taxe | | Taxe nach № 4 | | - |
+Taxe NAHE/1 "§ 4" | | Taxe Post-⏎amt § 4 | | wörtlich | Taxe ; § 4
+"Post Post" | | Post Post Post Porto | | wörtlich | Post Post ; Post Post
+"Post Post" NAHE/0 Porto | | Post Post Post Porto | | wörtlich | Post Post ; Porto
+Porto NAHE/0 "Post Post" | | Post Post Post Porto | | wörtlich | Post Post ; Porto
+"Post Post" NAHE/0 Porto | | Post Post Post und Porto | | - |
+Lahr NAHE/2 Porto | | Lahr eins zwei Porto | | wörtlich | Lahr ; Porto
+Lahr NAHE/1 Porto | | Lahr eins zwei Porto | | - |
+Porto NAHE/2 Lahr | | Lahr eins zwei Porto | | wörtlich | Lahr ; Porto
+Lahr NAHE/0 Porto | | Lahr Porto | | wörtlich | Lahr ; Porto
+Lahr NAHE/1 Porto | | Lahr Prinz-⏎bach Porto | | wörtlich | Lahr ; Porto
+Lahr NAHE/1 Porto | | Lahr Porto a b c Lahr | | wörtlich | Lahr ; Porto
+(Lahr ODER Kehl) NAHE/1 Porto | | Lahr a b Kehl Porto | | wörtlich | Kehl ; Porto
+Lahr NAHE/2 Porto NICHT Kehl | | Lahr Porto Kehl | | - |
+Prinz NAHE/5 bach | | Prinzbach | | - |
+# --- Fassungen
+Lahr Porto | | Lahr | Porto | - |
+Lahr | | Lahr | Lahr | wörtlich [K] [B] | Lahr
+Lahr | | Lahr | Kehl | wörtlich | Lahr
+Lahr | | Kehl | Lahr | wörtlich [K] | Lahr
+Lahr | | L-⏎ahr Lahr | L-⏎ahr | normalisiert: am Zeilenende getrennt [K] [B] | L-⏎ahr
+(Lahr NICHT Kehl) ODER Porto | | Lahr Porto | Kehl | wörtlich | Porto
+(Lahr NICHT Kehl) ODER Porto | | Kehl | Lahr Porto | wörtlich [K] | Porto
+(Lahr NICHT Kehl) ODER Porto | | Lahr Porto | Baden | wörtlich | Lahr ; Porto
+(Lahr ODER Porto) UND NICHT Kehl | | Lahr Porto | Kehl | - |
+(Lahr UND Porto) ODER Kehl | | Lahr | Porto | - |
+Lahr NICHT Prinzbach | | Lahr | Prinz⏎bach | wörtlich [?] | Lahr
+Lahr NICHT Prinzbach | O | Lahr | Prinz⏎bach | wörtlich | Lahr
+Lahr NICHT Kehl | | Lahr Kehl | Lahr | - |
+Lahr NICHT Kehl | | Lahr | Lahr Kehl | - |
+# --- Schwächstes nötiges Wort bestimmt die Klasse
+Lahr Prinzbach | | Lahr Prinz-⏎bach | | normalisiert: am Zeilenende getrennt | Lahr ; Prinz-⏎bach
+Lahr Prinzbach | | Lahr Prinz⏎bach | | Trennung vermutet: kein Trennstrich im Text | Lahr ; Prinz⏎bach
+Lahr ODER Prinzbach | | Lahr Prinz⏎bach | | wörtlich | Lahr ; Prinz⏎bach

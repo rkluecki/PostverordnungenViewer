@@ -70,7 +70,8 @@ class SqlAbfrageKatalogTest {
             "SEITENMAPPING.DATEINAMEN_ZU_BAND",
             "SEITENOCR.DATEINAMEN_ZU_BAND", "SEITENOCR.NACH_ID", "OCRSUCHE.BAND", "OCRSUCHE.ALLE_GEBIETE",
             "OCRDOWNLOAD.SEITENMAPPING_ZU_BAND", "OCR.ARBEITSSTAND", "OCR.ARBEITSBEREICH",
-            "OCR.HEFTGRENZEN", "OCR.HISTORIE", "OCR.HISTORISCHE_FASSUNG");
+            "OCR.HEFTGRENZEN", "OCR.HISTORIE", "OCR.HISTORISCHE_FASSUNG",
+            "OCRSUCHE.BAENDE", "OCRSUCHE.BANDSEITEN", "HEFTEINTRAG.SUCHBESTAND", "INHALTSEINHEIT.SUCHBESTAND"); // ORD-SUCHE.02
 
     /** Nur aus einer gesperrten Schreibmethode erreichbar (synchronisiereMappingMitDateiliste). */
     private static final Set<String> NUR_AUS_SCHREIBMETHODE = Set.of("OCRPRUEFUNG.BAND_ALT", "SICHERHEIT.STABILE_SEITENIDENTITAET", "SICHERHEIT.ABSCHNITT_SCHEMA", "OCR.HISTORISCHE_FASSUNG"); // ORD-SEC-02b.1: MAX_BILDINDEX entfallen
@@ -257,6 +258,12 @@ class SqlAbfrageKatalogTest {
         so.sucheOcrTextAlleGebiete("Post", "enthält", 0, 50);
         so.sucheOcrTextImGebiet("Bayern", "Post", "enthält", 1850, 1871, 0, 50);
         so.sucheOcrTextImGebiet("Bayern", "Post Amt Brief", "enthält alle Wörter", null, null, 0, 50);
+        try (var bestand = new de.kluecki.db.repository.RechercheRepository(new de.kluecki.db.repository.OcrSuchabbruch())) {
+            bestand.baende();
+            bestand.hefteintraege();
+            bestand.inhalte();
+            bestand.seiten(2, s -> { });
+        }
         var arbeit = new de.kluecki.db.repository.OcrArbeitsstandRepository();
         arbeit.lade(7);
         treiber.antwort(LeseAbfrage.OCR_HEFTGRENZEN.sql(), java.util.Map.of("MappingIDVon", 2, "MappingIDBis", 3));

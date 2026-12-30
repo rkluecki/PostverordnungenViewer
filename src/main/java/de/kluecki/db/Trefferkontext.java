@@ -3,7 +3,8 @@ package de.kluecki.db;
 import de.kluecki.db.UI.gestaltung.Listenzustand;
 import de.kluecki.db.UI.gestaltung.Stilklassen;
 import de.kluecki.db.UI.gestaltung.Symbole;
-import de.kluecki.ocr.Trefferpositionen.Fundstelle;
+import de.kluecki.recherche.Fundstelle;
+import de.kluecki.recherche.Klasse;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
@@ -32,6 +33,7 @@ final class Trefferkontext extends VBox {
 
     private final Label pfad = new Label();
     private final Label fassung = new Label();
+    private final Label grund = new Label();
     private final Label position = new Label();
     private final Button zurueck = Symbole.taste(Symbole.Linie.CHEVRON_LEFT, "Vorherige Fundstelle");
     private final Button weiter = Symbole.taste(Symbole.Linie.CHEVRON_RIGHT, "Nächste Fundstelle");
@@ -49,6 +51,8 @@ final class Trefferkontext extends VBox {
         pfad.getStyleClass().add("ord-kontext-pfad");
         pfad.setMinWidth(0);
         fassung.getStyleClass().add(Stilklassen.HINWEIS);
+        grund.getStyleClass().add(Stilklassen.HINWEIS);
+        grund.setWrapText(true);
         position.getStyleClass().add(Stilklassen.HINWEIS);
         position.setMinWidth(Region.USE_PREF_SIZE);
         zurueck.setOnAction(e -> blaettere(-1));
@@ -81,7 +85,7 @@ final class Trefferkontext extends VBox {
         rollen.getStyleClass().add("ord-kontext-rollen");
 
         VBox.setVgrow(inhalt, Priority.ALWAYS);
-        getChildren().addAll(pfad, navigation, inhalt);
+        getChildren().addAll(pfad, grund, navigation, inhalt);
         leer("Treffer auswählen, um den Kontext zu sehen.");
     }
 
@@ -159,6 +163,7 @@ final class Trefferkontext extends VBox {
         int anzahl = fundstellen.size();
         position.setText(anzahl == 0 ? (text.getChildren().isEmpty() ? "" : "Keine Fundstelle im angezeigten Text")
                 : "Fundstelle " + (aktuell + 1) + " / " + anzahl);
+        grund.setText(anzahl == 0 ? "" : "Suchgrund: " + fundstellen.get(aktuell).suchgrund());
         zurueck.setDisable(anzahl < 2);
         weiter.setDisable(anzahl < 2);
     }
@@ -171,6 +176,9 @@ final class Trefferkontext extends VBox {
             Fundstelle stelle = fundstellen.get(i);
             Path form = new Path(text.rangeShape(stelle.start(), stelle.ende()));
             form.getStyleClass().add("ord-kontext-markierung");
+            if (stelle.klasse() == Klasse.VERMUTET) {
+                form.getStyleClass().add("ord-kontext-markierung-vermutet");
+            }
             if (i == aktuell) {
                 form.getStyleClass().add("ord-kontext-markierung-aktuell");
                 aktuellerPfad = form;
@@ -191,6 +199,10 @@ final class Trefferkontext extends VBox {
     }
 
     // ---------------------------------------------------------------- Prüfzugriffe (Tests)
+
+    String suchgrund() {
+        return grund.getText();
+    }
 
     int anzahlMarkierungen() {
         return markierungen.getChildren().size();

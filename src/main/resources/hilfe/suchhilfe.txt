@@ -1,293 +1,161 @@
 SUCH- UND RECHERCHEARBEITSPLATZ
 ============================================================
 
-Der Arbeitsplatz hat zwei Register:
+Eine Suche durchsucht alle gewählten Suchquellen und zeigt die
+Treffer in einer gemeinsamen Liste:
 
-  • Titel: sucht Hefteinträge nach Titel oder Nro.
-    Der Suchtext gilt als normaler Text; %, _ und [ sind
-    keine Platzhalter.
-  • Volltext (OCR): durchsucht die OCR-Texte der Seiten.
+  • Hefteinträge: Titel, Nummer, Datum und Beschreibung
+  • Inhaltseinheiten und Abschnitte: Titel und Beschreibung
+  • OCR-Text: Original-OCR und korrigierte OCR-Fassung
 
-Im Register „Titel“ wählen Sie zwischen „aktueller Band“,
-„gewähltes Gebiet“ und „alle Gebiete“. Bei „gewähltes Gebiet“
-wählen Sie das Gebiet selbst aus.
+Eigene Forschungsnotizen werden nur durchsucht, wenn Sie
+„Forschungsnotizen“ anhaken. Sie stammen nicht aus der Quelle.
 
 Suchergebnisse, Trefferkontext und Originalquelle stehen
 nebeneinander. Die Teiler sind frei verschiebbar, die
 Originalquelle lässt sich einklappen.
 
-Eine laufende Suche zeigt einen Ladering und lässt sich mit
-„Abbrechen“ beenden. Eine neue Suche ersetzt die laufende.
 
-
-VOLLTEXT (OCR)
+SUCHFORMEN
 ============================================================
 
-Das Register „Volltext (OCR)“ durchsucht:
-
-  • Original-OCR
-  • korrigierte OCR-Fassung
-
-Wenn eine korrigierte Fassung vorhanden ist, wird sie bevorzugt
-für Trefferanzeige, Textausschnitt und Markierung verwendet.
-
-
-SUCHBEREICHE IM REGISTER „VOLLTEXT (OCR)“
-============================================================
-
-1) aktueller Band
+1) Wort und Wortteil
 ------------------------------------------------------------
-Sucht nur im gerade geöffneten Band/Jahr.
-
-Diese Suche ist sinnvoll, wenn man gezielt im aktuell ausgewählten
-Band kontrollieren möchte.
-
-
-2) aktuelles Gebiet
-------------------------------------------------------------
-Sucht in allen Bänden/Jahren des aktuell ausgewählten Gebietes.
+Ein Suchwort findet auch Teile längerer Wörter. Groß- und
+Kleinschreibung spielt keine Rolle.
 
 Beispiel:
-  Wenn als Gebiet Baden gewählt ist, wird über die Baden-Bände
-  gesucht.
+  Post findet auch Postamt und Briefpost.
+
+Mit dem Häkchen „ganzes Wort“ werden nur vollständige Wörter
+gefunden. Dann findet Post* Wörter, die mit Post beginnen, und
+*post Wörter, die mit post enden.
 
 
-3) alle Gebiete
+2) Mehrere Wörter
 ------------------------------------------------------------
-Sucht über alle erfassten Gebiete und Bände hinweg.
+Leerzeichen bedeutet UND: Alle Wörter müssen auf derselben
+OCR-Seite oder im selben Eintrag vorkommen, in beliebiger
+Reihenfolge. Höchstens 50 Suchwörter sind erlaubt.
 
-Diese Suche ist besonders nützlich, wenn man nicht weiß, in welchem
-Gebiet oder Jahr ein Begriff vorkommt.
+Beispiel:
+  Augsburg München Grenze
 
 
-JAHRBEREICH
-============================================================
+3) Wortfolge
+------------------------------------------------------------
+Anführungszeichen suchen Wörter genau in dieser Reihenfolge,
+auch über einen Zeilenumbruch hinweg.
 
-Die Felder „Jahr von“ und „Jahr bis“ grenzen die Suche
-zeitlich ein.
+Beispiel:
+  "Lahr nach Biberach"
 
-Der Jahrbereich gilt für die Suche im „aktuellen Gebiet“
-und über „alle Gebiete“. Beim „aktuellen Band“ ist er
-abgeschaltet, weil der Band selbst den Zeitraum festlegt.
+
+4) ODER, NICHT und Klammern
+------------------------------------------------------------
+Die Wörter UND, ODER, NICHT und NAHE wirken nur in
+Großbuchstaben. In Anführungszeichen werden sie als Text gesucht.
 
 Beispiele:
+  Lahr ODER Biberach
+  Lahr NICHT Offenburg
+  (Lahr ODER Biberach) Porto
 
-  Jahr von: 1853
-  Jahr bis: 1855
-
-Die Suche berücksichtigt dann nur Bände, deren Zeitraum
-sich mit diesem Jahrbereich überschneidet. Bände ohne
-Jahresangabe fallen bei gesetztem Jahrbereich heraus.
-
-Beide Jahresangaben müssen leer oder vierstellig sein.
-
-„Jahr von“ darf nicht größer als „Jahr bis“ sein.
-
-Bleibt eines der Felder leer, wird für diese Seite des
-Zeitraums keine Grenze verwendet.
-
-Beim ersten Öffnen sind beide Felder leer. „Neue Suche“
-behält Ihre Jahresgrenzen bei. Beim Wechsel zum aktuellen
-Band sind die Felder leer und gesperrt. Kehren Sie zur
-Suche im aktuellen Gebiet oder in allen Gebieten zurück, erscheinen Ihre Eingaben
-wieder. Leeren Sie beide Felder für eine Suche ohne Zeitgrenze.
-Die Statuszeile nennt den verwendeten Jahrbereich.
+Zuerst gelten Klammern und Wortfolgen, dann NAHE, NICHT, UND und
+zuletzt ODER. Unter dem Suchfeld steht, wie Ordinata die Anfrage
+versteht.
 
 
-
-SUCHARTEN
-============================================================
-
-1) enthält
+5) Wortabstand
 ------------------------------------------------------------
-Findet den Suchbegriff irgendwo im OCR-Text.
+NAHE/5 verlangt, dass höchstens fünf Wörter zwischen beiden
+Angaben stehen. Die Reihenfolge ist beliebig. Die Zahl wählen Sie
+frei von 0 bis 100.
 
 Beispiel:
-  Suchbegriff: könig
-
-Findet z. B.:
-  könig
-  königlich
-  königlichen
-  Königreich
+  Lahr NAHE/5 Porto
 
 
-2) enthält alle Wörter
+6) Platzhalter
 ------------------------------------------------------------
-Findet OCR-Seiten, auf denen alle Suchteile vorkommen.
-Jeder Suchteil kann auch innerhalb eines längeren Wortes stehen.
-So findet „Post“ auch „Postamt“ und „Briefpost“.
+Der Stern steht für beliebig viele Zeichen innerhalb eines Worts,
+das Fragezeichen für genau ein Zeichen.
 
-In allen drei Suchbereichen sind höchstens 50 Suchteile erlaubt.
-Leerraum trennt die Suchteile. Mehrere Leerzeichen zählen wie eines.
-
-Beispiel:
-  Suchbegriff: Augsburg München
-
-Gefunden werden auch Seiten, auf denen die Wörter:
-
-  • in anderer Reihenfolge stehen
-  • weit auseinanderliegen
-  • mehrfach vorkommen
-
-Es können auch mehr als zwei Wörter eingegeben werden.
-
-Beispiel:
-  Augsburg München Nürnberg Bahnpost Grenze
-
-Alle Wörter müssen auf derselben OCR-Seite vorkommen.
-
-Sie müssen außerdem gemeinsam entweder:
-
-  • im Original-OCR oder
-  • in der korrigierten OCR-Fassung
-
-enthalten sein.
-
-Ein Wort nur im Original-OCR und ein anderes Wort nur in der
-korrigierten Fassung zählt nicht als Treffer.
-
-Nach dem Öffnen eines Treffers werden alle einzelnen
-Suchwörter im OCR-Fenster markiert.
-
-
-3) exakt
-------------------------------------------------------------
-Findet den Suchbegriff als eigenes Wort oder genaue Phrase.
-
-Beispiel:
-  Suchbegriff: königlich
-
-Findet:
-  königlich
-
-Findet nicht:
-  königlichen
+Beispiele:
+  Pr*bach findet Prinzbach.
+  k?nig findet König und Kanig.
 
 Hinweis:
-  Diese Suchart ist gut, wenn ein Begriff nicht nur als Teil
-  eines längeren Wortes gefunden werden soll.
+  Die früheren Platzhalter % und _ gelten jetzt als normaler Text.
+  Für einen Stern oder ein Fragezeichen selbst schreiben Sie \* oder \?.
 
 
-4) beginnt mit
-------------------------------------------------------------
-Findet Wörter, die mit dem Suchbegriff beginnen.
-
-Beispiel:
-  Suchbegriff: könig
-
-Findet z. B.:
-  könig
-  königlich
-  königlichen
-  Königreich
-
-Findet nicht:
-  großköniglich, wenn könig nicht am Wortanfang steht.
-
-
-5) endet mit
-------------------------------------------------------------
-Findet Wörter, die mit dem Suchbegriff enden.
-
-Beispiel:
-  Suchbegriff: lich
-
-Findet z. B.:
-  königlich
-  amtlich
-  schriftlich
-
-Findet nicht:
-  lichter, weil nach lich noch weitere Buchstaben folgen.
-
-
-6) Wildcard
-------------------------------------------------------------
-Erlaubt Platzhalter.
-
-  %   = beliebig viele Zeichen
-  _   = genau ein Zeichen
-
-Beispiele:
-
-  könig%
-  findet z. B. königlich, königlichen, Königreich
-
-  %lich
-  findet z. B. königlich, amtlich, schriftlich
-
-  k_nig%
-  findet z. B. könig..., wenn genau ein Zeichen zwischen
-  k und nig steht
-
-
-TREFFERBLÖCKE / PAGINIERUNG
+SUCHBEREICH UND JAHRBEREICH
 ============================================================
 
-Die OCR-Suche lädt Treffer blockweise.
+Wählen Sie „aktueller Band“, „Gebiet“ oder „alle Gebiete“. Bei
+„Gebiet“ wählen Sie das Gebiet selbst aus.
 
-Standardmäßig werden bis zu 1000 Treffer angezeigt.
+„Jahr von“ und „Jahr bis“ grenzen die Suche zeitlich ein. Gesucht
+wird in Bänden, deren Zeitraum sich mit dem Jahrbereich
+überschneidet. Bände ohne Jahresangabe fallen dann heraus. Ein
+leeres Feld bedeutet: keine Grenze.
 
-Gibt es weitere Treffer, wird in der Statuszeile die Schaltfläche
-„Weitere Treffer“ aktiv.
-
-Damit wird der nächste Trefferblock geladen, zum Beispiel:
-
-  Treffer 1–1000 für: könig
-  Treffer 1001–2000 für: könig
-  Treffer 2001–3000 für: könig
-
-Mit „Vorherige Treffer“ kann man wieder zum vorherigen Trefferblock zurückblättern.
-
-Wenn weniger als 1000 Treffer im aktuellen Block gefunden werden,
-gibt es keinen weiteren Trefferblock und „Weitere Treffer“
-bleibt deaktiviert.
+Beim ersten Öffnen sind beide Felder leer. „Neue Suche“ behält
+Ihre Jahresgrenzen. Beim aktuellen Band sind die Felder gesperrt;
+danach erscheinen Ihre Eingaben wieder.
 
 
-STATUSANZEIGE
+SUCHGRUND
 ============================================================
 
-Die Statuszeile unterhalb der Arbeitsbereiche zeigt an, welcher Bereich
-gerade angezeigt wird.
+Die Spalte „Suchgrund“ sagt, warum ein Treffer gefunden wurde:
 
-Beispiele:
+  • wörtlich: Der Suchtext steht so in der Quelle.
+  • normalisiert: Zeilenumbruch, Trennung mit Strich, abweichender
+    Leerraum oder langes ſ wurden berücksichtigt.
+  • Trennung vermutet: Das Wort könnte am Zeilenende ohne
+    Trennstrich geteilt sein. Bitte am Original prüfen.
 
-  Noch keine Suche gestartet.
+Vermutete Trennungen stehen hinter den sicheren Treffern. Ohne das
+Häkchen „vermutete Trennungen“ entfallen sie. Bei NICHT schließen
+sie keine Seite aus; der Suchgrund weist dann darauf hin.
 
-  Treffer 1–555 für: könig
+Jede OCR-Fassung wird für sich geprüft. Wörter aus Original und
+Korrektur werden nie zusammengezählt. NICHT schließt eine Seite
+aus, sobald das Wort in einer der beiden Fassungen steht.
 
-  Treffer 1–1000 für: könig
 
-  Treffer 1001–1800 für: könig
+FORTSCHRITT UND VOLLSTÄNDIGKEIT
+============================================================
 
-  Keine Treffer für: könig
+Treffer erscheinen schon während der Suche. Die Statuszeile nennt
+die durchsuchten Bände und Seiten. Erst nach dem Ende stehen die
+Gesamtzahl und die endgültige Reihenfolge fest.
 
-  Keine weiteren Treffer ab Treffer 1001 für: könig
+„Abbrechen“ beendet die Suche und behält die bisherigen Treffer.
+Das Ergebnis ist dann als unvollständig gekennzeichnet, ebenso
+wenn Bände nicht lesbar waren.
+
+„Einzelheiten“ nennt nicht lesbare Bände und Seiten ohne OCR-Text.
+Auf Seiten ohne OCR-Text kann die Suche nichts finden.
+
+Ab 1000 Treffern blättern Sie mit „Weitere Treffer“ und
+„Vorherige Treffer“. Dabei wird nicht neu gesucht.
 
 
 WICHTIGE HINWEISE
 ============================================================
 
-• Bei Wildcard werden % und _ bewusst als Platzhalter verwendet.
-
-• Bei den anderen Sucharten werden % und _ wie normaler Text
-  behandelt.
-
-• Die Trefferliste zeigt, ob der Treffer im Original-OCR,
-  in der korrigierten Fassung oder in beiden Fassungen gefunden wurde.
-
 • Ein Einfachklick zeigt den Trefferkontext mit allen markierten
   Fundstellen und die Originalseite in der Vorschau.
 
-• Wählen Sie einen Treffer und klicken Sie auf „Im Hauptfenster öffnen“.
-  Auch ein Doppelklick oder die Eingabetaste öffnet die Seite im
-  Hauptfenster und markiert den gefundenen Begriff im OCR-Feld.
+• Ein Doppelklick, die Eingabetaste oder „Im Hauptfenster öffnen“
+  springt zum Hefteintrag, zur Inhaltseinheit, zum Abschnitt oder
+  zur OCR-Seite.
 
-• Bei Treffern aus anderen Gebieten oder Bänden wechselt Ordinata
-  automatisch in den passenden Kontext.
+• Suche und Sprung begrenzen die Navigation nie von selbst.
 
-• Mit den Pfeilen im Trefferkontext des Recherchearbeitsplatzes
-  wechseln Sie zwischen den Fundstellen einer Seite. Nach dem
-  Öffnen stehen dafür auch die Pfeile im OCR-Bereich des
-  Hauptfensters zur Verfügung.
+• Mit den Pfeilen im Trefferkontext wechseln Sie zwischen den
+  Fundstellen. Nach dem Öffnen stehen dafür auch die Pfeile im
+  OCR-Bereich des Hauptfensters zur Verfügung.

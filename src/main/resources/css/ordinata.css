@@ -877,6 +877,19 @@
     -fx-stroke: -ord-archivgruen;
     -fx-stroke-width: 1.5;
 }
+/* ORD-SUCHE.02: vermutete Trennung bleibt auch in der Markierung erkennbar */
+.ord-kontext-markierung-vermutet {
+    -fx-stroke: -ord-warnung;
+    -fx-stroke-dash-array: 4 3;
+}
+/* zwei Textzeilen je Treffer: Fundort und Suchgrund bleiben lesbar */
+.table-view.ord-tabelle.ord-trefferliste {
+    -fx-fixed-cell-size: 44px;
+}
+.ord-suchfortschritt {
+    -fx-accent: -ord-dunkelgruen;
+    -fx-pref-height: 8px;
+}
 .ord-dialogleiste {
     -fx-alignment: center-right;
 }

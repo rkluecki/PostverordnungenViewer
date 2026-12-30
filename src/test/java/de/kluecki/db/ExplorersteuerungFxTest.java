@@ -848,6 +848,77 @@ class ExplorersteuerungFxTest {
         warteBis(() -> !steuerung.laedt());
     }
 
+    // ORD-SUCHE.02 (P7): Sprung zu allen Ebenen über IDs, genau ein Seitenwechsel, nie eine Begrenzung
+    @Test
+    void suchtrefferSpringtZuInhaltseinheitUndAbschnittOhneBegrenzung() throws Throwable {
+        abschnittsbestand.put(102, List.of(abschnitt(201, "1", "A1", 3, null), abschnitt(202, "2", "A2", 4, 5)));
+        var fehlt = new AtomicInteger();
+        for (boolean sync : new boolean[] {true, false}) {
+            aufFx(() -> {
+                synchron.set(sync);
+                seitenspruenge = 0;
+                steuerung.waehleSuchtreffer(1, 11, 102, 202, fehlt::incrementAndGet);
+            });
+            warteBis(() -> !steuerung.laedt());
+            aufFx(() -> {
+                assertEquals(11, auswahl.heftEintrag());
+                assertEquals(102, auswahl.inhalt());
+                assertEquals(202, auswahl.abschnitt());
+                assertEquals("A2", abschnitte.getSelectionModel().getSelectedItem().getTitel());
+                assertEquals(4, seite);
+                assertEquals(1, seitenspruenge, "nur der Sprung zum Ziel");
+                assertFalse(steuerung.begrenzung().aktiv());
+                seitenspruenge = 0;
+                steuerung.waehleSuchtreffer(1, 11, 102, null, fehlt::incrementAndGet);
+                assertEquals(102, auswahl.inhalt());
+                assertNull(auswahl.abschnitt(), "Ziel ist die Inhaltseinheit");
+                assertEquals(3, seite);
+                steuerung.waehleSuchtreffer(1, 12, 103, null, fehlt::incrementAndGet);
+            });
+            warteBis(() -> !steuerung.laedt());
+            aufFx(() -> {
+                assertEquals(103, auswahl.inhalt());
+                assertEquals(5, seite);
+                assertFalse(steuerung.begrenzung().aktiv());
+                blaettern(1);
+            });
+        }
+        assertEquals(0, fehlt.get());
+    }
+
+    @Test
+    void suchtrefferAufOffenenHefteintragHebtTiefereAuswahlAuf() throws Throwable {
+        waehleI2MitAbschnitten();
+        aufFx(() -> {
+            assertEquals(102, auswahl.inhalt());
+            steuerung.waehleSuchtreffer(1, 11);
+            assertEquals(11, auswahl.heftEintrag());
+            assertNull(auswahl.inhalt());
+            assertNull(auswahl.abschnitt());
+            assertNull(inhalte.getSelectionModel().getSelectedItem());
+            assertFalse(steuerung.begrenzung().aktiv());
+        });
+    }
+
+    @Test
+    void suchtrefferInnerhalbDerBegrenzungLaesstSieStehenUndFehlendesZielWirdGemeldet() throws Throwable {
+        waehleI2MitAbschnitten();
+        var fehlt = new AtomicInteger();
+        aufFx(() -> {
+            assertTrue(steuerung.begrenzeAufAuswahl());   // I2, Seiten 3–5
+            steuerung.waehleSuchtreffer(1, 11, 102, 202, fehlt::incrementAndGet);
+            assertEquals(4, seite);
+            assertTrue(steuerung.begrenzung().aktiv(), "kein Zwischensprung aus der Begrenzung hinaus");
+            steuerung.waehleSuchtreffer(1, 11, 102, 999, fehlt::incrementAndGet);
+            assertEquals(1, fehlt.get());
+            assertEquals(3, seite, "nächsthöhere Ebene");
+            steuerung.waehleSuchtreffer(1, 99, 102, null, fehlt::incrementAndGet);
+            assertEquals(2, fehlt.get());
+            steuerung.waehleSuchtreffer(77, 11, null, null, fehlt::incrementAndGet);
+            assertEquals(3, fehlt.get());
+        });
+    }
+
     private static String platzhalter(TableView<?> tabelle) {
         return ((javafx.scene.layout.VBox) tabelle.getPlaceholder()).getChildren().stream()
                 .filter(javafx.scene.control.Label.class::isInstance)

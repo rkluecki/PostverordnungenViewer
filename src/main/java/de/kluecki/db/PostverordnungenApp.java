@@ -83,7 +83,10 @@ import java.util.function.Consumer;
 import de.kluecki.ocr.OcrDownloadDialog;
 import de.kluecki.ocr.OcrFreigabeAblauf;
 import de.kluecki.ocr.OcrPruefungDialog;
-import de.kluecki.db.model.SeitenOCRSuchtreffer;
+import de.kluecki.recherche.Fundstelle;
+import de.kluecki.recherche.Suchkern;
+import de.kluecki.recherche.Suchtext;
+import de.kluecki.recherche.Treffer;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
 import de.kluecki.db.core.AppInfo;
@@ -136,8 +139,7 @@ public class PostverordnungenApp extends Application {
     private Button btnOcrTrefferWeiter;
 
     private String aktuellerOcrSuchbegriff;
-    private final List<Integer> aktuelleOcrTrefferPositionen = new ArrayList<>();
-    private final List<Integer> aktuelleOcrTrefferLaengen = new ArrayList<>();
+    private List<Fundstelle> aktuelleOcrFundstellen = List.of();
     private int aktuellerOcrTrefferIndex = -1;
 
     // Bildnavigation
@@ -455,7 +457,7 @@ public class PostverordnungenApp extends Application {
 
         scene.getAccelerators().put(
                 new KeyCodeCombination(KeyCode.F, KeyCombination.CONTROL_DOWN),
-                () -> recherche.zeige(Recherchearbeitsplatz.Register.VOLLTEXT)
+                () -> recherche.zeige(Recherchearbeitsplatz.Einstieg.VOLLTEXT)
         );
         // ORD-NAV-04 Schritt 9 (R2, R3, R12): Strg+B begrenzt bzw. hebt auf, auch im eigenständigen Explorer
         scene.getAccelerators().put(STRG_B, this::schalteBegrenzung);
@@ -578,11 +580,11 @@ public class PostverordnungenApp extends Application {
 
         // ORD-R05.2 (E1): Such- und Recherchearbeitsplatz ersetzt Titel- und OCR-Suchdialog.
         MenuItem mnuHeftEintraegeSuchen = new MenuItem("Titel suchen …");
-        mnuHeftEintraegeSuchen.setOnAction(e -> recherche.zeige(Recherchearbeitsplatz.Register.TITEL));
+        mnuHeftEintraegeSuchen.setOnAction(e -> recherche.zeige(Recherchearbeitsplatz.Einstieg.EINTRAEGE));
         menuSuche.getItems().add(mnuHeftEintraegeSuchen);
 
         MenuItem mnuOcrTextSuchen = new MenuItem("Volltext (OCR) suchen …");
-        mnuOcrTextSuchen.setOnAction(e -> recherche.zeige(Recherchearbeitsplatz.Register.VOLLTEXT));
+        mnuOcrTextSuchen.setOnAction(e -> recherche.zeige(Recherchearbeitsplatz.Einstieg.VOLLTEXT));
         mnuOcrTextSuchen.setAccelerator(new KeyCodeCombination(KeyCode.F, KeyCombination.CONTROL_DOWN));
 
         menuSuche.getItems().add(mnuOcrTextSuchen);
@@ -778,48 +780,29 @@ public class PostverordnungenApp extends Application {
             }
 
             @Override
-            public String bandAnzeige() {
-                return aktuellesGebiet == null || aktuellesBand == null ? null : aktuellesGebiet + " – " + aktuellesBand;
-            }
-
-            @Override
-            public Integer jahr() {
-                return aktuellerBandNavigationEintrag == null ? null : aktuellerBandNavigationEintrag.getJahr();
-            }
-
-            @Override
             public List<String> gebiete() {
                 return loadGebiete();
             }
 
             @Override
-            public void oeffneTitel(HeftEintrag eintrag) {
-                waehleKontextUndTrefferAus(eintrag);
-            }
-
-            @Override
-            public void oeffneVolltext(SeitenOCRSuchtreffer treffer, int fundstelle) {
-                springeZuOcrSuchtreffer(treffer, fundstelle);
+            public void oeffne(Treffer treffer, Suchkern kern, int fundstelle) {
+                if (treffer.seite() != null) {
+                    springeZuOcrSuchtreffer(treffer, kern, fundstelle);
+                } else {
+                    waehleKontextUndTrefferAus(treffer);
+                }
             }
         };
     }
 
-    private void springeZuOcrSuchtreffer(SeitenOCRSuchtreffer treffer, int fundstelle) {
-
-        if (treffer == null) {
-            return;
-        }
-
-        String dateiname = treffer.getDateiname();
-
+    private void springeZuOcrSuchtreffer(Treffer treffer, Suchkern kern, int fundstelle) {
+        String dateiname = treffer.seite().dateiname();
         if (dateiname == null || dateiname.isBlank()) {
             showAlert("OCR-Suche", "Der Suchtreffer enthält keinen Dateinamen.");
             return;
         }
-
-        if (!springeZurBildseite(treffer.getGebiet(), treffer.getBandID(), dateiname)) return;
-        zeigeOcrSuchfundstelle(treffer, fundstelle);
-        zeigeStatusKurz("OCR-Treffer geöffnet: " + dateiname + " / logische Seite " + treffer.getLogischeSeite());
+        if (!springeZurBildseite(treffer.band().gebiet(), treffer.band().id(), dateiname)) return;
+        zeigeOcrSuchfundstelle(treffer, kern, fundstelle);
     }
 
     private boolean springeZurBildseite(String zielGebiet, int bandId, String dateiname) {
@@ -864,17 +847,18 @@ public class PostverordnungenApp extends Application {
         return true;
     }
 
-    private void zeigeOcrSuchfundstelle(SeitenOCRSuchtreffer treffer, int fundstelle) {
-        if ("Original-OCR".equals(treffer.getTrefferArt()) && aktuelleSeitenOCR != null) {
-            zeigeOcrSeite(treffer.getDateiname(), aktuelleSeitenOCR, null, true);
+    private void zeigeOcrSuchfundstelle(Treffer treffer, Suchkern kern, int fundstelle) {
+        if (aktuelleSeitenOCR != null) {
+            zeigeOcrSeite(treffer.seite().dateiname(), aktuelleSeitenOCR, null,
+                    treffer.herkunft() == Treffer.Herkunft.OCR_ORIGINAL);
         }
-        markiereSuchbegriffImOcrText(treffer.getSuchbegriff(), treffer.getSuchart(), fundstelle);
+        markiereSuchbegriffImOcrText(treffer, kern, fundstelle);
     }
 
-    private void markiereSuchbegriffImOcrText(String suchbegriff, String suchart, int fundstelle) {
+    private void markiereSuchbegriffImOcrText(Treffer treffer, Suchkern kern, int fundstelle) {
+        String suchbegriff = kern.anfrage().eingabe();
 
-        aktuelleOcrTrefferPositionen.clear();
-        aktuelleOcrTrefferLaengen.clear();
+        aktuelleOcrFundstellen = List.of();
         aktuellerOcrTrefferIndex = -1;
         aktuellerOcrSuchbegriff = suchbegriff;
 
@@ -886,27 +870,14 @@ public class PostverordnungenApp extends Application {
             btnOcrTrefferWeiter.setDisable(true);
         }
 
-        if (txtOcrText == null || txtOcrText.getText() == null) {
+        if (txtOcrText == null || aktuelleSeitenOCR == null) {
             return;
         }
 
-        if (suchbegriff == null || suchbegriff.isBlank()) {
-            return;
-        }
+        aktuelleOcrFundstellen = treffer.ocrFundstellen(kern, aktuelleSeitenOCR.getOcrText(),
+                aktuelleSeitenOCR.getOcrTextKorrigiert());
 
-        String text = txtOcrText.getText();
-
-        if (text.isBlank()) {
-            return;
-        }
-
-        // ORD-R05.2: gemeinsame Fundstellenermittlung mit dem Recherchearbeitsplatz
-        for (var position : de.kluecki.ocr.Trefferpositionen.ermittle(text, suchbegriff, suchart)) {
-            aktuelleOcrTrefferPositionen.add(position.start());
-            aktuelleOcrTrefferLaengen.add(position.laenge());
-        }
-
-        if (aktuelleOcrTrefferPositionen.isEmpty()) {
+        if (aktuelleOcrFundstellen.isEmpty()) {
             String meldung = "Suchbegriff wurde im angezeigten OCR-Text nicht gefunden: " + suchbegriff;
 
             if (lblOcrTrefferInfo != null) {
@@ -917,7 +888,7 @@ public class PostverordnungenApp extends Application {
             return;
         }
 
-        aktuellerOcrTrefferIndex = Math.clamp(fundstelle, 0, aktuelleOcrTrefferPositionen.size() - 1);
+        aktuellerOcrTrefferIndex = Math.clamp(fundstelle, 0, aktuelleOcrFundstellen.size() - 1);
         markiereAktuellenOcrTreffer();
     }
 
@@ -927,40 +898,27 @@ public class PostverordnungenApp extends Application {
             return;
         }
 
-        if (aktuelleOcrTrefferPositionen.isEmpty()) {
-            return;
-        }
-
         if (aktuellerOcrTrefferIndex < 0
-                || aktuellerOcrTrefferIndex >= aktuelleOcrTrefferPositionen.size()) {
+                || aktuellerOcrTrefferIndex >= aktuelleOcrFundstellen.size()) {
             return;
         }
 
-        int position = aktuelleOcrTrefferPositionen.get(aktuellerOcrTrefferIndex);
-
-        int laenge = aktuellerOcrSuchbegriff.length();
-
-        if (aktuellerOcrTrefferIndex >= 0
-                && aktuellerOcrTrefferIndex < aktuelleOcrTrefferLaengen.size()) {
-            laenge = aktuelleOcrTrefferLaengen.get(aktuellerOcrTrefferIndex);
-        }
-
-        int ende = position + laenge;
+        Fundstelle stelle = aktuelleOcrFundstellen.get(aktuellerOcrTrefferIndex);
         txtOcrText.requestFocus();
-        txtOcrText.selectRange(position, ende);
+        txtOcrText.selectRange(stelle.start(), stelle.ende());
 
         aktualisiereOcrTrefferAnzeige();
     }
 
     private void markiereNaechstenOcrTreffer() {
 
-        if (aktuelleOcrTrefferPositionen.isEmpty()) {
+        if (aktuelleOcrFundstellen.isEmpty()) {
             return;
         }
 
         aktuellerOcrTrefferIndex++;
 
-        if (aktuellerOcrTrefferIndex >= aktuelleOcrTrefferPositionen.size()) {
+        if (aktuellerOcrTrefferIndex >= aktuelleOcrFundstellen.size()) {
             aktuellerOcrTrefferIndex = 0;
         }
 
@@ -969,14 +927,14 @@ public class PostverordnungenApp extends Application {
 
     private void markiereVorherigenOcrTreffer() {
 
-        if (aktuelleOcrTrefferPositionen.isEmpty()) {
+        if (aktuelleOcrFundstellen.isEmpty()) {
             return;
         }
 
         aktuellerOcrTrefferIndex--;
 
         if (aktuellerOcrTrefferIndex < 0) {
-            aktuellerOcrTrefferIndex = aktuelleOcrTrefferPositionen.size() - 1;
+            aktuellerOcrTrefferIndex = aktuelleOcrFundstellen.size() - 1;
         }
 
         markiereAktuellenOcrTreffer();
@@ -984,7 +942,7 @@ public class PostverordnungenApp extends Application {
 
     private void aktualisiereOcrTrefferAnzeige() {
 
-        int anzahl = aktuelleOcrTrefferPositionen.size();
+        int anzahl = aktuelleOcrFundstellen.size();
 
         boolean mehrereTreffer = anzahl > 1;
 
@@ -996,21 +954,8 @@ public class PostverordnungenApp extends Application {
             btnOcrTrefferWeiter.setDisable(!mehrereTreffer);
         }
 
-        String meldung;
-
-        if (anzahl == 1) {
-            meldung = "Suchbegriff markiert: "
-                    + aktuellerOcrSuchbegriff
-                    + " / 1 Treffer auf dieser Seite";
-        } else {
-            meldung = "Suchbegriff markiert: "
-                    + aktuellerOcrSuchbegriff
-                    + " / Treffer "
-                    + (aktuellerOcrTrefferIndex + 1)
-                    + " von "
-                    + anzahl
-                    + " auf dieser Seite";
-        }
+        String meldung = aktuelleOcrFundstellen.get(aktuellerOcrTrefferIndex).suchgrund()
+                + " · Treffer " + (aktuellerOcrTrefferIndex + 1) + " von " + anzahl + " · " + aktuellerOcrSuchbegriff;
 
         if (lblOcrTrefferInfo != null) {
             lblOcrTrefferInfo.setText(meldung);
@@ -2275,13 +2220,9 @@ public class PostverordnungenApp extends Application {
 
 
 
-    private void waehleKontextUndTrefferAus(HeftEintrag heftEintrag) {
-        if (heftEintrag == null) {
-            return;
-        }
-
-        String zielGebiet = heftEintrag.getGebietAnzeige();
-        int zielBandId = heftEintrag.getBandID();
+    private void waehleKontextUndTrefferAus(Treffer treffer) {
+        String zielGebiet = treffer.band().gebiet();
+        int zielBandId = treffer.band().id();
 
         if (zielGebiet != null && !zielGebiet.isBlank()) {
             waehleGebietSynchron(zielGebiet);
@@ -2304,7 +2245,11 @@ public class PostverordnungenApp extends Application {
             }
         }
 
-        explorerSteuerung.waehleSuchtreffer(heftEintrag.getHeftID(), heftEintrag.getHeftEintragID());
+        var ziel = treffer.eintrag();
+        String gesucht = treffer.herkunft().text() + " „" + java.util.Objects.requireNonNullElse(ziel.titel(), "") + "“";
+        zeigeStatusKurz("Treffer geöffnet: " + gesucht);
+        explorerSteuerung.waehleSuchtreffer(ziel.heftId(), ziel.heftEintragId(), ziel.inhaltId(), ziel.abschnittId(),
+                () -> zeigeStatusKurz(gesucht + " wurde nicht gefunden oder ist nicht lesbar; die nächsthöhere Ebene ist geöffnet."));
     }
 
 
@@ -3595,8 +3540,7 @@ public class PostverordnungenApp extends Application {
             lblOcrTrefferInfo.setText("");
         }
 
-        aktuelleOcrTrefferPositionen.clear();
-        aktuelleOcrTrefferLaengen.clear();
+        aktuelleOcrFundstellen = List.of();
         aktuellerOcrTrefferIndex = -1;
         aktuellerOcrSuchbegriff = null;
 
@@ -3684,7 +3628,8 @@ public class PostverordnungenApp extends Application {
 
         aktuelleSeitenOCR = ocr;
 
-        if (ocr == null || ocr.getOcrText() == null || ocr.getOcrText().isBlank()) {
+        if (ocr == null || (Suchkern.leer(ocr.getOcrText())
+                && (originalAnzeigen || Suchkern.leer(ocr.getOcrTextKorrigiert())))) {
             txtOcrText.setPromptText("Für diese Seite ist noch kein OCR-Text vorhanden.");
 
             if (lblOcrInfo != null) {
@@ -3702,7 +3647,7 @@ public class PostverordnungenApp extends Application {
                 ? ocr.getOcrTextKorrigiert()
                 : ocr.getOcrText();
 
-        txtOcrText.setText(text);
+        txtOcrText.setText(Suchtext.einheitlicheZeilenenden(text));
 
         if (lblOcrInfo != null) {
 

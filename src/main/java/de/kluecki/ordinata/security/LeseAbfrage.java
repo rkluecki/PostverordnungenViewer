@@ -698,6 +698,48 @@ public enum LeseAbfrage {
             FETCH NEXT ? ROWS ONLY
             """),
 
+    /** RechercheRepository#baende (ORD-SUCHE.02): Baende in Suchreihenfolge */
+    OCRSUCHE_BAENDE("OCRSUCHE.BAENDE", List.of(), """
+            SELECT q.QuelleID AS BandID, q.Land, q.Jahr, q.JahrVon, q.JahrBis, q.Titel AS BandTitel
+            FROM dbo.Quelle q
+            WHERE q.EbeneTyp = 'BAND'
+            ORDER BY q.Land, q.Jahr, q.JahrVon, q.QuelleID
+            """),
+
+    /** RechercheRepository#seiten (ORD-SUCHE.02): alle Seiten eines Bands ohne Vorfilter; ohne OCR-Text mit NULL */
+    OCRSUCHE_BANDSEITEN("OCRSUCHE.BANDSEITEN", List.of(GANZZAHL), """
+            SELECT s.SeitenOCRID, m.BildIndex, m.Dateiname, m.LogischeSeite, s.OCRText, s.OCRTextKorrigiert
+            FROM dbo.SeitenMapping m
+            LEFT JOIN dbo.SeitenOCR s ON s.MappingID = m.MappingID
+            WHERE m.BandID = ?
+            ORDER BY m.BildIndex, m.MappingID
+            """),
+
+    /** RechercheRepository#hefteintraege (ORD-SUCHE.02) */
+    HEFTEINTRAG_SUCHBESTAND("HEFTEINTRAG.SUCHBESTAND", List.of(), """
+            SELECT he.HeftEintragID, he.HeftID, h.HeftNummer, he.Nro, he.Titel, he.Datum, he.SeiteVon, he.SeiteBis,
+                   he.Bemerkung, he.Forschungsnotiz,
+                   h.BandID, q.Land, q.Jahr, q.JahrVon, q.JahrBis, q.Titel AS BandTitel
+            FROM dbo.HeftEintrag he
+            INNER JOIN dbo.Heft h ON h.HeftID = he.HeftID
+            INNER JOIN dbo.Quelle q ON q.QuelleID = h.BandID
+            ORDER BY q.Land, q.Jahr, h.BandID, he.SeiteVon, he.HeftEintragID
+            """),
+
+    /** RechercheRepository#inhalte (ORD-SUCHE.02): Inhaltseinheiten und Abschnitte */
+    INHALTSEINHEIT_SUCHBESTAND("INHALTSEINHEIT.SUCHBESTAND", List.of(), """
+            SELECT ie.InhaltseinheitID, ie.ParentInhaltseinheitID, ie.LfdNr, ie.Ueberschrift, ie.Bemerkung,
+                   ie.SeiteVon, ie.SeiteBis, p.Ueberschrift AS ElternUeberschrift,
+                   he.HeftEintragID, he.HeftID, h.HeftNummer, he.Titel,
+                   h.BandID, q.Land, q.Jahr, q.JahrVon, q.JahrBis, q.Titel AS BandTitel
+            FROM dbo.Inhaltseinheit ie
+            INNER JOIN dbo.HeftEintrag he ON he.HeftEintragID = ie.HeftEintragID
+            INNER JOIN dbo.Heft h ON h.HeftID = he.HeftID
+            INNER JOIN dbo.Quelle q ON q.QuelleID = h.BandID
+            LEFT JOIN dbo.Inhaltseinheit p ON p.InhaltseinheitID = ie.ParentInhaltseinheitID
+            ORDER BY q.Land, q.Jahr, h.BandID, ie.SeiteVon, ie.InhaltseinheitID
+            """),
+
     /** OcrDownloadService#ladeSeitenMappings */
     OCRDOWNLOAD_SEITENMAPPING_ZU_BAND("OCRDOWNLOAD.SEITENMAPPING_ZU_BAND", List.of(GANZZAHL), """
                 SELECT

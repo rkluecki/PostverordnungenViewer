@@ -425,11 +425,11 @@ class R083bHilfeFxTest {
                     .replaceAll("\\s+", " ").strip();
             assertEquals(soll, ist, "alle Inhalte in unveränderter Reihenfolge");
             assertFalse(ist.contains("====") || ist.contains("----"));
-            assertEquals(8, inhalt.lookupAll(".ord-suchhilfe-abschnitt").size());
-            assertEquals(9, inhalt.lookupAll(".ord-suchhilfe-karte").size(), "3 Suchbereiche, 6 Sucharten");
-            assertEquals(7, inhalt.lookupAll(".ord-hilfe-hinweis-wichtig").size());
+            assertEquals(6, inhalt.lookupAll(".ord-suchhilfe-abschnitt").size());
+            assertEquals(6, inhalt.lookupAll(".ord-suchhilfe-karte").size(), "6 Suchformen");
+            assertEquals(4, inhalt.lookupAll(".ord-hilfe-hinweis-wichtig").size());
             assertEquals(1, inhalt.lookupAll(".ord-hilfe-hinweis-info").size());
-            assertTrue(inhalt.lookupAll(".ord-suchhilfe-beispiel").size() >= 10, "Beispiele " + inhalt.lookupAll(".ord-suchhilfe-beispiel").size());
+            assertTrue(inhalt.lookupAll(".ord-suchhilfe-beispiel").size() >= 6, "Beispiele " + inhalt.lookupAll(".ord-suchhilfe-beispiel").size());
             assertTrue(inhalt.lookupAll(".ord-suchhilfe-punkt").size() >= 6, "Punkte " + inhalt.lookupAll(".ord-suchhilfe-punkt").size());
             assertTrue(inhalt.lookupAll(".label").stream().map(Label.class::cast)
                     .filter(l -> !l.getStyleClass().contains("ord-hilfe-schrittnummer")

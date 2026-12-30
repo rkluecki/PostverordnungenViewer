@@ -2,12 +2,18 @@ package de.kluecki.db;
 
 import de.kluecki.db.UI.gestaltung.Gestaltung;
 import de.kluecki.db.UI.gestaltung.Symbole;
-import de.kluecki.db.model.HeftEintrag;
 import de.kluecki.db.model.SeitenOCR;
-import de.kluecki.db.model.SeitenOCRSuchtreffer;
 import de.kluecki.db.repository.OcrSuchabbruch;
 import de.kluecki.db.repository.SeitenOCRRepository;
-import de.kluecki.ocr.OcrSuche;
+import de.kluecki.recherche.Bestand;
+import de.kluecki.recherche.Bestand.Band;
+import de.kluecki.recherche.Bestand.Eintrag;
+import de.kluecki.recherche.Bestand.Seite;
+import de.kluecki.recherche.Bestand.Seitenort;
+import de.kluecki.recherche.Bestand.Stufe;
+import de.kluecki.recherche.Suchanfrage;
+import de.kluecki.recherche.Suchkern;
+import de.kluecki.recherche.Treffer;
 import javafx.application.Platform;
 import javafx.geometry.Rectangle2D;
 import javafx.scene.Node;
@@ -27,22 +33,22 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 
 import java.awt.GraphicsEnvironment;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -64,24 +70,45 @@ class RecherchearbeitsplatzFxTest {
         Platform.setImplicitExit(false);
     }
 
-    /** Steuerbare Attrappe: Ergebnisse, Fehler und Blockade je Aufruf. */
+    static final Band BAND7 = new Band(7, "Baden", 1838, null, null, "Regierungsblatt");
+    static final Band BAND8 = new Band(8, "Baden", 1853, null, null, null);
+    static final Band BAND9 = new Band(9, "Bayern", null, 1850, 1855, null);
+
+    /** Steuerbare Attrappe: Bestand im Speicher, Blockade und Lesefehler je Band. */
     static final class Dienst implements Recherchearbeitsplatz.Suchdienst {
-        volatile List<HeftEintrag> titel = List.of();
-        volatile SeitenOCRRepository.Trefferblock block = new SeitenOCRRepository.Trefferblock(List.of(), 0, 0, false);
-        volatile Exception fehler;
+        final List<Band> baende = new ArrayList<>(List.of(BAND7, BAND8, BAND9));
+        final List<Eintrag> hefteintraege = new ArrayList<>();
+        final List<Eintrag> inhalte = new ArrayList<>();
+        final java.util.Map<Integer, List<Seite>> seiten = new java.util.HashMap<>();
+        final java.util.Set<Integer> unlesbar = new java.util.HashSet<>();
+        volatile RuntimeException fehler;
+        volatile RuntimeException inhaltsfehler;
+        /** Hält den Lauf vor dem genannten Band an. */
         volatile CountDownLatch sperre;
+        volatile int sperreVorBand = 7;
         volatile CountDownLatch ocrSperre;
         volatile CountDownLatch bildSperre;
         final CountDownLatch ocrGestartet = new CountDownLatch(1);
         final CountDownLatch bildGestartet = new CountDownLatch(1);
-        final List<String> volltextbereiche = new CopyOnWriteArrayList<>();
-        final List<OcrSuche.Anfrage> anfragen = new CopyOnWriteArrayList<>();
+        final List<Integer> gelesen = new CopyOnWriteArrayList<>();
         final List<OcrSuchabbruch> abbrueche = new CopyOnWriteArrayList<>();
-        final List<String> titelaufrufe = new CopyOnWriteArrayList<>();
+        final java.util.concurrent.atomic.AtomicInteger offen = new java.util.concurrent.atomic.AtomicInteger();
         final List<File> bilder;
 
         Dienst(List<File> bilder) {
             this.bilder = bilder;
+            seiten.put(7, List.of(seite(1, "s001.jpg", null), seite(2, "s002.jpg", null), seite(3, "s003.jpg", null),
+                    seite(4, "k004.jpg", "Korrigiert: Postamt, Postamt, Postamt.")));
+            seiten.put(8, List.of(seite(11, "t001.jpg", null), new Seite(new Seitenort(0, 2, "t002.jpg", null), null, null)));
+            seiten.put(9, List.of(seite(21, "u001.jpg", null)));
+        }
+
+        private static Seite seite(int id, String datei, String korrigiert) {
+            return new Seite(new Seitenort(id, id % 10, datei, String.valueOf(id)), text(datei), korrigiert);
+        }
+
+        static String text(String datei) {
+            return "Seite " + datei + ": Das Postamt und noch ein Postamt.";
         }
 
         private void warte(CountDownLatch l) throws InterruptedException {
@@ -91,27 +118,37 @@ class RecherchearbeitsplatzFxTest {
         }
 
         @Override
-        public List<HeftEintrag> titel(String text, Recherchearbeitsplatz.Titelbereich bereich, String gebiet, int bandId)
-                throws Exception {
-            titelaufrufe.add(text + "|" + bereich + "|" + gebiet + "|" + bandId);
-            warte(sperre);
-            if (fehler != null) throw fehler;
-            return titel;
-        }
-
-        @Override
-        public SeitenOCRRepository.Trefferblock volltext(OcrSuche.Anfrage anfrage, int bandId, String gebiet,
-                                                         String bandAnzeige, OcrSuchabbruch abbruch) throws Exception {
-            volltextbereiche.add(gebiet + "|" + bandId + "|" + bandAnzeige);
-            anfragen.add(anfrage);
+        public Bestand bestand(OcrSuchabbruch abbruch) {
             abbrueche.add(abbruch);
-            CountDownLatch l = sperre;
-            // wie Statement.cancel(): ein Abbruch beendet die blockierte Anweisung
-            while (l != null && !l.await(10, TimeUnit.MILLISECONDS)) {
-                if (abgebrochen(abbruch)) throw new java.util.concurrent.CancellationException();
-            }
-            if (fehler != null) throw fehler;
-            return block;
+            offen.incrementAndGet();
+            return new Bestand() {
+                private <T> T pruefe(T wert, RuntimeException f) {
+                    if (f != null) throw f;
+                    return wert;
+                }
+
+                @Override public List<Band> baende() { return pruefe(baende, fehler); }
+                @Override public List<Eintrag> hefteintraege() { return pruefe(hefteintraege, fehler); }
+                @Override public List<Eintrag> inhalte() { return pruefe(inhalte, fehler != null ? fehler : inhaltsfehler); }
+
+                @Override
+                public void seiten(int bandId, Consumer<Seite> verarbeite) {
+                    gelesen.add(bandId);
+                    CountDownLatch l = bandId == sperreVorBand ? sperre : null;
+                    // wie Statement.cancel(): ein Abbruch beendet die blockierte Anweisung
+                    try {
+                        while (l != null && !l.await(10, TimeUnit.MILLISECONDS)) {
+                            if (abgebrochen(abbruch)) throw new CancellationException();
+                        }
+                    } catch (InterruptedException | ReflectiveOperationException e) {
+                        throw new AssertionError(e);
+                    }
+                    if (unlesbar.contains(bandId)) throw new IllegalStateException("Testlesefehler");
+                    seiten.getOrDefault(bandId, List.of()).forEach(verarbeite);
+                }
+
+                @Override public void close() { offen.decrementAndGet(); }
+            };
         }
 
         @Override
@@ -119,9 +156,10 @@ class RecherchearbeitsplatzFxTest {
             ocrGestartet.countDown();
             warte(ocrSperre);
             SeitenOCR seite = new SeitenOCR();
+            var s = seiten.get(bandId).stream().filter(x -> x.ort().dateiname().equals(dateiname)).findFirst().orElseThrow();
             seite.setDateiname(dateiname);
-            seite.setOcrText("Seite " + dateiname + ": Das Postamt und noch ein Postamt.");
-            seite.setOcrTextKorrigiert(dateiname.startsWith("k") ? "Korrigiert: Postamt, Postamt, Postamt." : null);
+            seite.setOcrText(s.original());
+            seite.setOcrTextKorrigiert(s.korrigiert());
             return seite;
         }
 
@@ -134,7 +172,7 @@ class RecherchearbeitsplatzFxTest {
     }
 
     static final class Hauptfenster implements Recherchearbeitsplatz.Kontext {
-        final List<Object> geoeffnet = new ArrayList<>();
+        final List<Treffer> geoeffnet = new ArrayList<>();
         final List<Integer> fundstellen = new ArrayList<>();
 
         String gebiet = "Baden";
@@ -142,11 +180,8 @@ class RecherchearbeitsplatzFxTest {
 
         @Override public String gebiet() { return gebiet; }
         @Override public int bandId() { return bandId; }
-        @Override public String bandAnzeige() { return gebiet + " – 1838"; }
-        @Override public Integer jahr() { return 1838; }
         @Override public List<String> gebiete() { return List.of("Baden", "Bayern"); }
-        @Override public void oeffneTitel(HeftEintrag eintrag) { geoeffnet.add(eintrag); }
-        @Override public void oeffneVolltext(SeitenOCRSuchtreffer treffer, int fundstelle) {
+        @Override public void oeffne(Treffer treffer, Suchkern kern, int fundstelle) {
             geoeffnet.add(treffer);
             fundstellen.add(fundstelle);
         }
@@ -180,33 +215,11 @@ class RecherchearbeitsplatzFxTest {
         aufFx(() -> platz.close());
     }
 
-    private static SeitenOCRSuchtreffer treffer(int id, String datei, String art) {
-        var t = new SeitenOCRSuchtreffer();
-        t.setSeitenOCRID(id);
-        t.setBandID(7);
-        t.setDateiname(datei);
-        t.setLogischeSeite(String.valueOf(id));
-        t.setGebiet("Baden");
-        t.setBandAnzeige("1838");
-        t.setTrefferArt(art);
-        t.setSuchbegriff("Postamt");
-        t.setSuchart("enthält");
-        t.setTextAusschnitt("… Postamt …");
-        return t;
-    }
-
-    private static HeftEintrag eintrag(int id, String band, String heft, int seite, String titel) {
-        var e = new HeftEintrag();
-        e.setHeftEintragID(id);
-        e.setBandID(7);
-        e.setGebietAnzeige("Baden");
-        e.setBandJahrAnzeige(band);
-        e.setHeftNummerAnzeige(heft);
-        e.setSeiteVon(seite);
-        e.setSeiteBis(seite + 1);
-        e.setNro("N" + id);
-        e.setTitel(titel);
-        return e;
+    private static Eintrag eintrag(Stufe stufe, int id, String titel, int seite) {
+        boolean tief = stufe != Stufe.HEFTEINTRAG;
+        return new Eintrag(stufe, BAND7, 1, "2", tief ? 5 : id, tief ? (stufe == Stufe.ABSCHNITT ? 50 : id) : null,
+                stufe == Stufe.ABSCHNITT ? id : null, tief ? "Verordnung" : null, "3", titel,
+                tief ? null : java.time.LocalDate.of(1865, 2, 2), "Taxe", tief ? null : "Vermutung: Kurswechsel", seite, seite + 1);
     }
 
     private void suche(String begriff) {
@@ -214,155 +227,334 @@ class RecherchearbeitsplatzFxTest {
         platz.suchtaste().fire();
     }
 
+    private void sucheUndWarte(String begriff) throws Throwable {
+        aufFx(() -> suche(begriff));
+        warteBis(() -> !platz.laeuftProperty().get());
+    }
+
+    private List<Integer> kennungen() {
+        return platz.tabelle().getItems().stream().map(Treffer::kennung).toList();
+    }
+
     private void layout() {
         szene.getRoot().applyCss();
         szene.getRoot().layout();
     }
 
-    // ------------------------------------------------------------------ Hintergrundsuche, Abbruch, Folgeanfragen
+    // ------------------------------------------------------------------ Suchlauf: Fortschritt, Abbruch, Vollständigkeit
 
     @Test
-    void volltextsucheLaeuftImHintergrundMitLaderingUndIstAbbrechbar() throws Throwable {
+    void trefferErscheinenWaehrendDesLaufsUndAbbruchBehaeltSie() throws Throwable {
         dienst.sperre = new CountDownLatch(1);
-        dienst.block = new SeitenOCRRepository.Trefferblock(List.of(treffer(1, "s001.jpg", "Original-OCR")), 0, 1, false);
+        dienst.sperreVorBand = 9;
         aufFx(() -> {
+            platz.suchbereich().setValue(Recherchearbeitsplatz.Suchbereich.ALLE);
             suche("Postamt");
             assertTrue(platz.laeuftProperty().get());
-            assertTrue(platz.ladering().isVisible(), "animierter Ladering bei unbestimmtem Fortschritt");
+            assertTrue(platz.fortschritt().isVisible());
             assertFalse(platz.abbruchtaste().isDisabled());
-            assertTrue(platz.ocrtreffer().getPlaceholder().lookup(".progress-indicator") != null);
         });
-        warteBis(() -> dienst.abbrueche.size() == 1);
+        warteBis(() -> platz.status().getText().startsWith("Band 2 von 3"));
         aufFx(() -> {
+            layout();
+            assertEquals(List.of(1, 2, 3, 4, 11), kennungen(), "Treffer vor Abschluss sichtbar");
+            assertEquals("Band 2 von 3 · 5 Treffer bisher · 5 Seiten durchsucht", platz.status().getText());
+            assertEquals(2 / 3.0, platz.fortschritt().getProgress(), 0.001);
+            platz.tabelle().getSelectionModel().select(1);
+            abbild("01_suche_laeuft");
             platz.abbruchtaste().fire();
             assertFalse(platz.laeuftProperty().get());
-            assertFalse(platz.ladering().isVisible());
-            assertEquals("Suche abgebrochen.", platz.status().getText());
+            assertEquals("Abgebrochen nach Band 2 von 3 – Ergebnis unvollständig · 5 Treffer", platz.status().getText());
+            assertTrue(platz.status().getStyleClass().contains("ord-meldung-warnung"));
+            assertEquals(5, platz.tabelle().getItems().size());
+            assertEquals(2, platz.tabelle().getSelectionModel().getSelectedItem().kennung(), "Auswahl bleibt");
+            assertTrue(platz.erneutTaste().isVisible());
+            layout();
+            abbild("02_suche_abgebrochen");
         });
         assertTrue(abgebrochen(dienst.abbrueche.getFirst()), "Abbruchsignal erreicht die laufende SQL-Anweisung");
-        dienst.sperre.countDown();
-        Thread.sleep(100);
-        aufFx(() -> assertTrue(platz.ocrtreffer().getItems().isEmpty(), "überholtes Ergebnis wird verworfen"));
+        warteBis(() -> dienst.offen.get() == 0);
 
         dienst.sperre = null;
-        aufFx(() -> suche("Postamt"));
-        warteBis(() -> platz.ocrtreffer().getItems().size() == 1);
-        aufFx(() -> assertTrue(platz.status().getText().startsWith("Treffer 1-1 für: Postamt")));
+        aufFx(() -> platz.erneutTaste().fire());
+        warteBis(() -> !platz.laeuftProperty().get());
+        aufFx(() -> {
+            assertEquals(6, platz.tabelle().getItems().size());
+            assertEquals("6 Treffer · 6 Seiten durchsucht, 1 ohne OCR-Text · alle Gebiete", platz.status().getText());
+            assertTrue(platz.einzelheitenTaste().isVisible(), "Seiten ohne OCR-Text werden ausgewiesen");
+            assertFalse(platz.erneutTaste().isVisible());
+        });
     }
 
     @Test
     void neueSucheErsetztDieLaufendeUndNurDasNeuesteErgebnisGilt() throws Throwable {
         dienst.sperre = new CountDownLatch(1);
-        aufFx(() -> suche("alt"));
-        warteBis(() -> dienst.anfragen.size() == 1);
-        dienst.block = new SeitenOCRRepository.Trefferblock(List.of(treffer(2, "s002.jpg", "Original-OCR")), 0, 1, false);
+        aufFx(() -> suche("Postamt"));
+        warteBis(() -> !dienst.gelesen.isEmpty());
         var erste = dienst.sperre;
         dienst.sperre = null;
-        aufFx(() -> suche("neu"));
-        warteBis(() -> platz.ocrtreffer().getItems().size() == 1);
+        sucheUndWarte("s002");
         erste.countDown();
         Thread.sleep(100);
-        aufFx(() -> {
-            assertEquals(2, platz.ocrtreffer().getItems().getFirst().getSeitenOCRID());
-            assertTrue(platz.status().getText().contains("neu"));
-        });
+        aufFx(() -> assertEquals(List.of(2), kennungen()));
         assertTrue(abgebrochen(dienst.abbrueche.getFirst()), "die überholte Suche wurde abgebrochen");
+        warteBis(() -> dienst.offen.get() == 0);
     }
 
     @Test
-    void titelsucheLaeuftImHintergrundUndBehaeltReihenfolgeUndBereich() throws Throwable {
-        dienst.sperre = new CountDownLatch(1);
-        dienst.titel = List.of(eintrag(3, "1839", "2", 5, "Postamt Lahr"), eintrag(1, "1838", "4", 9, "Postamt Baden"),
-                eintrag(2, "1838", "1", 3, "Neues Postamt"));
+    void nichtLesbarerBandMachtDasErgebnisSichtbarUnvollstaendig() throws Throwable {
+        dienst.unlesbar.add(8);
+        aufFx(() -> platz.suchbereich().setValue(Recherchearbeitsplatz.Suchbereich.ALLE));
+        sucheUndWarte("Postamt");
         aufFx(() -> {
-            platz.waehleRegister(Recherchearbeitsplatz.Register.TITEL);
-            suche("Postamt");
-            assertTrue(platz.laeuftProperty().get(), "Oberfläche bleibt während der Titelsuche bedienbar");
+            assertEquals(5, platz.tabelle().getItems().size(), "Treffer der übrigen Bände bleiben");
+            assertTrue(platz.status().getText().startsWith("Baden 1853 nicht lesbar – Ergebnis unvollständig · 5 Treffer"),
+                    platz.status().getText());
+            assertTrue(platz.status().getStyleClass().contains("ord-meldung-warnung"));
+            assertTrue(platz.einzelheitenTaste().isVisible());
+            layout();
+            abbild("03_band_nicht_lesbar");
         });
-        warteBis(() -> dienst.titelaufrufe.size() == 1);
-        assertEquals("Postamt|gewähltes Gebiet|Baden|7", dienst.titelaufrufe.getFirst());
-        dienst.sperre.countDown();
-        warteBis(() -> platz.titeltreffer().getItems().size() == 3);
+        sucheUndWarte("gibtesnicht");
         aufFx(() -> {
-            assertEquals(List.of(2, 1, 3), platz.titeltreffer().getItems().stream()
-                    .map(HeftEintrag::getHeftEintragID).toList(), "Band, Heft, Seite wie bisher");
-            platz.titelbereich().setValue(Recherchearbeitsplatz.Titelbereich.ALLE);
+            assertFalse(platz.status().getText().startsWith("Keine Treffer"), "nie „keine Treffer“ bei Lesefehler");
+            assertTrue(platz.tabelle().getPlaceholder().getStyleClass().contains("ord-listenzustand-fehler"));
         });
-        aufFx(() -> suche("Lahr"));
-        warteBis(() -> dienst.titelaufrufe.size() == 2);
-        assertEquals("Lahr|alle Gebiete|Baden|7", dienst.titelaufrufe.get(1));
     }
-
-    @Test
-    void jahrbereichWirdUeberAlleGebieteWeitergegebenUndBeimBandAbgeschaltet() throws Throwable {
-        aufFx(() -> {
-            platz.ocrbereich().setValue(OcrSuche.ALLE_GEBIETE);
-            platz.jahrVon().setText("1853");
-            platz.jahrBis().setText("1855");
-            assertFalse(platz.jahrVon().isDisabled());
-            suche("Post");
-        });
-        warteBis(() -> dienst.anfragen.size() == 1);
-        assertEquals(1853, dienst.anfragen.getFirst().jahrVon());
-        assertEquals(1855, dienst.anfragen.getFirst().jahrBis());
-        warteBis(() -> !platz.laeuftProperty().get());
-        aufFx(() -> {
-            assertTrue(platz.status().getText().contains("Jahre: 1853–1855"), platz.status().getText());
-            platz.ocrbereich().setValue(OcrSuche.BAND);
-            assertTrue(platz.jahrVon().isDisabled(), "beim Band sichtbar abgeschaltet statt stillschweigend ignoriert");
-            suche("Post");
-        });
-        warteBis(() -> dienst.anfragen.size() == 2);
-        assertNull(dienst.anfragen.get(1).jahrVon());
-    }
-
-    // ------------------------------------------------------------------ Lade-, Leer- und Fehlerzustand (ORD-085)
 
     @Test
     void ladenLeerUndFehlerSindUnterscheidbar() throws Throwable {
-        aufFx(() -> suche("nichts"));
-        warteBis(() -> !platz.laeuftProperty().get());
+        sucheUndWarte("nichts");
         aufFx(() -> {
-            Node leer = platz.ocrtreffer().getPlaceholder();
-            assertFalse(leer.getStyleClass().contains("ord-listenzustand-fehler"));
-            assertTrue(platz.status().getText().startsWith("Keine Treffer für: nichts"));
+            assertFalse(platz.tabelle().getPlaceholder().getStyleClass().contains("ord-listenzustand-fehler"));
+            assertTrue(platz.status().getText().startsWith("Keine Treffer · 4 Seiten durchsucht"));
             assertTrue(platz.status().getStyleClass().contains("ord-meldung-neutral"));
         });
-        dienst.fehler = new SQLException("Verbindung unterbrochen");
-        aufFx(() -> suche("kaputt"));
-        warteBis(() -> !platz.laeuftProperty().get());
+        dienst.fehler = new IllegalStateException("Verbindung unterbrochen");
+        sucheUndWarte("kaputt");
         aufFx(() -> {
-            Node fehler = platz.ocrtreffer().getPlaceholder();
+            Node fehler = platz.tabelle().getPlaceholder();
             assertTrue(fehler.getStyleClass().contains("ord-listenzustand-fehler"), "Fehler ist kein leeres Ergebnis");
-            assertTrue(platz.ocrtreffer().getItems().isEmpty());
             assertTrue(platz.status().getText().startsWith("Suche fehlgeschlagen"));
             assertTrue(platz.status().getStyleClass().contains("ord-meldung-fehler"));
             assertNotNull(fehler.lookup(".button"), "Erneut laden");
         });
-        dienst.fehler = new SQLException("Zeitüberschreitung");
+    }
+
+    // ------------------------------------------------------------------ Quellen, Klassen, Filter, Bereiche
+
+    private void gemischterBestand() {
+        dienst.hefteintraege.add(eintrag(Stufe.HEFTEINTRAG, 5, "Postordnung für Prinzbach", 2));
+        dienst.inhalte.add(eintrag(Stufe.INHALTSEINHEIT, 50, "Taxe Prinzbach", 2));
+        dienst.inhalte.add(eintrag(Stufe.ABSCHNITT, 60, "Bote nach Prinzbach", 3));
+        dienst.seiten.put(7, List.of(
+                new Seite(new Seitenort(1, 1, "s001.jpg", "1"), "Bote von Lahr nach Prinz\nbach täglich.", null),
+                new Seite(new Seitenort(2, 2, "s002.jpg", "2"), "Der Bote geht von Lahr nach Prinz-\nbach und zurück.", null),
+                new Seite(new Seitenort(3, 3, "s003.jpg", "3"), "Von Lahr nach Prinzbach.", "Von Lahr nach Prinzbach, 3 kr."),
+                new Seite(new Seitenort(4, 4, "k004.jpg", "4"), "Pnnzbach", "Prinzbach und Lahr")));
+    }
+
+    @Test
+    void gemeinsameListeOrdnetNachKlasseUndFiltertOhneNeueSuche() throws Throwable {
+        gemischterBestand();
+        sucheUndWarte("Prinzbach");
         aufFx(() -> {
-            platz.waehleRegister(Recherchearbeitsplatz.Register.TITEL);
-            suche("kaputt");
+            layout();
+            assertEquals(List.of("Hefteintrag", "Inhaltseinheit", "Abschnitt", "OCR-korrigiert", "OCR-korrigiert",
+                    "OCR-Original", "OCR-Original"), platz.tabelle().getItems().stream()
+                    .map(t -> t.herkunft().text()).toList());
+            assertEquals(List.of("wörtlich", "wörtlich", "wörtlich", "wörtlich · Original + korrigiert", "wörtlich",
+                    "normalisiert: am Zeilenende getrennt", "Trennung vermutet: kein Trennstrich im Text"),
+                    platz.tabelle().getItems().stream().map(Treffer::suchgrund).toList());
+            assertEquals(List.of("Alle 7", "Hefteinträge 1", "Inhaltseinheiten 1", "Abschnitte 1", "OCR-Text 4"),
+                    platz.filterwahl().getToggles().stream().map(t -> ((javafx.scene.control.ToggleButton) t).getText()).toList());
+            platz.tabelle().getSelectionModel().select(5);
         });
-        warteBis(() -> !platz.laeuftProperty().get());
+        warteBis(() -> platz.trefferkontext().angezeigterText().contains("Prinz-\nbach"));
         aufFx(() -> {
-            assertTrue(platz.titeltreffer().getPlaceholder().getStyleClass().contains("ord-listenzustand-fehler"));
-            assertTrue(platz.status().getText().startsWith("Titelsuche fehlgeschlagen"));
+            layout();
+            assertEquals(1, platz.trefferkontext().anzahlMarkierungen());
+            assertEquals("Suchgrund: normalisiert: am Zeilenende getrennt", platz.trefferkontext().suchgrund());
+            assertEquals("Fundstelle 1 / 1", platz.trefferkontext().positionstext());
+            abbild("04_gemeinsame_trefferliste");
+            platz.tabelle().getSelectionModel().select(6);
         });
+        warteBis(() -> platz.trefferkontext().angezeigterText().contains("täglich"));
+        aufFx(() -> {
+            layout();
+            abbild("05_trennung_vermutet");
+            int laeufe = dienst.abbrueche.size();
+            platz.filterwahl().selectToggle(platz.filterwahl().getToggles().get(4));
+            assertEquals(4, platz.tabelle().getItems().size());
+            assertEquals(1, platz.tabelle().getSelectionModel().getSelectedItem().kennung(), "Auswahl bleibt im Filter");
+            assertEquals(laeufe, dienst.abbrueche.size(), "Filter sucht nicht neu");
+        });
+    }
+
+    @Test
+    void suchquellenEinzelnWaehlbarUndForschungsnotizNurAufWunsch() throws Throwable {
+        gemischterBestand();
+        aufFx(() -> {
+            platz.quelle(Treffer.Quelle.OCR).setSelected(false);
+            platz.quelle(Treffer.Quelle.INHALTE).setSelected(false);
+        });
+        sucheUndWarte("Prinzbach");
+        aufFx(() -> {
+            assertEquals(List.of(5, 60), kennungen());
+            assertEquals("2 Treffer · aktueller Band", platz.status().getText());
+        });
+        assertTrue(dienst.gelesen.isEmpty(), "OCR-Text wird nicht gelesen");
+        sucheUndWarte("02.02.1865");
+        aufFx(() -> assertEquals(List.of(5), kennungen()));
+        sucheUndWarte("Kurswechsel");
+        aufFx(() -> {
+            assertEquals(List.of(), kennungen());
+            ((javafx.scene.control.CheckBox) platz.wurzel().lookupAll(".check-box").stream()
+                    .filter(k -> ((javafx.scene.control.CheckBox) k).getText().equals("Forschungsnotizen"))
+                    .findFirst().orElseThrow()).setSelected(true);
+        });
+        sucheUndWarte("Kurswechsel");
+        aufFx(() -> {
+            assertEquals("wörtlich · nur in der Forschungsnotiz", platz.tabelle().getItems().getFirst().suchgrund());
+            for (var q : Treffer.Quelle.values()) platz.quelle(q).setSelected(false);
+            suche("Lahr");
+            assertEquals("Bitte mindestens eine Suchquelle auswählen.", platz.status().getText());
+            assertEquals(1, platz.tabelle().getItems().size(), "das bisherige Ergebnis bleibt stehen");
+        });
+    }
+
+    @Test
+    void fehlendesAbschnittsschemaMeldetUnvollstaendigStattLeer() throws Throwable {
+        gemischterBestand();
+        dienst.inhaltsfehler = new IllegalStateException("Spalte fehlt");
+        sucheUndWarte("Prinzbach");
+        aufFx(() -> {
+            assertEquals(5, platz.tabelle().getItems().size());
+            assertTrue(platz.status().getText().startsWith(
+                    "Inhaltseinheiten und Abschnitte nicht lesbar – Ergebnis unvollständig"), platz.status().getText());
+        });
+    }
+
+    @Test
+    void bereichUndJahreWirkenUndDerGeoeffneteBandKommtZuerst() throws Throwable {
+        haupt.bandId = 9;
+        aufFx(() -> platz.suchbereich().setValue(Recherchearbeitsplatz.Suchbereich.ALLE));
+        sucheUndWarte("Postamt");
+        assertEquals(List.of(9, 7, 8), dienst.gelesen);
+        aufFx(() -> {
+            assertEquals(List.of(1, 2, 3, 4, 11, 21), kennungen(), "endgültige Reihenfolge nach Gebiet, Jahr, Seite");
+            platz.jahrVon().setText("1853");
+            platz.jahrBis().setText("1854");
+        });
+        dienst.gelesen.clear();
+        sucheUndWarte("Postamt");
+        assertEquals(List.of(9, 8), dienst.gelesen);
+        aufFx(() -> {
+            assertTrue(platz.status().getText().endsWith("alle Gebiete, Jahre 1853–1854"), platz.status().getText());
+            platz.suchbereich().setValue(Recherchearbeitsplatz.Suchbereich.GEBIET);
+            platz.gebietswahl().setValue("Baden");
+        });
+        dienst.gelesen.clear();
+        sucheUndWarte("Postamt");
+        assertEquals(List.of(8), dienst.gelesen);
+        aufFx(() -> {
+            platz.jahrVon().setText("1860");
+            suche("Postamt");
+            assertTrue(platz.status().getText().contains("darf nicht größer"));
+            platz.suchbereich().setValue(Recherchearbeitsplatz.Suchbereich.BAND);
+            assertTrue(platz.jahrVon().isDisabled(), "beim Band sichtbar abgeschaltet statt stillschweigend ignoriert");
+        });
+        dienst.gelesen.clear();
+        sucheUndWarte("Postamt");
+        assertEquals(List.of(9), dienst.gelesen);
+    }
+
+    @Test
+    void bandjahrWirdNieFilterUndBewussteOffeneGrenzenBleiben() throws Throwable {
+        aufFx(() -> {
+            platz.suchbereich().setValue(Recherchearbeitsplatz.Suchbereich.GEBIET);
+            assertEquals("Baden", platz.gebietswahl().getValue());
+            assertEquals("", platz.jahrVon().getText());
+            platz.jahrVon().setText("1838"); // bewusst gleich dem Bandjahr
+            platz.suchbereich().setValue(Recherchearbeitsplatz.Suchbereich.BAND);
+            assertEquals("", platz.jahrVon().getText());
+            platz.suchbereich().setValue(Recherchearbeitsplatz.Suchbereich.ALLE);
+            assertEquals("1838", platz.jahrVon().getText());
+            assertEquals("", platz.jahrBis().getText());
+        });
+        sucheUndWarte("Post");
+        aufFx(() -> {
+            assertTrue(platz.status().getText().contains("1838–…"));
+            platz.neueSuche();
+            assertEquals("1838", platz.jahrVon().getText());
+        });
+    }
+
+    @Test
+    void mehrjahresbandMitOffenenGrenzen() {
+        assertTrue(SeitenOCRRepository.imJahrbereich(1838, 1838, 1842, 1842, null));
+        assertTrue(SeitenOCRRepository.imJahrbereich(1838, 1838, 1842, null, 1838));
+        assertFalse(SeitenOCRRepository.imJahrbereich(1838, 1838, 1842, 1843, null));
+        assertFalse(SeitenOCRRepository.imJahrbereich(1838, 1838, 1842, null, 1837));
+    }
+
+    // ------------------------------------------------------------------ Eingabe
+
+    @Test
+    void eingabefehlerWerdenVorDerSucheErklaertUndDieAnfrageWirdZurueckgelesen() throws Throwable {
+        sucheUndWarte("Postamt");
+        int laeufe = dienst.abbrueche.size();
+        aufFx(() -> {
+            suche("(Lahr ODER");
+            assertTrue(platz.verstanden().getText().contains("Nach ODER fehlt"), platz.verstanden().getText());
+            assertTrue(platz.status().getText().startsWith("Suche nicht gestartet"));
+            assertEquals(4, platz.tabelle().getItems().size(), "das bisherige Ergebnis bleibt stehen");
+            layout();
+            abbild("06_eingabefehler");
+            suche("Wort ".repeat(51));
+            assertTrue(platz.status().getText().contains("höchstens 50"));
+            platz.suchfeld().setText("Lahr ODER Biberach Porto");
+            assertEquals("Verstanden als: „Lahr“ ODER („Biberach“ UND „Porto“)", platz.verstanden().getText());
+            platz.suchfeld().setText("Lahr Porto");
+            platz.suchfeld().selectRange(4, 5);
+            platz.verknuepfen().getItems().stream().filter(m -> m.getText() != null && m.getText().startsWith("NAHE/5"))
+                    .findFirst().orElseThrow().fire();
+            assertEquals("Lahr NAHE/5 Porto", platz.suchfeld().getText());
+        });
+        assertEquals(laeufe, dienst.abbrueche.size(), "ungültige Eingaben starten keine Suche");
+    }
+
+    @Test
+    void blaetternZeigtAlleTrefferGenauEinmalOhneNeueSuche() throws Throwable {
+        int anzahl = Recherchearbeitsplatz.TREFFER_JE_SEITE * 2 + 7;
+        dienst.seiten.put(7, java.util.stream.IntStream.rangeClosed(1, anzahl).mapToObj(i ->
+                new Seite(new Seitenort(i, i, "s" + i + ".jpg", null), "Postamt", null)).toList());
+        sucheUndWarte("Postamt");
+        List<Integer> gesehen = new ArrayList<>();
+        aufFx(() -> {
+            assertTrue(platz.status().getText().startsWith("2.007 Treffer"), platz.status().getText());
+            assertTrue(platz.vorherigeTreffer().isDisabled());
+            while (true) {
+                gesehen.addAll(kennungen());
+                if (platz.weitereTreffer().isDisabled()) break;
+                platz.weitereTreffer().fire();
+            }
+            assertEquals(7, platz.tabelle().getItems().size());
+            platz.vorherigeTreffer().fire();
+            assertEquals(1001, kennungen().getFirst());
+        });
+        assertEquals(java.util.stream.IntStream.rangeClosed(1, anzahl).boxed().toList(), gesehen);
+        assertEquals(1, dienst.abbrueche.size(), "Blättern sucht nicht neu");
     }
 
     // ------------------------------------------------------------------ Einfach- und Doppelklick, Seitenidentität
 
     @Test
     void einfachklickZeigtKontextUndOriginalseiteDoppelklickSpringtGenauEinmal() throws Throwable {
-        dienst.block = new SeitenOCRRepository.Trefferblock(List.of(
-                treffer(1, "s001.jpg", "Original-OCR"), treffer(3, "s003.jpg", "Original-OCR"),
-                treffer(4, "k004.jpg", "Korrigierte Fassung")), 0, 3, false);
-        aufFx(() -> suche("Postamt"));
-        warteBis(() -> platz.ocrtreffer().getItems().size() == 3);
+        sucheUndWarte("Postamt");
         aufFx(() -> {
             layout();
-            klicke(zeile(platz.ocrtreffer(), 1), 1);
+            klicke(zeile(platz.tabelle(), 2), 1);
         });
         warteBis(() -> platz.trefferkontext().angezeigterText().contains("s003.jpg") && platz.vorschau().index() == 2);
         aufFx(() -> {
@@ -374,23 +566,22 @@ class RecherchearbeitsplatzFxTest {
             assertEquals("S003.JPG", platz.vorschau().datei().getName(), "Seitenidentität über den Dateinamen");
             assertNotNull(platz.vorschau().angezeigtesBild());
             assertTrue(haupt.geoeffnet.isEmpty(), "Einfachklick springt nicht im Hauptfenster");
-            klicke(zeile(platz.ocrtreffer(), 1), 2);
+            klicke(zeile(platz.tabelle(), 2), 2);
             assertEquals(1, haupt.geoeffnet.size(), "Doppelklick: genau ein Sprung");
-            assertSame(platz.ocrtreffer().getItems().get(1), haupt.geoeffnet.getFirst());
-            platz.ocrtreffer().fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.ENTER,
+            assertSame(platz.tabelle().getItems().get(2), haupt.geoeffnet.getFirst());
+            platz.tabelle().fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.ENTER,
                     false, false, false, false));
             assertEquals(2, haupt.geoeffnet.size(), "Eingabetaste öffnet ebenfalls");
-            klicke(zeile(platz.ocrtreffer(), 2), 1);
+            klicke(zeile(platz.tabelle(), 3), 1);
         });
         warteBis(() -> platz.trefferkontext().angezeigterText().startsWith("Korrigiert"));
         aufFx(() -> {
             layout();
             assertEquals(3, platz.trefferkontext().anzahlMarkierungen(), "Kontext aus der Fassung des Treffers");
             assertEquals(3, platz.vorschau().index());
-            abbild("recherche_1280");
             platz.wurzel().resize(900, 560);
             layout();
-            abbild("recherche_900");
+            abbild("07_schmales_fenster");
         });
     }
 
@@ -403,8 +594,7 @@ class RecherchearbeitsplatzFxTest {
                 super.toFront();
             }
         }
-        var treffer = treffer(3, "s003.jpg", "Original-OCR");
-        dienst.block = new SeitenOCRRepository.Trefferblock(List.of(treffer), 0, 1, false);
+        dienst.seiten.put(7, dienst.seiten.get(7).subList(2, 3));
         var stage = new java.util.concurrent.atomic.AtomicReference<Hauptstage>();
         try {
             aufFx(() -> {
@@ -414,7 +604,7 @@ class RecherchearbeitsplatzFxTest {
                 stage.get().show();
                 platz = new Recherchearbeitsplatz(stage.get(), haupt, dienst,
                         new Seitenvorschau(datei -> new WritableImage(40, 60)));
-                platz.zeige(Recherchearbeitsplatz.Register.VOLLTEXT);
+                platz.zeige(Recherchearbeitsplatz.Einstieg.VOLLTEXT);
                 szene = platz.fenster().getScene();
                 suche("Postamt");
             });
@@ -425,10 +615,11 @@ class RecherchearbeitsplatzFxTest {
                 stage.get().setIconified(true);
                 int vorher = stage.get().vordergrundAufrufe;
                 platz.imHauptfensterTaste().fire();
+                var treffer = platz.tabelle().getItems().getFirst();
                 assertEquals(List.of(treffer), haupt.geoeffnet);
                 assertFalse(stage.get().isIconified());
-                klicke(zeile(platz.ocrtreffer(), 0), 2);
-                platz.ocrtreffer().fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.ENTER,
+                klicke(zeile(platz.tabelle(), 0), 2);
+                platz.tabelle().fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.ENTER,
                         false, false, false, false));
                 assertEquals(List.of(treffer, treffer, treffer), haupt.geoeffnet);
                 assertEquals(List.of(1, 1, 1), haupt.fundstellen);
@@ -442,12 +633,70 @@ class RecherchearbeitsplatzFxTest {
     }
 
     @Test
+    void ausschlussInAndererFassungGiltAuchImKontextUndHauptfenster() throws Throwable {
+        pruefeOcrSprung("(Lahr NICHT Kehl) ODER Porto", "Lahr Porto", "Kehl", "Porto", 1);
+        pruefeOcrSprung("(Lahr NICHT Kehl) ODER Porto", "Kehl", "Lahr Porto", "Porto", 1);
+    }
+
+    @Test
+    void wechselDerFundstelleZeigtDenJeweiligenSuchgrund() throws Throwable {
+        pruefeOcrSprung("Prinzbach", "Prinzbach", "Prinzbach Prinz\r\nbach", "Prinzbach", 2);
+    }
+
+    private void pruefeOcrSprung(String anfrage, String original, String korrektur, String erwartet, int anzahl)
+            throws Throwable {
+        dienst.seiten.put(7, List.of(new Seite(new Seitenort(1, 1, "s001.jpg", "1"), original, korrektur)));
+        sucheUndWarte(anfrage);
+        aufFx(() -> platz.tabelle().getSelectionModel().selectFirst());
+        warteBis(() -> platz.trefferkontext().positionstext().equals("Fundstelle 1 / " + anzahl));
+        aufFx(() -> {
+            layout();
+            assertEquals(anzahl, platz.trefferkontext().anzahlMarkierungen());
+            var app = new PostverordnungenApp();
+            var text = new javafx.scene.control.TextArea();
+            var info = new javafx.scene.control.Label();
+            var seite = new SeitenOCR();
+            seite.setOcrText(original);
+            seite.setOcrTextKorrigiert(korrektur);
+            try {
+                var art = PostverordnungenApp.class;
+                for (var feld : Map.of("txtOcrText", text, "lblOcrTrefferInfo", info, "aktuelleSeitenOCR", seite).entrySet()) {
+                    var f = art.getDeclaredField(feld.getKey());
+                    f.setAccessible(true);
+                    f.set(app, feld.getValue());
+                }
+                var anzeigen = art.getDeclaredMethod("zeigeOcrSuchfundstelle", Treffer.class, Suchkern.class, int.class);
+                anzeigen.setAccessible(true);
+                var kern = new Suchkern(Suchanfrage.lies(anfrage, Suchanfrage.Optionen.STANDARD));
+                anzeigen.invoke(app, platz.tabelle().getItems().getFirst(), kern, 0);
+                assertEquals(platz.trefferkontext().angezeigterText(), text.getText());
+                assertEquals(erwartet, text.getSelectedText());
+                assertTrue(info.getText().startsWith("wörtlich · Treffer 1 von " + anzahl));
+                if (anzahl == 2) {
+                    var weiter = art.getDeclaredMethod("markiereNaechstenOcrTreffer");
+                    weiter.setAccessible(true);
+                    weiter.invoke(app);
+                    assertEquals("Prinz\nbach", text.getSelectedText());
+                    assertTrue(info.getText().startsWith("Trennung vermutet: kein Trennstrich im Text"));
+                    var zurueck = art.getDeclaredMethod("markiereVorherigenOcrTreffer");
+                    zurueck.setAccessible(true);
+                    zurueck.invoke(app);
+                    assertEquals(erwartet, text.getSelectedText());
+                    assertTrue(info.getText().startsWith("wörtlich"));
+                }
+            } catch (ReflectiveOperationException fehler) {
+                throw new AssertionError(fehler);
+            }
+        });
+    }
+
+    @Test
     void originalSuchfundstelleWirdImOriginalUndAnDerGewaehltenPositionMarkiert() throws Throwable {
         aufFx(() -> {
             var app = new PostverordnungenApp();
             var text = new javafx.scene.control.TextArea("Korrigierte Fassung ohne Treffer");
             var seite = new SeitenOCR();
-            seite.setOcrText("Postamt und Postamt");
+            seite.setOcrText("Postamt und Poſt-\namt");
             seite.setOcrTextKorrigiert(text.getText());
             try {
                 var textFeld = PostverordnungenApp.class.getDeclaredField("txtOcrText");
@@ -457,24 +706,23 @@ class RecherchearbeitsplatzFxTest {
                 seitenFeld.setAccessible(true);
                 seitenFeld.set(app, seite);
                 var anzeigen = PostverordnungenApp.class.getDeclaredMethod(
-                        "zeigeOcrSuchfundstelle", SeitenOCRSuchtreffer.class, int.class);
+                        "zeigeOcrSuchfundstelle", Treffer.class, Suchkern.class, int.class);
                 anzeigen.setAccessible(true);
-                anzeigen.invoke(app, treffer(3, "s003.jpg", "Original-OCR"), 1);
+                var kern = new Suchkern(Suchanfrage.lies("Postamt", Suchanfrage.Optionen.STANDARD));
+                anzeigen.invoke(app, new Treffer(Treffer.Herkunft.OCR_ORIGINAL, BAND7, null,
+                        new Seitenort(3, 3, "s003.jpg", "3"), de.kluecki.recherche.Klasse.NORMALISIERT, "", ""), kern, 1);
             } catch (ReflectiveOperationException fehler) {
                 throw new AssertionError(fehler);
             }
-            assertEquals("Postamt und Postamt", text.getText());
-            assertEquals(new javafx.scene.control.IndexRange(12, 19), text.getSelection());
+            assertEquals("Postamt und Poſt-\namt", text.getText(), "Original unverändert");
+            assertEquals(new javafx.scene.control.IndexRange(12, 21), text.getSelection());
         });
     }
 
     @Test
-    void titeltrefferZeigtEintragsseiteUndUnbekannteDateiIstFehlerStattFalscherSeite() throws Throwable {
-        dienst.titel = List.of(eintrag(5, "1838", "2", 2, "Das Postamt zu Lahr"));
-        aufFx(() -> {
-            platz.waehleRegister(Recherchearbeitsplatz.Register.TITEL);
-            suche("postamt");
-        });
+    void eintragstrefferZeigtSeiteUndUnbekannteDateiIstFehlerStattFalscherSeite() throws Throwable {
+        gemischterBestand();
+        sucheUndWarte("Postordnung");
         warteBis(() -> platz.vorschau().index() == 1);
         aufFx(() -> {
             layout();
@@ -482,11 +730,8 @@ class RecherchearbeitsplatzFxTest {
             assertTrue(platz.trefferkontext().pfad().contains("Heft 2"));
             assertEquals(1, platz.trefferkontext().anzahlMarkierungen());
         });
-        dienst.block = new SeitenOCRRepository.Trefferblock(List.of(treffer(9, "fehlt.jpg", "Original-OCR")), 0, 1, false);
-        aufFx(() -> {
-            platz.waehleRegister(Recherchearbeitsplatz.Register.VOLLTEXT);
-            suche("Postamt");
-        });
+        dienst.seiten.put(7, List.of(new Seite(new Seitenort(9, 9, "fehlt.jpg", null), "Postamt", null)));
+        aufFx(() -> suche("Postamt"));
         warteBis(() -> platz.vorschau().inhalt() != null
                 && platz.vorschau().inhalt().getStyleClass().contains("ord-listenzustand-fehler"));
         aufFx(() -> assertNull(platz.vorschau().angezeigtesBild(), "keine falsche Originalseite"));
@@ -494,14 +739,12 @@ class RecherchearbeitsplatzFxTest {
 
     @Test
     void schnellerTrefferwechselZeigtNurDenZuletztGewaehltenKontext() throws Throwable {
-        dienst.block = new SeitenOCRRepository.Trefferblock(List.of(
-                treffer(1, "s001.jpg", "Original-OCR"), treffer(2, "s002.jpg", "Original-OCR")), 0, 2, false);
         aufFx(() -> suche("Postamt"));
         warteBis(() -> platz.trefferkontext().angezeigterText().contains("s001.jpg"));
         dienst.ocrSperre = new CountDownLatch(1);
         aufFx(() -> {
-            platz.ocrtreffer().getSelectionModel().select(1);
-            platz.ocrtreffer().getSelectionModel().select(0);
+            platz.tabelle().getSelectionModel().select(1);
+            platz.tabelle().getSelectionModel().select(0);
         });
         dienst.ocrSperre.countDown();
         Thread.sleep(150);
@@ -511,57 +754,34 @@ class RecherchearbeitsplatzFxTest {
         });
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {OcrSuche.BAND, OcrSuche.GEBIET})
-    void ocrBlaetternBehaeltUrspruenglichenBereichUndTrefferzaehlung(String bereich) throws Throwable {
-        int groesse = OcrSuche.TREFFER_PRO_SEITE;
-        var ersteTreffer = java.util.stream.IntStream.rangeClosed(1, groesse)
-                .mapToObj(id -> treffer(id, "s001.jpg", "Original-OCR")).toList();
-        var ersterBlock = new SeitenOCRRepository.Trefferblock(ersteTreffer, 0, 1300, true);
-        var letzterTreffer = treffer(groesse + 1, "s002.jpg", "Original-OCR");
-        dienst.block = ersterBlock;
-        dienst.sperre = new CountDownLatch(1);
-        aufFx(() -> {
-            platz.ocrbereich().setValue(bereich);
-            suche("Postamt");
-        });
-        warteBis(() -> dienst.anfragen.size() == 1);
-        aufFx(() -> {
-            haupt.gebiet = "Bayern";
-            haupt.bandId = 9;
-        });
-        dienst.sperre.countDown();
-        warteBis(() -> !platz.weitereTreffer().isDisabled());
+    // ------------------------------------------------------------------ Fenster, Einklappen, Breiten
 
-        dienst.block = new SeitenOCRRepository.Trefferblock(List.of(letzterTreffer), 1300, 1301, false);
-        aufFx(() -> platz.weitereTreffer().fire());
-        warteBis(() -> !platz.vorherigeTreffer().isDisabled());
+    @Test
+    void einstiegBestimmtNurDieVorauswahlDerQuellen() throws Throwable {
         aufFx(() -> {
-            assertEquals(List.of(letzterTreffer), platz.ocrtreffer().getItems());
-            assertTrue(platz.status().getText().startsWith("Treffer 1001-1001"));
-            assertTrue(platz.weitereTreffer().isDisabled());
+            szene.setRoot(new javafx.scene.layout.Pane());
+            platz.zeige(Recherchearbeitsplatz.Einstieg.EINTRAEGE);
+            assertFalse(platz.quelle(Treffer.Quelle.OCR).isSelected());
+            platz.quelle(Treffer.Quelle.ABSCHNITTE).setSelected(false);
+            platz.zeige(Recherchearbeitsplatz.Einstieg.VOLLTEXT);
+            assertTrue(platz.quelle(Treffer.Quelle.OCR).isSelected());
+            assertFalse(platz.quelle(Treffer.Quelle.ABSCHNITTE).isSelected(), "eigene Wahl bleibt");
         });
-
-        dienst.block = ersterBlock;
-        aufFx(() -> platz.vorherigeTreffer().fire());
-        warteBis(() -> !platz.weitereTreffer().isDisabled());
-        aufFx(() -> {
-            assertEquals(ersteTreffer, platz.ocrtreffer().getItems());
-            assertTrue(platz.status().getText().startsWith("Treffer 1-1000"));
-        });
-        assertEquals(List.of(0, 1300, 0), dienst.anfragen.stream().map(OcrSuche.Anfrage::position).toList());
-        assertEquals(List.of("Baden|7|Baden – 1838", "Baden|7|Baden – 1838", "Baden|7|Baden – 1838"),
-                dienst.volltextbereiche);
-
-        dienst.block = new SeitenOCRRepository.Trefferblock(List.of(), 0, 0, false);
-        aufFx(() -> suche("Postamt"));
-        warteBis(() -> dienst.anfragen.size() == 4 && !platz.laeuftProperty().get());
-        assertEquals("Bayern|9|Bayern – 1838", dienst.volltextbereiche.getLast());
-        assertEquals(0, dienst.anfragen.getLast().position());
-        assertEquals(0, dienst.anfragen.getLast().offset());
     }
 
-    // ------------------------------------------------------------------ Fenster, Einklappen, Breiten
+    @Test
+    void schliessenBeendetDieLaufendeSuche() throws Throwable {
+        dienst.sperre = new CountDownLatch(1);
+        aufFx(() -> {
+            szene.setRoot(new javafx.scene.layout.Pane());
+            platz.zeige(Recherchearbeitsplatz.Einstieg.VOLLTEXT);
+            suche("Postamt");
+        });
+        warteBis(() -> !dienst.gelesen.isEmpty());
+        aufFx(() -> platz.fenster().close());
+        warteBis(() -> dienst.offen.get() == 0 && !platz.laeuftProperty().get());
+        aufFx(() -> assertTrue(platz.status().getText().startsWith("Abgebrochen nach Band 0 von 1")));
+    }
 
     @Test
     void einzelinstanzUndGespeicherteFensterlage() throws Throwable {
@@ -570,9 +790,9 @@ class RecherchearbeitsplatzFxTest {
         aufFx(() -> {
             szene.setRoot(new javafx.scene.layout.Pane());
             platz.ladeLage(gespeichert, false);
-            platz.zeige(Recherchearbeitsplatz.Register.TITEL);
+            platz.zeige(Recherchearbeitsplatz.Einstieg.EINTRAEGE);
             var erstes = platz.fenster();
-            platz.zeige(Recherchearbeitsplatz.Register.VOLLTEXT);
+            platz.zeige(Recherchearbeitsplatz.Einstieg.VOLLTEXT);
             assertSame(erstes, platz.fenster(), "Einzelinstanz");
             assertEquals(1, Window.getWindows().stream().filter(w -> w instanceof javafx.stage.Stage s
                     && Recherchearbeitsplatz.TITEL.equals(s.getTitle())).count());
@@ -585,7 +805,7 @@ class RecherchearbeitsplatzFxTest {
             assertEquals(gespeichert.getMinX() + 40, platz.lage().getMinX(), 0.5);
             assertFalse(platz.maximiert());
             platz.fenster().hide();
-            platz.zeige(Recherchearbeitsplatz.Register.TITEL);
+            platz.zeige(Recherchearbeitsplatz.Einstieg.EINTRAEGE);
             assertEquals(gespeichert.getMinX() + 40, platz.fenster().getX(), 0.5, "Lage bleibt erhalten");
         });
     }
@@ -594,7 +814,7 @@ class RecherchearbeitsplatzFxTest {
     void schliessenMerktMaximierungAuchBeiAusgeblendetemFenster() throws Throwable {
         aufFx(() -> {
             szene.setRoot(new javafx.scene.layout.Pane());
-            platz.zeige(Recherchearbeitsplatz.Register.VOLLTEXT);
+            platz.zeige(Recherchearbeitsplatz.Einstieg.VOLLTEXT);
             platz.fenster().setMaximized(true);
         });
         warteBis(() -> platz.fenster().isMaximized());
@@ -602,7 +822,7 @@ class RecherchearbeitsplatzFxTest {
             platz.fenster().close();
             platz.merkeLage();
             assertTrue(platz.maximiert());
-            platz.zeige(Recherchearbeitsplatz.Register.VOLLTEXT);
+            platz.zeige(Recherchearbeitsplatz.Einstieg.VOLLTEXT);
             assertTrue(platz.fenster().isMaximized());
             platz.fenster().setMaximized(false);
         });
@@ -610,30 +830,29 @@ class RecherchearbeitsplatzFxTest {
         aufFx(() -> {
             platz.fenster().close();
             assertFalse(platz.maximiert());
-            platz.zeige(Recherchearbeitsplatz.Register.VOLLTEXT);
+            platz.zeige(Recherchearbeitsplatz.Einstieg.VOLLTEXT);
             assertFalse(platz.fenster().isMaximized());
         });
     }
 
     @Test
     void schliessenUndWiederoeffnenLaedtGewaehltenTextUndBildErneut() throws Throwable {
-        var treffer = treffer(2, "s002.jpg", "Original-OCR");
-        dienst.block = new SeitenOCRRepository.Trefferblock(List.of(treffer), 0, 1, false);
+        dienst.seiten.put(7, dienst.seiten.get(7).subList(1, 2));
         dienst.ocrSperre = new CountDownLatch(1);
         dienst.bildSperre = new CountDownLatch(1);
         aufFx(() -> {
             szene.setRoot(new javafx.scene.layout.Pane());
-            platz.zeige(Recherchearbeitsplatz.Register.VOLLTEXT);
+            platz.zeige(Recherchearbeitsplatz.Einstieg.VOLLTEXT);
             suche("Postamt");
         });
         assertTrue(dienst.ocrGestartet.await(10, TimeUnit.SECONDS));
         assertTrue(dienst.bildGestartet.await(10, TimeUnit.SECONDS));
         aufFx(() -> {
             platz.fenster().close();
-            assertSame(treffer, platz.ocrtreffer().getSelectionModel().getSelectedItem());
+            assertNotNull(platz.tabelle().getSelectionModel().getSelectedItem());
             assertTrue(platz.trefferkontext().angezeigterText().isEmpty());
             assertEquals(-1, platz.vorschau().index());
-            platz.zeige(Recherchearbeitsplatz.Register.VOLLTEXT);
+            platz.zeige(Recherchearbeitsplatz.Einstieg.VOLLTEXT);
             assertTrue(platz.trefferkontext().angezeigterText().isEmpty());
             assertEquals(-1, platz.vorschau().index());
         });
@@ -692,10 +911,9 @@ class RecherchearbeitsplatzFxTest {
         assertThrows(ClassNotFoundException.class, () -> Class.forName("de.kluecki.ocr.OcrSucheDialog"));
         assertThrows(ClassNotFoundException.class, () -> Class.forName("de.kluecki.db.UI.HeftEintragSucheDialog"));
         assertTrue(Recherchearbeitsplatz.suchhilfetext().contains("alle Gebiete"));
-        assertTrue(Recherchearbeitsplatz.suchhilfetext().contains("höchstens 50 Suchteile"));
+        assertTrue(Recherchearbeitsplatz.suchhilfetext().contains("Höchstens 50 Suchwörter"));
         assertTrue(Recherchearbeitsplatz.suchhilfetext().contains("Beim ersten Öffnen sind beide Felder leer."));
-        assertFalse(Recherchearbeitsplatz.suchhilfetext().contains("derzeit bei der Suche im"),
-                "Suchhilfe nennt die korrigierte Jahrbereichsregel");
+        assertFalse(Recherchearbeitsplatz.suchhilfetext().contains("Register"), "Suchhilfe beschreibt die gemeinsame Suche");
     }
 
     // ------------------------------------------------------------------ Hilfen
@@ -757,78 +975,10 @@ class RecherchearbeitsplatzFxTest {
     }
 
     @Test
-    void mehrwortgrenzeInAllenBereichen() throws Throwable {
-        int n = 0;
-        for (String bereich : OcrSuche.BEREICHE) {
-            var zuLang = OcrSuche.Anfrage.erste("a ".repeat(51), "enthält alle Wörter", bereich, null, null);
-            assertThrows(IllegalArgumentException.class, () -> OcrSuche.suche(null, zuLang, 7, "Baden", "", null));
-            for (int anzahl : List.of(49, 50, 51)) {
-                aufFx(() -> {
-                    platz.ocrbereich().setValue(bereich);
-                    platz.suchart().setValue("enthält alle Wörter");
-                    suche("  Wort   ".repeat(anzahl));
-                    if (anzahl == 51) assertTrue(platz.status().getText().contains("höchstens 50"));
-                });
-                if (anzahl <= 50) {
-                    int erwartet = ++n;
-                    warteBis(() -> dienst.anfragen.size() == erwartet && !platz.laeuftProperty().get());
-                }
-                assertEquals(n, dienst.anfragen.size());
-            }
-        }
-        aufFx(() -> {
-            platz.suchart().setValue("enthält");
-            suche("Wort ".repeat(51));
-        });
-        warteBis(() -> dienst.anfragen.size() == 7);
-    }
-
-    @Test
-    void bandjahrWirdNieFilterUndBewussteOffeneGrenzenBleiben() throws Throwable {
-        aufFx(() -> {
-            assertTrue(platz.jahrVon().isDisabled());
-            platz.ocrbereich().setValue(OcrSuche.GEBIET);
-            assertEquals("", platz.jahrVon().getText());
-            assertEquals("", platz.jahrBis().getText());
-            platz.jahrVon().setText("1838"); // bewusst gleich dem Bandjahr
-            platz.ocrbereich().setValue(OcrSuche.BAND);
-            assertEquals("", platz.jahrVon().getText());
-            platz.ocrbereich().setValue(OcrSuche.ALLE_GEBIETE);
-            assertEquals("1838", platz.jahrVon().getText());
-            assertEquals("", platz.jahrBis().getText());
-            suche("Post");
-        });
-        warteBis(() -> dienst.anfragen.size() == 1 && !platz.laeuftProperty().get());
-        assertEquals(1838, dienst.anfragen.getFirst().jahrVon());
-        assertNull(dienst.anfragen.getFirst().jahrBis());
-        aufFx(() -> {
-            assertTrue(platz.status().getText().contains("1838–…"));
-            platz.jahrVon().clear();
-            platz.jahrBis().setText("1850");
-            platz.neueSuche();
-            assertEquals("1850", platz.jahrBis().getText());
-            platz.ocrbereich().setValue(OcrSuche.GEBIET);
-            suche("Post");
-        });
-        warteBis(() -> dienst.anfragen.size() == 2);
-        assertNull(dienst.anfragen.getLast().jahrVon());
-        assertEquals(1850, dienst.anfragen.getLast().jahrBis());
-    }
-
-    @Test
-    void mehrjahresbandMitOffenenGrenzen() {
-        assertTrue(SeitenOCRRepository.imJahrbereich(1838, 1838, 1842, 1842, null));
-        assertTrue(SeitenOCRRepository.imJahrbereich(1838, 1838, 1842, null, 1838));
-        assertFalse(SeitenOCRRepository.imJahrbereich(1838, 1838, 1842, 1843, null));
-        assertFalse(SeitenOCRRepository.imJahrbereich(1838, 1838, 1842, null, 1837));
-    }
-
-    @Test
-    void lokaleSuchhilfeUnterscheidetBereicheUndErklaertTreffer() {
+    void lokaleSuchhilfeErklaertSuchformenUndTreffer() {
         String hilfe = Recherchearbeitsplatz.suchhilfetext().replaceAll("\\s+", " ");
-        for (String text : List.of("gewähltes Gebiet", "aktuelles Gebiet", "innerhalb eines längeren Wortes",
-                "Pfeilen im Trefferkontext", "Pfeile im OCR-Bereich des Hauptfensters",
-                "Im Hauptfenster öffnen", "Abbrechen")) {
+        for (String text : List.of("ganzes Wort", "NAHE/5", "Trennung vermutet", "Forschungsnotizen",
+                "Pfeilen im Trefferkontext", "Im Hauptfenster öffnen", "Abbrechen", "unvollständig")) {
             assertTrue(hilfe.contains(text), text);
         }
     }
