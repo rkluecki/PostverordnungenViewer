@@ -8,7 +8,7 @@ import java.util.List;
  * Der Text selbst wird nicht im Speicher gehalten; Fundstellen ermittelt derselbe {@link Suchkern} beim Anzeigen.
  */
 public record Treffer(Herkunft herkunft, Bestand.Band band, Bestand.Eintrag eintrag, Bestand.Seitenort seite,
-                      Klasse klasse, String suchgrund, String ausschnitt) {
+                      Klasse klasse, int abweichungen, String suchgrund, String ausschnitt) {
 
     /** Auswählbare Suchquelle. */
     public enum Quelle {
@@ -49,8 +49,9 @@ public record Treffer(Herkunft herkunft, Bestand.Band band, Bestand.Eintrag eint
         }
     }
 
-    /** Klasse, Gebiet, Jahr, Band, Seite; danach eindeutig nach Herkunft und Kennung. */
+    /** Klasse, Abweichungen, Gebiet, Jahr, Band, Seite; danach eindeutig nach Herkunft und Kennung. */
     public static final Comparator<Treffer> ORDNUNG = Comparator.comparing(Treffer::klasse)
+            .thenComparingInt(Treffer::abweichungen)
             .thenComparing(t -> t.band().gebiet(), Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER))
             .thenComparingInt(t -> t.band().ordnungsjahr())
             .thenComparingInt(t -> t.band().id())
@@ -86,7 +87,7 @@ public record Treffer(Herkunft herkunft, Bestand.Band band, Bestand.Eintrag eint
 
     static Treffer aus(Bestand.Eintrag e, boolean mitNotiz, Suchkern kern) {
         Suchtext text = e.suchtext(mitNotiz);
-        var a = kern.werteAus(text);
+        var a = kern.werteAus(text, e.zeitraum());
         if (a == null) {
             return null;
         }
@@ -94,12 +95,16 @@ public record Treffer(Herkunft herkunft, Bestand.Band band, Bestand.Eintrag eint
             case HEFTEINTRAG -> Herkunft.HEFTEINTRAG;
             case INHALTSEINHEIT -> Herkunft.INHALTSEINHEIT;
             case ABSCHNITT -> Herkunft.ABSCHNITT;
-        }, e.band(), e, null, a.klasse(), zusatz(a, text.nurInNotiz(a.stellen()) ? " · nur in der Forschungsnotiz" : ""),
+        }, e.band(), e, null, a.klasse(), a.abweichungen(), zusatz(a, text.nurInNotiz(a.stellen()) ? " · nur in der Forschungsnotiz" : ""),
                 Suchkern.ausschnitt(text.text(), a));
     }
 
     static Treffer aus(Bestand.Band band, Bestand.Seite s, Suchkern kern) {
-        var t = kern.werteSeiteAus(s.original(), s.korrigiert());
+        return aus(band, s, Suchkern.Seitentext.aus(s.original(), s.korrigiert()), kern);
+    }
+
+    static Treffer aus(Bestand.Band band, Bestand.Seite s, Suchkern.Seitentext text, Suchkern kern) {
+        var t = kern.werteSeiteAus(text, band.zeitraum());
         if (t == null) {
             return null;
         }
@@ -111,25 +116,33 @@ public record Treffer(Herkunft herkunft, Bestand.Band band, Bestand.Eintrag eint
                 korrigiert ? s.korrigiert() : s.original()), t.auswertung());
         if (t.beide() && !t.original().suchgrund().equals(t.korrigiert().suchgrund())) {
             grund = "Korrigiert: " + zusatz(t.korrigiert(), "") + " · Original: " + zusatz(t.original(), "");
-            if (t.besteKlasse() != t.korrigiert().klasse()) {
+            if (t.beste() != t.korrigiert()) {
                 ausschnitt = "Korrigiert: " + ausschnitt + " · Original: "
                         + Suchkern.ausschnitt(Suchtext.einheitlicheZeilenenden(s.original()), t.original());
             }
         }
         return new Treffer(korrigiert ? Herkunft.OCR_KORRIGIERT : Herkunft.OCR_ORIGINAL, band, null, s.ort(),
-                t.besteKlasse(), grund, ausschnitt);
+                t.beste().klasse(), t.beste().abweichungen(), grund, ausschnitt);
     }
 
     /** Beim Nachladen dieselbe Seitenprüfung wie in der Liste, auch für NICHT in der anderen Fassung. */
     public List<Fundstelle> ocrFundstellen(Suchkern kern, String original, String korrigiert) {
-        var t = kern.werteSeiteAus(original, korrigiert);
-        if (t == null) return List.of();
-        var anzeige = herkunft == Herkunft.OCR_KORRIGIERT ? t.korrigiert() : t.original();
+        var anzeige = ocrAuswertung(kern, original, korrigiert);
         return anzeige == null ? List.of() : anzeige.stellen();
     }
 
+    /** Auswertung der angezeigten Fassung oder {@code null}. */
+    public Suchkern.Auswertung ocrAuswertung(Suchkern kern, String original, String korrigiert) {
+        var t = kern.werteSeiteAus(original, korrigiert, band.zeitraum());
+        return t == null ? null : herkunft == Herkunft.OCR_KORRIGIERT ? t.korrigiert() : t.original();
+    }
+
     private static String zusatz(Suchkern.Auswertung a, String zusatz) {
-        return a.suchgrund() + zusatz + (a.ausschlussVermutet()
-                ? " · ausgeschlossenes Wort möglicherweise vorhanden (Trennung vermutet)" : "");
+        return a.suchgrund() + zusatz + (a.ausschluss() == null ? ""
+                : " · ausgeschlossenes Wort möglicherweise vorhanden (" + switch (a.ausschluss()) {
+                    case NAEHERUNG -> "nur ähnliche Schreibung";
+                    case VARIANTE -> "Variante zeitlich nicht gesichert oder unsicher getrennt";
+                    default -> Klasse.VERMUTET.text();
+                } + ")");
     }
 }

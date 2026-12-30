@@ -882,6 +882,29 @@
     -fx-stroke: -ord-warnung;
     -fx-stroke-dash-array: 4 3;
 }
+/* ORD-SUCHE.03: belegte Variante und bloße Näherung unterscheiden sich in Fläche und Rand */
+.ord-kontext-markierung-variante {
+    -fx-fill: -ord-erfolg-hell;
+    -fx-stroke: -ord-erfolg;
+    -fx-stroke-width: 1;
+}
+.ord-kontext-markierung-naeherung {
+    -fx-fill: -ord-warnung-hell;
+    -fx-stroke: -ord-warnung;
+    -fx-stroke-dash-array: 1 3;
+}
+.ord-kontext-markierung-variante.ord-kontext-markierung-aktuell,
+.ord-kontext-markierung-naeherung.ord-kontext-markierung-aktuell {
+    -fx-stroke-width: 2;
+}
+.ord-suchassistent {
+    -fx-padding: 12;
+    -fx-alignment: center;
+}
+.ord-suchassistent-rollen,
+.ord-suchassistent-rollen > .viewport {
+    -fx-background-color: transparent;
+}
 /* zwei Textzeilen je Treffer: Fundort und Suchgrund bleiben lesbar */
 .table-view.ord-tabelle.ord-trefferliste {
     -fx-fixed-cell-size: 44px;

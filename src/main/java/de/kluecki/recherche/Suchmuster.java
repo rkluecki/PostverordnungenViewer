@@ -22,9 +22,22 @@ final class Suchmuster {
     private final boolean hintenOffen;
     private final boolean langesS;
     private final String roh;
+    /** Lage jedes Zeichens in der Eingabezeile. */
+    private final int[] stellen;
+    /** Zerlegung für die unscharfe Suche; leer bei Platzhaltern. */
+    private final List<Baustein> bausteine;
+
+    private enum Art { WORT, ZEICHEN, LEERRAUM }
+
+    /**
+     * Wort aus Buchstaben, einzelnes genau zu treffendes Zeichen (auch jedes Zeichen eines Worts mit Ziffern) oder
+     * Leerraum; {@code von} und {@code bis} zählen in {@link #roh}.
+     */
+    private record Baustein(Art art, char[] zeichen, int von, int bis) {
+    }
 
     /** @param zeichen Eingabe ohne Maskierung; {@code platzhalter[i]}: das Zeichen i wirkt als Platzhalter */
-    Suchmuster(String eingabe, String zeichen, boolean[] platzhalter) {
+    Suchmuster(String eingabe, String zeichen, boolean[] platzhalter, int[] stellen) {
         this.eingabe = eingabe;
         List<Integer> t = new ArrayList<>();
         boolean fest = false;
@@ -67,6 +80,279 @@ final class Suchmuster {
         teile = t.stream().mapToInt(Integer::intValue).toArray();
         langesS = zeichen.indexOf('ſ') >= 0;
         roh = zeichen;
+        this.stellen = stellen;
+        boolean mitPlatzhalter = false;
+        for (boolean p : platzhalter) {
+            mitPlatzhalter |= p;
+        }
+        bausteine = mitPlatzhalter ? List.of() : zerlege(zeichen);
+    }
+
+    private static List<Baustein> zerlege(String t) {
+        List<Baustein> liste = new ArrayList<>();
+        int i = 0;
+        while (i < t.length()) {
+            int j = i + 1;
+            char c = t.charAt(i);
+            if (Character.isWhitespace(c)) {
+                while (j < t.length() && Character.isWhitespace(t.charAt(j))) j++;
+                if (i > 0 && j < t.length()) {
+                    liste.add(new Baustein(Art.LEERRAUM, null, i, j));
+                }
+            } else if (Character.isLetterOrDigit(c)) {
+                while (j < t.length() && Character.isLetterOrDigit(t.charAt(j))) j++;
+                if (t.substring(i, j).chars().allMatch(Character::isLetter)) {
+                    liste.add(baustein(Art.WORT, t, i, j));
+                } else {
+                    for (int k = i; k < j; k++) liste.add(baustein(Art.ZEICHEN, t, k, k + 1));
+                }
+            } else {
+                liste.add(baustein(Art.ZEICHEN, t, i, j));
+            }
+            i = j;
+        }
+        return liste;
+    }
+
+    private static Baustein baustein(Art art, String t, int von, int bis) {
+        char[] z = new char[bis - von];
+        for (int k = 0; k < z.length; k++) {
+            z[k] = Vergleichstext.vergleichszeichen(t.charAt(von + k));
+        }
+        return new Baustein(art, z, von, bis);
+    }
+
+    /** Besteht der Begriff nur aus Wörtern, ohne Ziffern, Satzzeichen und Platzhalter? */
+    boolean nurWoerter() {
+        return !bausteine.isEmpty() && bausteine.stream().noneMatch(b -> b.art() == Art.ZEICHEN);
+    }
+
+    boolean hatPlatzhalter() {
+        return bausteine.isEmpty();
+    }
+
+    /** Suchtext ohne Maskierung. */
+    String wortlaut() {
+        return roh;
+    }
+
+    // ---------------------------------------------------------------- Unscharfe Suche (ORD-166)
+
+    /** Mindestlängen 4, 7 und 11 Buchstaben für 1, 2 und 3 Abweichungen. */
+    static int hoechstens(int buchstaben) {
+        return buchstaben < 4 ? 0 : buchstaben < 7 ? 1 : buchstaben < 11 ? 2 : 3;
+    }
+
+    /** Wörter mit herabgesetzter Toleranz, zur Anzeige. */
+    List<String> herabgesetzt(int toleranz) {
+        if (hatPlatzhalter()) {
+            return List.of("„" + eingabe + "“: keine (Platzhalter)");
+        }
+        List<String> liste = new ArrayList<>();
+        for (int i = 0; i < bausteine.size(); i++) {
+            Baustein b = bausteine.get(i);
+            if (b.art() == Art.WORT && hoechstens(b.zeichen().length) < toleranz) {
+                int stufe = hoechstens(b.zeichen().length);
+                liste.add("„" + roh.substring(b.von(), b.bis()) + "“: " + (stufe == 0 ? "keine" : "höchstens " + stufe)
+                        + " (" + b.zeichen().length + " Buchstaben)");
+            } else if (b.art() == Art.ZEICHEN && Character.isLetterOrDigit(b.zeichen()[0])) {
+                int j = i;
+                while (j + 1 < bausteine.size() && bausteine.get(j + 1).art() == Art.ZEICHEN
+                        && Character.isLetterOrDigit(bausteine.get(j + 1).zeichen()[0])) j++;
+                liste.add("„" + roh.substring(b.von(), bausteine.get(j).bis()) + "“: keine (Ziffern)");
+                i = j;
+            }
+        }
+        return liste;
+    }
+
+    /** Einzelnes Wort dieses Begriffs mit seiner Lage in der Eingabezeile, für den Suchassistenten. */
+    record Einzelwort(Suchmuster muster, String text, int buchstaben, int von, int bis) {
+    }
+
+    List<Einzelwort> einzelwoerter() {
+        return bausteine.stream().filter(b -> b.art() == Art.WORT).map(b -> {
+            String t = roh.substring(b.von(), b.bis());
+            return new Einzelwort(new Suchmuster(t, t, new boolean[t.length()],
+                    java.util.Arrays.copyOfRange(stellen, b.von(), b.bis())), t, t.length(),
+                    stellen[b.von()], stellen[b.bis() - 1] + 1);
+        }).toList();
+    }
+
+    /**
+     * Stellen mit mindestens einer Abweichung, unabhängig von besseren Fundstellen an derselben Stelle. Die
+     * Toleranz gilt je Wort. Steht der gefundene Text innerhalb eines längeren Worts, muss der angeschnittene Rand
+     * genau stimmen; sonst träfe jedes Wort, dem nur ein Randbuchstabe fehlt.
+     */
+    List<Stelle> aehnliche(Vergleichstext text, int toleranz, boolean ganzesWort, boolean vermutete,
+                           boolean bruchstuecke) {
+        int groesste = 0;
+        for (Baustein b : bausteine) {
+            groesste = Math.max(groesste, b.art() == Art.WORT ? hoechstens(b.zeichen().length) : 0);
+        }
+        return Math.min(groesste, toleranz) == 0 ? List.of()
+                : new Naeherungslauf(text, toleranz, ganzesWort, vermutete, bruchstuecke).suche();
+    }
+
+    private final class Naeherungslauf {
+        private static final int GROSS = 1 << 20;
+        private final Vergleichstext text;
+        private final char[] z;
+        private final boolean ganzesWort;
+        private final boolean vermutete;
+        private final boolean bruchstuecke;
+        private final Lauf lauf;
+        private final int[] stufen = new int[bausteine.size()];
+        private final int[][] zeilen = new int[bausteine.size()][];
+        private List<Stelle> gefunden = List.of();
+
+        Naeherungslauf(Vergleichstext text, int toleranz, boolean ganzesWort, boolean vermutete, boolean bruchstuecke) {
+            this.text = text;
+            this.z = text.z;
+            this.ganzesWort = ganzesWort;
+            this.vermutete = vermutete;
+            this.bruchstuecke = bruchstuecke;
+            this.lauf = new Lauf(text, ganzesWort, vermutete, bruchstuecke);
+            for (int i = 0; i < stufen.length; i++) {
+                if (bausteine.get(i).art() == Art.WORT) {
+                    stufen[i] = Math.min(toleranz, hoechstens(bausteine.get(i).zeichen().length));
+                    zeilen[i] = new int[bausteine.get(i).zeichen().length + 1];
+                }
+            }
+        }
+
+        List<Stelle> suche() {
+            Baustein erster = bausteine.getFirst();
+            char anfang = erster.zeichen()[0];
+            for (int t = 0; t < text.n; t++) {
+                boolean moeglich = erster.art() == Art.WORT
+                        ? !ganzesWort && z[t] == anfang || text.wortanfang(t, bruchstuecke)
+                        : (z[t] == anfang || text.istStrich(t, anfang))
+                                && (!ganzesWort || t == 0 || !lauf.imSelbenWort(t - 1));
+                if (moeglich) {
+                    lauf.beginne(t);
+                    weiter(0, t, 0);
+                }
+            }
+            return gefunden;
+        }
+
+        private void weiter(int nr, int t, int summe) {
+            if (nr == bausteine.size()) {
+                if (!ganzesWort || t >= text.n || z[t - 1] == Vergleichstext.TRENNUNG || !lauf.imSelbenWort(t)) {
+                    melde(t, summe);
+                }
+                return;
+            }
+            Baustein b = bausteine.get(nr);
+            if (b.art() == Art.WORT) {
+                wort(nr, b.zeichen(), t, summe);
+            } else if (t < text.n) {
+                if (b.art() == Art.LEERRAUM) {
+                    if (z[t] == ' ' || z[t] == Vergleichstext.UMBRUCH) {
+                        weiter(nr + 1, t + 1, summe);
+                    }
+                } else if (text.istStrich(t, b.zeichen()[0])) {
+                    boolean leer = nr + 1 < bausteine.size() && bausteine.get(nr + 1).art() == Art.LEERRAUM;
+                    weiter(leer ? nr + 2 : nr + 1, t + 1, summe);
+                } else if (z[t] == b.zeichen()[0]) {
+                    weiter(nr + 1, t + 1, summe);
+                } else if (z[t] == Vergleichstext.TRENNUNG && nr > 0 && Character.isLetterOrDigit(b.zeichen()[0])
+                        && bausteine.get(nr - 1).art() == Art.ZEICHEN
+                        && Character.isLetterOrDigit(bausteine.get(nr - 1).zeichen()[0]) && t + 1 < text.n && z[t + 1] == b.zeichen()[0]) {
+                    lauf.bruecke(t);   // getrenntes Wort mit Ziffern
+                    weiter(nr + 1, t + 2, summe);
+                    lauf.anzahl--;
+                }
+            }
+        }
+
+        /** Editierabstand zeichenweise ab {@code t}, nur im Band der erlaubten Abweichungen. */
+        private void wort(int nr, char[] p, int t, int summe) {
+            int k = stufen[nr];
+            int m = p.length;
+            int[] zeile = zeilen[nr];
+            for (int j = 0; j <= m; j++) {
+                zeile[j] = j <= k ? j : GROSS;
+            }
+            int gemerkt = lauf.anzahl;
+            boolean umbruch = false;
+            int i = 0;
+            for (int q = t; q < text.n; q++) {
+                char c = z[q];
+                if (i > 0 && (c == Vergleichstext.TRENNUNG
+                        || c == Vergleichstext.UMBRUCH && vermutete && !umbruch)) {
+                    umbruch |= c == Vergleichstext.UMBRUCH;
+                    lauf.bruecke(q);
+                    continue;
+                }
+                i++;
+                int von = Math.max(1, i - k);
+                int bis = Math.min(m, i + k);
+                if (!Vergleichstext.wortzeichen(c) || von > bis) {
+                    break;
+                }
+                int schraeg = zeile[von - 1];
+                int links = von == 1 ? i : GROSS;
+                zeile[von - 1] = links;
+                int kleinste = links;
+                for (int j = von; j <= bis; j++) {
+                    int neu = Math.min(schraeg + (p[j - 1] == c ? 0 : 1), Math.min(zeile[j], links) + 1);
+                    schraeg = zeile[j];
+                    zeile[j] = neu;
+                    links = neu;
+                    kleinste = Math.min(kleinste, neu);
+                }
+                if (kleinste > k) {
+                    break;
+                }
+                if (bis == m && zeile[m] <= k) {
+                    if (nr + 1 < bausteine.size()) {
+                        weiter(nr + 1, q + 1, summe + zeile[m]);
+                    } else if (q + 1 >= text.n || !lauf.imSelbenWort(q + 1) || !ganzesWort && c == p[m - 1]) {
+                        melde(q + 1, summe + zeile[m]);
+                    }
+                }
+            }
+            lauf.anzahl = gemerkt;
+        }
+
+        private void melde(int ende, int abweichungen) {
+            if (abweichungen == 0 || !lauf.vermutungTraegt(ende)) {
+                return;   // ohne Abweichung findet es die genaue Suche
+            }
+            Stelle s = lauf.stelle(lauf.start, ende);
+            String schreibung = text.original.substring(s.fund().start(), s.fund().ende())
+                    .replaceAll("\\s*[\\r\\n\\u2028\\u2029]\\s*", " / ").replaceAll("\\s+", " ");
+            if (gefunden.isEmpty()) {
+                gefunden = new ArrayList<>();
+            }
+            gefunden.add(new Stelle(s.von(), s.bis(), s.fund().als(Klasse.NAEHERUNG, abweichungen, "„" + schreibung
+                    + "“, " + abweichungen + (abweichungen == 1 ? " Abweichung" : " Abweichungen") + " von „"
+                    + eingabe + "“")));
+        }
+    }
+
+    /**
+     * Ergänzt schwächere Fundstellen desselben Begriffs, soweit keine bessere sie enthält oder in ihnen liegt.
+     * An einer Stelle steht damit nur die beste Erklärung.
+     */
+    static List<Stelle> ergaenze(List<Stelle> bessere, List<Stelle> weitere) {
+        if (weitere.isEmpty()) {
+            return bessere;
+        }
+        List<Stelle> alle = new ArrayList<>(bessere);
+        weitere.stream().sorted(java.util.Comparator.comparingInt((Stelle s) -> s.fund().rang())
+                .thenComparing(s -> s.fund().gruende().contains(Grund.VERMUTETE_TRENNUNG))
+                .thenComparingInt(s -> s.von() - s.bis()).thenComparingInt(Stelle::von)).forEach(s -> {
+                    for (Stelle a : alle) {
+                        if (a.von() <= s.von() && a.bis() >= s.bis() || s.von() <= a.von() && s.bis() >= a.bis()) {
+                            return;
+                        }
+                    }
+                    alle.add(s);
+                });
+        return alle;
     }
 
     String eingabe() {

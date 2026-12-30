@@ -1,0 +1,18 @@
+#Ortsnamenvarianten
+#Format	1
+#Herkunft	Itinerarium (SYNTHETISCHE TESTDATEN)
+#Exportversion	Test-1
+#ExportiertAm	2026-12-30T10:00:00
+#Datensaetze	11
+OrtID	Ansetzungsname	LandStaat	OrtNameHistorischID	HistorischerName	ZeitraumVon	ZeitraumBis	SpracheOderKontext	QuelleHinweis
+12	Prinzbach	Baden	1	Brunspach	1650-01-01	1720-12-31		Testquelle A, Bl. 3
+12	Prinzbach	Baden	2	Brunspach	1840-01-01	1870-12-31	Kanzlei	Testquelle B, S. 7
+12	Prinzbach	Baden	3	Prinßbach	1800-01-01	1820-12-31		Testquelle C
+12	Prinzbach	Baden	4	Brinsenpach				
+12	Prinzbach	Baden	5	Brünßbach				Testquelle D
+40	Brunsbach	Hessen	6	Brünßbach				Testquelle E
+50	Neustadt	Baden	7	Nova Civitas			Latein	Testquelle F
+51	Neustadt	Sachsen	8	Niwenstat	1300-01-01	1400-12-31		Testquelle G
+60	Lahr	Baden	9	Lare	1700-01-01	1600-01-01		Testquelle H
+60	Lahr	Baden	10	Lohr				–
+61	Lohr	Bayern						

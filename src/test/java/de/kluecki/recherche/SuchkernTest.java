@@ -40,7 +40,8 @@ class SuchkernTest {
             }
             tests.add(DynamicTest.dynamicTest(nummer + ": " + zeile, () -> {
                 var kern = new Suchkern(Suchanfrage.lies(f[0],
-                        new Optionen(f[1].contains("G"), !f[1].contains("O"))));
+                        new Optionen(f[1].contains("G"), !f[1].contains("O"),
+                                f[1].matches(".*[123]") ? f[1].charAt(f[1].length() - 1) - '0' : 0, null)));
                 var t = kern.werteSeiteAus(f[2], f[3]);
                 if (f[4].equals("-")) {
                     assertNull(t);
@@ -48,14 +49,15 @@ class SuchkernTest {
                 }
                 String ist = t == null ? "-" : t.auswertung().suchgrund()
                         + (t.fassung() == Suchkern.Fassung.KORRIGIERT ? " [K]" : "") + (t.beide() ? " [B]" : "")
-                        + (t.auswertung().ausschlussVermutet() ? " [?]" : "");
+                        + (t.auswertung().ausschluss() == Klasse.NAEHERUNG ? " [~]"
+                        : t.auswertung().ausschlussVermutet() ? " [?]" : "");
                 assertEquals(f[4], ist);
                 String text = t.fassung() == Suchkern.Fassung.KORRIGIERT ? f[3] : f[2];
                 assertEquals(f[5], t.auswertung().stellen().stream().map(s -> text.substring(s.start(), s.ende()))
                         .collect(Collectors.joining(" ; ")));
             }));
         }
-        assertTrue(tests.size() > 80);
+        assertTrue(tests.size() > 130);
         return tests;
     }
 

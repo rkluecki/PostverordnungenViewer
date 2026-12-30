@@ -33,6 +33,13 @@ public interface Bestand extends AutoCloseable {
             return j == null ? "ohne Jahr" : String.valueOf(j);
         }
 
+        /** Zeitraum des Bands zum Vergleich mit dem Belegzeitraum einer Variante. */
+        public Zeitraum zeitraum() {
+            return jahrVon != null && jahrBis != null ? new Zeitraum(jahrVon, jahrBis)
+                    : jahr != null ? new Zeitraum(jahr, jahr)
+                    : jahrVon != null ? new Zeitraum(jahrVon, jahrVon) : new Zeitraum(jahrBis, jahrBis);
+        }
+
         int ordnungsjahr() {
             return jahr != null ? jahr : jahrVon != null ? jahrVon : jahrBis != null ? jahrBis : Integer.MAX_VALUE;
         }
@@ -55,6 +62,11 @@ public interface Bestand extends AutoCloseable {
                    Integer abschnittId, String uebergeordnet, String nummer, String titel, LocalDate datum,
                    String beschreibung, String forschungsnotiz, int seiteVon, Integer seiteBis) {
         private static final DateTimeFormatter DATUM = DateTimeFormatter.ofPattern("dd.MM.yyyy");
+
+        /** Das Datum des Eintrags ist genauer als der Zeitraum des Bands. */
+        public Zeitraum zeitraum() {
+            return datum == null ? band.zeitraum() : new Zeitraum(datum.getYear(), datum.getYear());
+        }
 
         /**
          * Durchsuchbar sind Titel, Nummer, Datum und Beschreibung (S3). Die laufende Nummer einer Inhaltseinheit

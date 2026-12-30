@@ -15,12 +15,15 @@ import de.kluecki.db.repository.QuelleRepository;
 import de.kluecki.db.repository.RechercheRepository;
 import de.kluecki.db.repository.SeitenOCRRepository;
 import de.kluecki.recherche.Bestand;
+import de.kluecki.recherche.Klasse;
 import de.kluecki.recherche.Suchanfrage;
+import de.kluecki.recherche.Suchassistent;
 import de.kluecki.recherche.Suchkern;
 import de.kluecki.recherche.Suchlauf;
 import de.kluecki.recherche.Suchtext;
 import de.kluecki.recherche.Treffer;
 import de.kluecki.recherche.UngueltigeSuchanfrage;
+import de.kluecki.recherche.Variantenverzeichnis;
 import javafx.application.Platform;
 import javafx.beans.InvalidationListener;
 import javafx.beans.property.ReadOnlyBooleanProperty;
@@ -39,6 +42,7 @@ import javafx.scene.control.MenuButton;
 import javafx.scene.control.MenuItem;
 import javafx.scene.control.ProgressBar;
 import javafx.scene.control.ProgressIndicator;
+import javafx.scene.control.RadioMenuItem;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.SeparatorMenuItem;
 import javafx.scene.control.SplitPane;
@@ -63,6 +67,7 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
+import javafx.stage.FileChooser;
 import javafx.stage.Modality;
 import javafx.stage.Screen;
 import javafx.stage.Stage;
@@ -94,6 +99,7 @@ final class Recherchearbeitsplatz implements AutoCloseable {
 
     static final String TITEL = "Ordinata – Such- und Recherchearbeitsplatz";
     static final int TREFFER_JE_SEITE = 1000;
+    private static final String DATEI_FEHLT = "Für belegte Varianten bitte zuerst eine Variantendatei laden.";
     private static final String NOCH_KEINE_SUCHE = "Noch keine Suche gestartet.";
 
     /** Woher der Arbeitsplatz geöffnet wird; bestimmt nur die Vorauswahl der Suchquellen. */
@@ -165,6 +171,7 @@ final class Recherchearbeitsplatz implements AutoCloseable {
     private final Suchdienst dienst;
     private final Leseauftraege suchlauf = new Leseauftraege(Platform::runLater, "Recherche-Suche");
     private final Leseauftraege kontextlauf = new Leseauftraege(Platform::runLater, "Recherche-Kontext");
+    private final Leseauftraege variantenlauf = new Leseauftraege(Platform::runLater, "Recherche-Varianten");
     private final Leseauftraege vorschaulauf = new Leseauftraege(Platform::runLater, "Recherche-Vorschau");
     private final Map<Integer, List<File>> bildlisten = new HashMap<>();
     private final ReadOnlyBooleanWrapper laeuft = new ReadOnlyBooleanWrapper();
@@ -189,6 +196,16 @@ final class Recherchearbeitsplatz implements AutoCloseable {
     private final CheckBox vermutete = new CheckBox("vermutete Trennungen");
     private final CheckBox forschungsnotizen = new CheckBox("Forschungsnotizen");
     private final Label verstanden = new Label();
+    private final ComboBox<Integer> toleranz = new ComboBox<>(FXCollections.observableArrayList(0, 1, 2, 3));
+    private final CheckBox varianten = new CheckBox("belegte Varianten");
+    private final Button variantendatei = new Button("Variantendatei …");
+    private final MenuButton ortswahl = new MenuButton("Ort wählen");
+    private final Label variantenstand = new Label("keine Variantendatei geladen");
+    private final Label schreibhinweis = new Label();
+    /** Nur für diese Sitzung geladen; Ordinata speichert weder Datei noch Ortsdaten. */
+    private Variantenverzeichnis verzeichnis;
+    /** Ausdrücklich gewählte OrtID je Suchwort in Vergleichsform. */
+    private final Map<String, Integer> gewaehlteOrte = new HashMap<>();
     private final ProgressBar fortschritt = new ProgressBar();
 
     // Arbeitsbereiche
@@ -300,12 +317,13 @@ final class Recherchearbeitsplatz implements AutoCloseable {
             wahl.setMinWidth(Region.USE_PREF_SIZE);
         }
         HBox wortzeile = optionszeile(ganzesWort, vermutete, forschungsnotizen, verstanden);
+        HBox schreibzeile = baueSchreibzeile();
 
         fortschritt.getStyleClass().add("ord-suchfortschritt");
         fortschritt.setMaxWidth(Double.MAX_VALUE);
         fortschritt.setAccessibleText("Suchfortschritt");
         fortschritt.visibleProperty().bind(laeuft);
-        VBox kopf = new VBox(4, zeile, bereichszeile, wortzeile, fortschritt);
+        VBox kopf = new VBox(4, zeile, bereichszeile, wortzeile, schreibzeile, schreibhinweis, fortschritt);
         kopf.getStyleClass().add("ord-suchkopf");
 
         // ---------------------------------------------------------------- Arbeitsbereiche
@@ -345,7 +363,7 @@ final class Recherchearbeitsplatz implements AutoCloseable {
         status.setMinWidth(0);
         status.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(status, Priority.ALWAYS);
-        Symbole.beschrifte(einzelheiten, Linie.INFO, "Nicht lesbare Bände und Seiten ohne OCR-Text anzeigen");
+        Symbole.beschrifte(einzelheiten, Linie.INFO, "Sucheinstellungen, nicht lesbare Bände und Seiten ohne OCR-Text anzeigen");
         Symbole.beschrifte(erneut, Linie.REFRESH_CW, "Dieselbe Suche noch einmal vollständig ausführen");
         for (Button taste : List.of(einzelheiten, erneut)) {
             taste.managedProperty().bind(taste.visibleProperty());
@@ -507,6 +525,7 @@ final class Recherchearbeitsplatz implements AutoCloseable {
         suchlauf.close();
         kontextlauf.close();
         vorschaulauf.close();
+        variantenlauf.close();
         if (fenster != null) {
             fenster.setOnHiding(null);
             fenster.close();
@@ -566,10 +585,176 @@ final class Recherchearbeitsplatz implements AutoCloseable {
         }
         Meldungsstil.zeige(verstanden, Meldungsstil.Art.NEUTRAL, text);
         verstanden.setTooltip(text.isEmpty() ? null : new Tooltip(text));
+        zeigeSchreibhinweis();
     }
 
     private Suchanfrage.Optionen optionen() {
-        return new Suchanfrage.Optionen(ganzesWort.isSelected(), vermutete.isSelected());
+        return new Suchanfrage.Optionen(ganzesWort.isSelected(), vermutete.isSelected(), toleranz.getValue(),
+                varianten.isSelected() && verzeichnis != null
+                        ? new Suchanfrage.Variantenwahl(verzeichnis, gewaehlteOrte) : null);
+    }
+
+    // ---------------------------------------------------------------- Schreibung: Toleranz und belegte Varianten
+
+    private HBox baueSchreibzeile() {
+        toleranz.setValue(0);
+        toleranz.setAccessibleText("Erlaubte Abweichungen je Wort");
+        toleranz.setConverter(new javafx.util.StringConverter<>() {
+            @Override
+            public String toString(Integer n) {
+                return n == null || n == 0 ? "keine" : n == 1 ? "1 Buchstabe" : "bis " + n + " Buchstaben";
+            }
+
+            @Override
+            public Integer fromString(String text) {
+                throw new UnsupportedOperationException();
+            }
+        });
+        toleranz.setTooltip(new Tooltip("Abweichungen je Wort: ein ersetzter, fehlender oder zusätzlicher Buchstabe. "
+                + "1 ab 4, 2 ab 7 und 3 ab 11 Buchstaben. Solche Treffer heißen „Näherung“ und sind kein Beleg."));
+        toleranz.valueProperty().addListener((obs, alt, neu) -> zeigeVerstanden());
+        varianten.setTooltip(new Tooltip("Andere Schreibweisen desselben Orts mitsuchen, die in der Variantendatei "
+                + "mit Quelle nachgewiesen sind"));
+        varianten.selectedProperty().addListener((obs, alt, neu) -> zeigeVerstanden());
+        Symbole.beschrifte(variantendatei, Linie.FILE_TEXT, "Export der Ortsnamenvarianten aus Itinerarium für diese Sitzung laden");
+        variantendatei.setOnAction(e -> {
+            FileChooser wahl = new FileChooser();
+            wahl.setTitle("Variantendatei auswählen");
+            wahl.getExtensionFilters().add(new FileChooser.ExtensionFilter("Ortsnamenvarianten (*.tsv)", "*.tsv"));
+            File datei = wahl.showOpenDialog(fenster);
+            if (datei != null) {
+                ladeVarianten(datei.toPath());
+            }
+        });
+        ortswahl.setTooltip(new Tooltip("Festlegen, welcher Ort gemeint ist"));
+        ortswahl.managedProperty().bind(ortswahl.visibleProperty());
+        ortswahl.setVisible(false);
+        variantenstand.setMinWidth(0);
+        variantenstand.getStyleClass().add(Stilklassen.HINWEIS);
+        HBox.setHgrow(variantenstand, Priority.ALWAYS);
+        schreibhinweis.setMinWidth(0);
+        schreibhinweis.setWrapText(true);
+        schreibhinweis.setMaxHeight(64);   // bei vielen Suchwörtern gekürzt, vollständig im Tooltip und unter „Einzelheiten“
+        schreibhinweis.managedProperty().bind(schreibhinweis.visibleProperty());
+        schreibhinweis.setVisible(false);
+        for (Region r : List.of(varianten, variantendatei, ortswahl, toleranz)) {
+            r.setMinWidth(Region.USE_PREF_SIZE);
+        }
+        return optionszeile(feldtitel("Abweichungen je Wort"), toleranz, varianten, ortswahl, variantendatei, variantenstand);
+    }
+
+    /** Eine fehlerhafte Datei ersetzt die bisherige nicht. */
+    void ladeVarianten(Path datei) {
+        variantenlauf.lade(pruefe -> Variantenverzeichnis.lies(datei), neu -> {
+            verzeichnis = neu;
+            gewaehlteOrte.clear();
+            var s = neu.stand();
+            String text = s.kurz() + " · " + zahl(s.varianten()) + " belegte Schreibweisen"
+                    + (s.abgewiesen().isEmpty() ? "" : ", " + zahl(s.abgewiesen().size()) + " nicht verwendbar");
+            Meldungsstil.zeige(variantenstand, Meldungsstil.Art.NEUTRAL, text);
+            variantenstand.setTooltip(new Tooltip(variantenstandAusfuehrlich(s)));
+            zeigeVerstanden();
+            if (status.getText().equals(DATEI_FEHLT)) {
+                setzeStatus("Variantendatei geladen.", Meldungsstil.Art.NEUTRAL);
+            }
+        }, fehler -> {
+            String text = "Variantendatei nicht übernommen: " + (fehler instanceof java.nio.file.NoSuchFileException
+                    ? "Die Datei ist nicht vorhanden." : fehler.getMessage())
+                    + (verzeichnis == null ? "" : " Die bisherige Datei bleibt in Gebrauch.");
+            Meldungsstil.zeige(variantenstand, Meldungsstil.Art.FEHLER, text);
+            variantenstand.setTooltip(new Tooltip(text));
+        });
+    }
+
+    private static String variantenstandAusfuehrlich(Variantenverzeichnis.Stand s) {
+        StringBuilder t = new StringBuilder("Variantendatei: " + s.datei() + "\nHerkunft: " + s.kurz()
+                + "\nPrüfsumme (SHA-256): " + s.pruefsumme() + "\nInhalt: " + zahl(s.orte()) + " Orte, "
+                + zahl(s.varianten()) + " belegte Schreibweisen");
+        if (!s.abgewiesen().isEmpty()) {
+            t.append("\nNicht verwendet:");
+            s.abgewiesen().stream().limit(20).forEach(a -> t.append("\n• ").append(a));
+            if (s.abgewiesen().size() > 20) {
+                t.append("\n• und ").append(zahl(s.abgewiesen().size() - 20)).append(" weitere");
+            }
+        }
+        return t.toString();
+    }
+
+    /** Herabgesetzte Toleranz und Ortszuordnung sind schon vor der Suche sichtbar. */
+    private void zeigeSchreibhinweis() {
+        List<String> teile = new ArrayList<>();
+        boolean achtung = false;
+        List<Variantenverzeichnis.Deutung> waehlbar = List.of();
+        if (varianten.isSelected() && verzeichnis == null) {
+            teile.add("Für belegte Varianten bitte eine Variantendatei laden.");
+            achtung = true;
+        }
+        try {
+            var anfrage = Suchanfrage.lies(suchfeld.getText(), optionen());
+            if (!anfrage.toleranzhinweis().isEmpty()) {
+                teile.add(anfrage.toleranzhinweis());
+                achtung = true;
+            }
+            for (var d : anfrage.deutungen()) {
+                teile.add(deutungstext(d));
+                achtung |= d.offen() || !d.mehrdeutige().isEmpty();
+            }
+            waehlbar = anfrage.deutungen().stream().filter(Variantenverzeichnis.Deutung::wahlMoeglich).toList();
+        } catch (UngueltigeSuchanfrage unvollstaendig) {
+            // Eingabe noch nicht vollständig
+        }
+        fuelleOrtswahl(waehlbar);
+        String text = String.join(" · ", teile);
+        Meldungsstil.zeige(schreibhinweis, achtung ? Meldungsstil.Art.WARNUNG : Meldungsstil.Art.NEUTRAL, text);
+        schreibhinweis.setVisible(!text.isEmpty());
+        schreibhinweis.setTooltip(text.isEmpty() ? null : new Tooltip(text));
+    }
+
+    private static String deutungstext(Variantenverzeichnis.Deutung d) {
+        String wort = "„" + d.suchwort() + "“";
+        if (d.offen()) {
+            return wort + " ist nicht eindeutig einem Ort zugeordnet: bitte Ort wählen, sonst keine Varianten";
+        }
+        if (d.ort() == null) {
+            return wort + ": keine belegten Varianten verzeichnet";
+        }
+        return wort + " = " + d.ort().anzeige() + (d.verwendet().isEmpty() ? ": keine weitere Schreibweise"
+                : ": auch " + String.join(", ", d.verwendet().stream()
+                        .map(Variantenverzeichnis.Schreibweise::text).toList()))
+                + (d.mehrdeutige().isEmpty() ? "" : "; mehrdeutig und erst nach Ortswahl gesucht: "
+                        + String.join(", ", d.mehrdeutige()));
+    }
+
+    private void fuelleOrtswahl(List<Variantenverzeichnis.Deutung> waehlbar) {
+        List<MenuItem> eintraege = new ArrayList<>();
+        for (var d : waehlbar) {
+            if (!eintraege.isEmpty()) {
+                eintraege.add(new SeparatorMenuItem());
+            }
+            MenuItem titel = new MenuItem("„" + d.suchwort() + "“ bezeichnet:");
+            titel.setDisable(true);
+            eintraege.add(titel);
+            for (var ort : d.orte()) {
+                eintraege.add(ortseintrag(ort.anzeige(), d.gewaehlt() && ort.equals(d.ort()), d.schluessel(), ort.id()));
+            }
+            eintraege.add(ortseintrag("ohne ausdrückliche Wahl", !d.gewaehlt(), d.schluessel(), null));
+        }
+        ortswahl.getItems().setAll(eintraege);
+        ortswahl.setVisible(!eintraege.isEmpty());
+    }
+
+    private RadioMenuItem ortseintrag(String text, boolean gewaehlt, String schluessel, Integer ortId) {
+        RadioMenuItem eintrag = new RadioMenuItem(text);
+        eintrag.setSelected(gewaehlt);
+        eintrag.setOnAction(e -> {
+            if (ortId == null) {
+                gewaehlteOrte.remove(schluessel);
+            } else {
+                gewaehlteOrte.put(schluessel, ortId);
+            }
+            zeigeVerstanden();
+        });
+        return eintrag;
     }
 
     private void aktualisiereGebiete() {
@@ -621,6 +806,10 @@ final class Recherchearbeitsplatz implements AutoCloseable {
             weiseZurueck("Suche nicht gestartet: " + fehler.getMessage(), suchfeld);
             return;
         }
+        if (varianten.isSelected() && verzeichnis == null) {
+            weiseZurueck(DATEI_FEHLT, variantendatei);
+            return;
+        }
         Set<Treffer.Quelle> gewaehlt = EnumSet.noneOf(Treffer.Quelle.class);
         quellen.forEach((q, wahl) -> {
             if (wahl.isSelected()) {
@@ -665,7 +854,9 @@ final class Recherchearbeitsplatz implements AutoCloseable {
             case BAND -> "aktueller Band";
             case GEBIET -> gebiet;
             case ALLE -> "alle Gebiete";
-        } + (jv == null && jb == null ? "" : ", Jahre " + (jv == null ? "…" : jv) + "–" + (jb == null ? "…" : jb));
+        } + (jv == null && jb == null ? "" : ", Jahre " + (jv == null ? "…" : jv) + "–" + (jb == null ? "…" : jb))
+                + (anfrage.optionen().toleranz() == 0 ? "" : ", Abweichungen je Wort bis " + anfrage.optionen().toleranz())
+                + (anfrage.optionen().varianten() == null ? "" : ", mit belegten Varianten");
         suche(new Suchlauf.Auftrag(new Suchkern(anfrage), gewaehlt, auswahl, forschungsnotizen.isSelected(),
                 bandId > 0 ? bandId : null));
     }
@@ -737,8 +928,8 @@ final class Recherchearbeitsplatz implements AutoCloseable {
                 + (e.ohneOcr() > 0 ? ", " + zahl(e.ohneOcr()) + " ohne OCR-Text" : "") : "") + " · " + umfang;
         if (e.vollstaendig()) {
             setzeStatus((treffer.isEmpty() ? "Keine Treffer" : trefferzahl()) + gelesen, Meldungsstil.Art.NEUTRAL);
-            Listenzustand.setze(tabelle, Listenzustand.leer("Keine Treffer für "
-                    + auftrag.kern().anfrage().eingabe() + "."));
+            Listenzustand.setze(tabelle, e.assistent() == null ? Listenzustand.leer(keineTreffer())
+                    : nulltreffer(e.assistent()));
         } else {
             boolean nurBaende = e.fehler().stream().allMatch(Suchlauf.Lesefehler::band);
             String was = e.fehler().size() == 1 ? e.fehler().getFirst().was() + " nicht lesbar"
@@ -749,9 +940,67 @@ final class Recherchearbeitsplatz implements AutoCloseable {
             Listenzustand.setze(tabelle, Listenzustand.fehler(text, () -> suche(auftrag)));
             erneut.setVisible(true);
         }
-        einzelheiten.setVisible(!e.vollstaendig() || !e.luecken().isEmpty());
-        einzelheiten.setOnAction(a -> zeigeEinzelheiten(fenster, e));
+        Suchanfrage anfrage = auftrag.kern().anfrage();
+        einzelheiten.setVisible(!e.vollstaendig() || !e.luecken().isEmpty() || anfrage.optionen().toleranz() > 0
+                || anfrage.optionen().varianten() != null);
+        einzelheiten.setOnAction(a -> zeigeEinzelheiten(fenster, einzelheiten(e, anfrage)));
         waehleErstenOhneAuswahl();
+    }
+
+    private String keineTreffer() {
+        return "Keine Treffer für " + auftrag.kern().anfrage().eingabe() + ".";
+    }
+
+    /** ORD-174: Vorschläge stehen nie in der Trefferliste; erst die Auswahl startet eine neue Suche. */
+    private Node nulltreffer(Suchassistent.Befund befund) {
+        VBox inhalt = new VBox(8, new Label(keineTreffer()));
+        inhalt.getStyleClass().addAll("ord-listenzustand", "ord-suchassistent");
+        if (befund.alleEinzelnVorhanden()) {
+            inhalt.getChildren().add(umbrechend("Alle gesuchten Wörter kommen im durchsuchten Bestand vor, "
+                    + "aber nicht in der verlangten Verbindung."));
+        }
+        for (var v : befund.jeSuchwort()) {
+            inhalt.getChildren().add(umbrechend("Ähnlich zu „" + v.suchwort() + "“ steht im durchsuchten Bestand:"));
+            FlowPane tasten = new FlowPane(6, 6);
+            tasten.setAlignment(javafx.geometry.Pos.CENTER);
+            for (var vorschlag : v.liste()) {
+                Button taste = new Button(vorschlag.wort() + " (" + zahl(vorschlag.vorkommen()) + ")");
+                taste.getStyleClass().add("ord-suchvorschlag");
+                String stelle = vorschlag.vorkommen() == 1 ? "1 Seite oder Eintrag"
+                        : zahl(vorschlag.vorkommen()) + " Seiten oder Einträge";
+                taste.setTooltip(new Tooltip(stelle + ", " + vorschlag.abweichungen()
+                        + (vorschlag.abweichungen() == 1 ? " Abweichung" : " Abweichungen")
+                        + ". Neu suchen mit: " + vorschlag.neueAnfrage()));
+                taste.setOnAction(a -> {
+                    suchfeld.setText(vorschlag.neueAnfrage());
+                    starteSuche();
+                });
+                tasten.getChildren().add(taste);
+            }
+            inhalt.getChildren().add(tasten);
+            if (v.weitere() > 0) {
+                inhalt.getChildren().add(umbrechend(zahl(v.weitere()) + " weitere ähnliche Schreibungen nicht gezeigt."));
+            }
+        }
+        if (!befund.jeSuchwort().isEmpty()) {
+            Label hinweis = umbrechend("Vorschläge sind keine Treffer. In Klammern: Zahl der Seiten und Einträge. "
+                    + "Ein Klick startet eine neue Suche.");
+            hinweis.getStyleClass().add(Stilklassen.HINWEIS);
+            inhalt.getChildren().add(hinweis);
+        }
+        ScrollPane rollen = new ScrollPane(inhalt);
+        rollen.setFitToWidth(true);
+        rollen.setFitToHeight(true);
+        rollen.getStyleClass().add("ord-suchassistent-rollen");
+        return rollen;
+    }
+
+    private static Label umbrechend(String text) {
+        Label label = new Label(text);
+        label.setWrapText(true);
+        label.setMinHeight(Region.USE_PREF_SIZE);
+        label.setTextAlignment(javafx.scene.text.TextAlignment.CENTER);
+        return label;
     }
 
     private void beendeLauf() {
@@ -914,7 +1163,16 @@ final class Recherchearbeitsplatz implements AutoCloseable {
     }
 
     private String trefferzahl() {
-        return zahl(treffer.size()) + " Treffer";
+        long belegt = treffer.stream().filter(t -> t.klasse() == Klasse.VARIANTE).count();
+        long aehnlich = treffer.stream().filter(t -> t.klasse() == Klasse.NAEHERUNG).count();
+        List<String> davon = new ArrayList<>();
+        if (belegt > 0) {
+            davon.add("belegte Varianten: " + zahl((int) belegt));
+        }
+        if (aehnlich > 0) {
+            davon.add("Näherungen: " + zahl((int) aehnlich));
+        }
+        return zahl(treffer.size()) + " Treffer" + (davon.isEmpty() ? "" : " (davon " + String.join(", ", davon) + ")");
     }
 
     private static String zahl(int wert) {
@@ -972,9 +1230,10 @@ final class Recherchearbeitsplatz implements AutoCloseable {
         vorschaulauf.verwerfe();
         if (neu.eintrag() != null) {
             var text = neu.eintrag().suchtext(auftrag.mitForschungsnotizen());
-            var wertung = auftrag.kern().werteAus(text);
+            var wertung = auftrag.kern().werteAus(text, neu.eintrag().zeitraum());
             trefferkontext.zeige(neu.fundort(), neu.herkunft().text(), text.text(),
-                    wertung == null ? List.of() : wertung.stellen(), false);
+                    wertung == null ? List.of() : wertung.stellen(),
+                    wertung == null ? 0 : wertung.massgeblich(), false);
             ladeVorschau(neu, bilder -> neu.eintrag().seiteVon() - 1);
         } else {
             ladeVolltextkontext(neu);
@@ -1002,8 +1261,10 @@ final class Recherchearbeitsplatz implements AutoCloseable {
                     }
                     String text = Suchtext.einheitlicheZeilenenden(ziel.herkunft() == Treffer.Herkunft.OCR_KORRIGIERT
                             ? seitentext.getOcrTextKorrigiert() : seitentext.getOcrText());
+                    var wertung = ziel.ocrAuswertung(kern, seitentext.getOcrText(), seitentext.getOcrTextKorrigiert());
                     trefferkontext.zeige(ziel.fundort() + " · " + ziel.seite().dateiname(), ziel.herkunft().text(),
-                            text, ziel.ocrFundstellen(kern, seitentext.getOcrText(), seitentext.getOcrTextKorrigiert()), true);
+                            text, wertung == null ? List.of() : wertung.stellen(),
+                            wertung == null ? 0 : wertung.massgeblich(), true);
                 },
                 fehler -> {
                     if (ausgewaehlt == ziel) {
@@ -1175,8 +1436,8 @@ final class Recherchearbeitsplatz implements AutoCloseable {
         }
     }
 
-    /** Nicht lesbare Teile und Seiten ohne OCR-Text des letzten Laufs. */
-    private static void zeigeEinzelheiten(Window besitzer, Suchlauf.Ergebnis e) {
+    /** Einstellungen, nicht lesbare Teile und Seiten ohne OCR-Text des letzten Laufs. */
+    private static void zeigeEinzelheiten(Window besitzer, String inhaltstext) {
         Stage dialog = new Stage();
         dialog.setTitle("Einzelheiten zum Suchlauf");
         de.kluecki.db.UI.HilfeKontext.ausnehmen(dialog);
@@ -1184,7 +1445,7 @@ final class Recherchearbeitsplatz implements AutoCloseable {
             dialog.initOwner(besitzer);
         }
         dialog.initModality(Modality.WINDOW_MODAL);
-        TextArea text = new TextArea(einzelheiten(e));
+        TextArea text = new TextArea(inhaltstext);
         text.setEditable(false);
         text.setWrapText(true);
         Button schliessen = new Button("Schließen");
@@ -1200,8 +1461,19 @@ final class Recherchearbeitsplatz implements AutoCloseable {
         dialog.show();
     }
 
-    static String einzelheiten(Suchlauf.Ergebnis e) {
+    static String einzelheiten(Suchlauf.Ergebnis e, Suchanfrage anfrage) {
         StringBuilder t = new StringBuilder();
+        if (anfrage.optionen().toleranz() > 0) {
+            t.append("Abweichungen je Wort: bis ").append(anfrage.optionen().toleranz()).append('\n');
+            if (!anfrage.toleranzhinweis().isEmpty()) {
+                t.append(anfrage.toleranzhinweis()).append('\n');
+            }
+            t.append('\n');
+        }
+        if (anfrage.optionen().varianten() != null) {
+            anfrage.deutungen().forEach(d -> t.append("• ").append(deutungstext(d)).append('\n'));
+            t.append(variantenstandAusfuehrlich(anfrage.optionen().varianten().verzeichnis().stand())).append("\n\n");
+        }
         if (!e.fehler().isEmpty()) {
             t.append("Nicht oder nicht vollständig gelesen:\n");
             e.fehler().forEach(f -> t.append("• ").append(f.was()).append(": ").append(f.grund()).append('\n'));
@@ -1286,6 +1558,26 @@ final class Recherchearbeitsplatz implements AutoCloseable {
 
     CheckBox quelle(Treffer.Quelle q) {
         return quellen.get(q);
+    }
+
+    ComboBox<Integer> toleranz() {
+        return toleranz;
+    }
+
+    CheckBox varianten() {
+        return varianten;
+    }
+
+    MenuButton ortswahl() {
+        return ortswahl;
+    }
+
+    Label variantenstand() {
+        return variantenstand;
+    }
+
+    Label schreibhinweis() {
+        return schreibhinweis;
     }
 
     CheckBox ganzesWort() {

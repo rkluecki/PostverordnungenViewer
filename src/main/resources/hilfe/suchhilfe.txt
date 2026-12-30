@@ -90,6 +90,47 @@ Hinweis:
   Für einen Stern oder ein Fragezeichen selbst schreiben Sie \* oder \?.
 
 
+7) Abweichende Schreibung
+------------------------------------------------------------
+„Abweichungen je Wort“ findet auch ähnlich geschriebene Wörter,
+zum Beispiel bei Lesefehlern. Eine Abweichung ist ein ersetzter,
+fehlender oder zusätzlicher Buchstabe. Voreinstellung: keine.
+
+  • Eine Abweichung gilt ab 4, zwei ab 7 und drei ab 11 Buchstaben.
+    Bei kürzeren Wörtern sinkt die Zahl; unter den Suchoptionen
+    steht, für welche Wörter.
+  • In einer Wortfolge und bei NAHE gilt die Zahl für jedes Wort
+    einzeln.
+  • Suchwörter mit Platzhaltern oder Ziffern müssen genau stimmen.
+  • Wortteile werden nur gefunden, wenn der Rand genau stimmt, der
+    im Inneren des längeren Worts liegt.
+  • Hinter NICHT schließen ähnliche Wörter nie eine Seite aus.
+
+Beispiel:
+  Prinzbach mit 1 Abweichung findet auch Prinsbach.
+
+
+8) Belegte Varianten
+------------------------------------------------------------
+„belegte Varianten“ sucht andere Schreibweisen desselben Orts mit.
+Sie stammen aus einer Exportdatei von Itinerarium, die Sie mit
+„Variantendatei …“ für die laufende Sitzung laden. Schreibweisen
+ohne Quellenangabe werden nicht verwendet.
+
+  • Steht ein Name für mehrere Orte, wählen Sie unter „Ort wählen“
+    den gemeinten. Ohne Wahl werden keine Varianten gesucht.
+  • Mehrteilige Ortsnamen gehören in Anführungszeichen.
+  • Varianten gelten nur als ganzes Wort und ohne Abweichung.
+  • Liegt die Quelle außerhalb des belegten Zeitraums, steht das im
+    Suchgrund.
+  • Hinter NICHT schließt eine Variante nur aus, wenn Beginn und Ende
+    ihres Belegzeitraums angegeben sind und die Quelle ganz darin
+    liegt. Sonst bleibt der Treffer mit einem Hinweis stehen.
+
+Der Beleg gilt der Schreibweise. Ob die Fundstelle wirklich diesen
+Ort meint, prüfen Sie bitte an der Quelle.
+
+
 SUCHBEREICH UND JAHRBEREICH
 ============================================================
 
@@ -116,6 +157,11 @@ Die Spalte „Suchgrund“ sagt, warum ein Treffer gefunden wurde:
     Leerraum oder langes ſ wurden berücksichtigt.
   • Trennung vermutet: Das Wort könnte am Zeilenende ohne
     Trennstrich geteilt sein. Bitte am Original prüfen.
+  • belegte Variante: Eine andere, mit Quelle nachgewiesene
+    Schreibweise desselben Orts. Ort, Zeitraum und Quelle stehen dabei.
+  • Näherung: Das Wort ist nur rechnerisch ähnlich. Genannt werden
+    die gefundene Schreibung und die Zahl der Abweichungen. Eine
+    Näherung ist kein Beleg.
 
 Vermutete Trennungen stehen hinter den sicheren Treffern. Ohne das
 Häkchen „vermutete Trennungen“ entfallen sie. Bei NICHT schließen
@@ -139,6 +185,10 @@ wenn Bände nicht lesbar waren.
 
 „Einzelheiten“ nennt nicht lesbare Bände und Seiten ohne OCR-Text.
 Auf Seiten ohne OCR-Text kann die Suche nichts finden.
+
+Findet ein vollständiger Suchlauf nichts, zeigt Ordinata ähnliche
+Wörter, die im durchsuchten Bestand stehen. Das sind Vorschläge,
+keine Treffer. Erst ein Klick darauf startet eine neue Suche.
 
 Ab 1000 Treffern blättern Sie mit „Weitere Treffer“ und
 „Vorherige Treffer“. Dabei wird nicht neu gesucht.

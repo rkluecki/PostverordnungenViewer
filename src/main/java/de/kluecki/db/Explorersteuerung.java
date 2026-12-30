@@ -670,6 +670,11 @@ final class Explorersteuerung implements AutoCloseable {
         }
     }
 
+    /** Der Sprung zu einem Suchtreffer ist noch nicht abgeschlossen. */
+    boolean suchtTreffer() {
+        return gesuchterTreffer != null;
+    }
+
     private void waehleGesuchtenHeftEintrag() {
         Suchauswahl treffer = gesuchterTreffer;
         if (treffer == null || !Objects.equals(auswahl.heft(), treffer.heftId())) return;

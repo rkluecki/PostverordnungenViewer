@@ -44,7 +44,7 @@ class SuchgleichwertigkeitTest {
                 var kern = neu(begriff, art);
                 for (String text : texte) {
                     boolean a = (boolean) alt.invoke(repository, text, begriff, art);
-                    var n = kern.werteSeiteAus(text, null);
+                    var n = kern.werteSeiteAus(text, null, de.kluecki.recherche.Zeitraum.UNBEKANNT);
                     alteTreffer += a ? 1 : 0;
                     neueTreffer += n != null ? 1 : 0;
                     if (a && n == null) {

@@ -426,7 +426,7 @@ class R083bHilfeFxTest {
             assertEquals(soll, ist, "alle Inhalte in unveränderter Reihenfolge");
             assertFalse(ist.contains("====") || ist.contains("----"));
             assertEquals(6, inhalt.lookupAll(".ord-suchhilfe-abschnitt").size());
-            assertEquals(6, inhalt.lookupAll(".ord-suchhilfe-karte").size(), "6 Suchformen");
+            assertEquals(8, inhalt.lookupAll(".ord-suchhilfe-karte").size(), "8 Suchformen");
             assertEquals(4, inhalt.lookupAll(".ord-hilfe-hinweis-wichtig").size());
             assertEquals(1, inhalt.lookupAll(".ord-hilfe-hinweis-info").size());
             assertTrue(inhalt.lookupAll(".ord-suchhilfe-beispiel").size() >= 6, "Beispiele " + inhalt.lookupAll(".ord-suchhilfe-beispiel").size());

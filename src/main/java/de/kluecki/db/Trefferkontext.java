@@ -4,7 +4,6 @@ import de.kluecki.db.UI.gestaltung.Listenzustand;
 import de.kluecki.db.UI.gestaltung.Stilklassen;
 import de.kluecki.db.UI.gestaltung.Symbole;
 import de.kluecki.recherche.Fundstelle;
-import de.kluecki.recherche.Klasse;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
@@ -89,8 +88,9 @@ final class Trefferkontext extends VBox {
         leer("Treffer auswählen, um den Kontext zu sehen.");
     }
 
-    /** Text mit allen Fundstellen; {@code lesetext} wählt die Schrift der OCR-Lesedarstellung. */
-    void zeige(String pfadText, String fassungText, String inhaltText, List<Fundstelle> stellen, boolean lesetext) {
+    /** Text mit allen Fundstellen, zuerst Stelle {@code beginn}; {@code lesetext} wählt die Schrift der OCR-Lesedarstellung. */
+    void zeige(String pfadText, String fassungText, String inhaltText, List<Fundstelle> stellen, int beginn,
+               boolean lesetext) {
         pfad.setText(pfadText);
         fassung.setText(fassungText);
         String volltext = inhaltText == null ? "" : inhaltText;
@@ -107,7 +107,7 @@ final class Trefferkontext extends VBox {
         }
         teile.add(textteil(volltext.substring(bisher), lesetext, false));
         text.getChildren().setAll(teile);
-        aktuell = fundstellen.isEmpty() ? -1 : 0;
+        aktuell = fundstellen.isEmpty() ? -1 : beginn;
         aktualisiereNavigation();
         inhalt.getChildren().setAll(rollen);
         rollen.setVvalue(0);
@@ -176,8 +176,11 @@ final class Trefferkontext extends VBox {
             Fundstelle stelle = fundstellen.get(i);
             Path form = new Path(text.rangeShape(stelle.start(), stelle.ende()));
             form.getStyleClass().add("ord-kontext-markierung");
-            if (stelle.klasse() == Klasse.VERMUTET) {
-                form.getStyleClass().add("ord-kontext-markierung-vermutet");
+            switch (stelle.klasse()) {
+                case VERMUTET -> form.getStyleClass().add("ord-kontext-markierung-vermutet");
+                case VARIANTE -> form.getStyleClass().add("ord-kontext-markierung-variante");
+                case NAEHERUNG -> form.getStyleClass().add("ord-kontext-markierung-naeherung");
+                default -> { }
             }
             if (i == aktuell) {
                 form.getStyleClass().add("ord-kontext-markierung-aktuell");

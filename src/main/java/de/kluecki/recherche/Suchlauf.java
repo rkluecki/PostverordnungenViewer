@@ -32,9 +32,10 @@ public final class Suchlauf {
      * @param seiten   durchsuchte Seiten mit OCR-Text
      * @param ohneOcr  Seiten im Suchbereich ohne OCR-Text, sie bleiben zwangsläufig undurchsucht
      * @param luecken  Bände mit Seiten ohne OCR-Text, mit Anzahl
+     * @param assistent Vorschläge, nur nach einem vollständigen Lauf ohne Treffer, sonst {@code null}
      */
     public record Ergebnis(List<Treffer> treffer, int baende, int seiten, int ohneOcr, List<String> luecken,
-                           List<Lesefehler> fehler) {
+                           List<Lesefehler> fehler, Suchassistent.Befund assistent) {
         public boolean vollstaendig() {
             return fehler.isEmpty();
         }
@@ -46,6 +47,7 @@ public final class Suchlauf {
     private final List<Treffer> treffer = new ArrayList<>();
     private final List<Lesefehler> fehler = new ArrayList<>();
     private final List<String> luecken = new ArrayList<>();
+    private final Suchassistent assistent;
     private int gemeldet;
     private int seiten;
     private int ohneOcr;
@@ -54,6 +56,7 @@ public final class Suchlauf {
         this.auftrag = auftrag;
         this.pruefeAbbruch = pruefeAbbruch;
         this.meldung = meldung;
+        this.assistent = new Suchassistent(auftrag.kern());
     }
 
     /**
@@ -102,19 +105,22 @@ public final class Suchlauf {
         }
         pruefeAbbruch.run();
         treffer.sort(Treffer.ORDNUNG);
-        return new Ergebnis(List.copyOf(treffer), baende, seiten, ohneOcr, List.copyOf(luecken), List.copyOf(fehler));
+        return new Ergebnis(List.copyOf(treffer), baende, seiten, ohneOcr, List.copyOf(luecken), List.copyOf(fehler),
+                treffer.isEmpty() && fehler.isEmpty() ? assistent.befund() : null);
     }
 
     private RuntimeException eintraege(String was, java.util.function.Supplier<List<Bestand.Eintrag>> lade) {
         try {
             pruefeAbbruch.run();
             for (Bestand.Eintrag e : lade.get()) {
-                if (!auftrag.bereich().test(e.band())) {
+                if (!auftrag.bereich().test(e.band()) || !auftrag.quellen().contains(quelle(e))) {
                     continue;
                 }
                 Treffer t = Treffer.aus(e, auftrag.mitForschungsnotizen(), auftrag.kern());
-                if (t != null && auftrag.quellen().contains(t.herkunft().quelle())) {
+                if (t != null) {
                     treffer.add(t);
+                } else if (treffer.isEmpty()) {
+                    assistent.sammle(List.of(e.suchtext(auftrag.mitForschungsnotizen()).vergleichstext()));
                 }
             }
             melde(0, 0);
@@ -125,6 +131,14 @@ public final class Suchlauf {
             fehler.add(new Lesefehler(was, grund(e), false));
             return e;
         }
+    }
+
+    private static Treffer.Quelle quelle(Bestand.Eintrag e) {
+        return switch (e.stufe()) {
+            case HEFTEINTRAG -> Treffer.Quelle.HEFTEINTRAEGE;
+            case INHALTSEINHEIT -> Treffer.Quelle.INHALTE;
+            case ABSCHNITT -> Treffer.Quelle.ABSCHNITTE;
+        };
     }
 
     private void ocr(Bestand bestand, List<Bestand.Band> liste) {
@@ -151,9 +165,12 @@ public final class Suchlauf {
                         return;
                     }
                     seiten++;
-                    Treffer t = Treffer.aus(band, s, auftrag.kern());
+                    var text = Suchkern.Seitentext.aus(s.original(), s.korrigiert());
+                    Treffer t = Treffer.aus(band, s, text, auftrag.kern());
                     if (t != null) {
                         treffer.add(t);
+                    } else if (treffer.isEmpty()) {
+                        assistent.sammle(text.fassungen());
                     }
                 });
                 inFolge = 0;

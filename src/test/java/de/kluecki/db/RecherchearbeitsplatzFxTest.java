@@ -174,6 +174,7 @@ class RecherchearbeitsplatzFxTest {
     static final class Hauptfenster implements Recherchearbeitsplatz.Kontext {
         final List<Treffer> geoeffnet = new ArrayList<>();
         final List<Integer> fundstellen = new ArrayList<>();
+        Suchkern kern;
 
         String gebiet = "Baden";
         int bandId = 7;
@@ -184,6 +185,7 @@ class RecherchearbeitsplatzFxTest {
         @Override public void oeffne(Treffer treffer, Suchkern kern, int fundstelle) {
             geoeffnet.add(treffer);
             fundstellen.add(fundstelle);
+            this.kern = kern;
         }
     }
 
@@ -498,6 +500,195 @@ class RecherchearbeitsplatzFxTest {
         assertFalse(SeitenOCRRepository.imJahrbereich(1838, 1838, 1842, null, 1837));
     }
 
+    // ------------------------------------------------------------------ ORD-SUCHE.03: Schreibung und Suchassistent
+
+    private void ladeVarianten() throws Throwable {
+        aufFx(() -> platz.ladeVarianten(Path.of("src/test/resources/recherche/ortsnamenvarianten.tsv")));
+        warteBis(() -> platz.variantenstand().getText().contains("belegte Schreibweisen"));
+    }
+
+    @Test
+    void klasseUndBegruendungBleibenImKontextUndNachDemOriginalsprung() throws Throwable {
+        String text = "Der Bote nach Prinsbach,\nvon Brunspach über Lahr\nund von Prinz-\nbach bis Kehl. Haltestelle Prinz\nbach.";
+        dienst.seiten.put(7, List.of(new Seite(new Seitenort(1, 1, "s001.jpg", "1"), text, null),
+                new Seite(new Seitenort(2, 2, "s002.jpg", "2"), "Taxe Brunspach 4 kr.", null),
+                new Seite(new Seitenort(3, 3, "s003.jpg", "3"), "Taxe Prinspach 4 kr.", null),
+                new Seite(new Seitenort(4, 4, "k004.jpg", "4"), "Pnnzbach", "Taxe Prinzbach 4 kr.")));
+        ladeVarianten();
+        aufFx(() -> {
+            platz.toleranz().setValue(2);
+            platz.varianten().setSelected(true);
+        });
+        sucheUndWarte("Prinzbach");
+        aufFx(() -> {
+            assertEquals(List.of(4, 1, 2, 3), kennungen(), "wörtlich, normalisiert, Variante, Näherung");
+            assertTrue(platz.status().getText().startsWith("4 Treffer (davon belegte Varianten: 1, Näherungen: 1)"),
+                    platz.status().getText());
+            assertTrue(platz.status().getText().endsWith("Abweichungen je Wort bis 2, mit belegten Varianten"));
+            assertTrue(platz.einzelheitenTaste().isVisible());
+            platz.tabelle().getSelectionModel().select(1);
+        });
+        warteBis(() -> platz.trefferkontext().angezeigterText().contains("Bote"));
+        var gruende = List.of("Näherung: „Prinsbach“, 1 Abweichung von „Prinzbach“",
+                "belegte Variante: „Brunspach“ zu Prinzbach (Baden, Ort 12), belegt", "normalisiert: am Zeilenende getrennt",
+                "Trennung vermutet: kein Trennstrich im Text");
+        aufFx(() -> {
+            layout();
+            assertEquals(text, platz.trefferkontext().angezeigterText(), "Originaltext unverändert");
+            assertEquals("Fundstelle 3 / 4", platz.trefferkontext().positionstext(), "beginnt bei der besten Fundstelle");
+            abbild("01_klassen_im_kontext");
+            for (int i : new int[] {2, 3, 0, 1}) {
+                assertEquals(i, platz.trefferkontext().aktuelleFundstelle());
+                assertTrue(platz.trefferkontext().suchgrund().startsWith("Suchgrund: " + gruende.get(i)),
+                        platz.trefferkontext().suchgrund());
+                if (i != 1) platz.trefferkontext().weiterTaste().fire();
+            }
+            layout();
+            abbild("02_belegte_variante");
+            platz.imHauptfensterTaste().fire();
+            assertEquals(List.of(1), haupt.fundstellen);
+            var app = new PostverordnungenApp();
+            var feld = new javafx.scene.control.TextArea();
+            var info = new javafx.scene.control.Label();
+            var seite = new SeitenOCR();
+            seite.setOcrText(text);
+            try {
+                var art = PostverordnungenApp.class;
+                for (var f : Map.of("txtOcrText", feld, "lblOcrTrefferInfo", info, "aktuelleSeitenOCR", seite).entrySet()) {
+                    var ziel = art.getDeclaredField(f.getKey());
+                    ziel.setAccessible(true);
+                    ziel.set(app, f.getValue());
+                }
+                var anzeigen = art.getDeclaredMethod("zeigeOcrSuchfundstelle", Treffer.class, Suchkern.class, int.class);
+                anzeigen.setAccessible(true);
+                anzeigen.invoke(app, haupt.geoeffnet.getFirst(), haupt.kern, haupt.fundstellen.getFirst());
+                var weiter = art.getDeclaredMethod("markiereNaechstenOcrTreffer");
+                weiter.setAccessible(true);
+                var stellen = List.of("Prinsbach", "Brunspach", "Prinz-\nbach", "Prinz\nbach");
+                for (int i : new int[] {1, 2, 3, 0}) {
+                    assertEquals(stellen.get(i), feld.getSelectedText());
+                    assertTrue(info.getText().startsWith(gruende.get(i)), info.getText());
+                    weiter.invoke(app);
+                }
+                assertEquals(text, feld.getText());
+            } catch (ReflectiveOperationException fehler) {
+                throw new AssertionError(fehler);
+            }
+            platz.tabelle().getSelectionModel().select(3);
+        });
+        warteBis(() -> platz.trefferkontext().angezeigterText().contains("Prinspach"));
+        aufFx(() -> {
+            layout();
+            abbild("03_naeherung");
+        });
+    }
+
+    @Test
+    void herabgesetzteToleranzUndOrtswahlSindVorDerSucheSichtbar() throws Throwable {
+        aufFx(() -> {
+            assertEquals(0, platz.toleranz().getValue(), "Standard: genaue Suche");
+            assertFalse(platz.schreibhinweis().isVisible());
+            platz.toleranz().setValue(2);
+            platz.suchfeld().setText("Lahr Prinzbach");
+            assertEquals("Weniger Abweichungen als eingestellt – „Lahr“: höchstens 1 (4 Buchstaben)",
+                    platz.schreibhinweis().getText());
+            assertTrue(platz.schreibhinweis().isVisible());
+            assertTrue(platz.schreibhinweis().getStyleClass().contains("ord-meldung-warnung"));
+            platz.varianten().setSelected(true);
+            platz.suchtaste().fire();
+            assertTrue(platz.status().getText().contains("zuerst eine Variantendatei"), "keine stille Suche ohne Varianten");
+        });
+        ladeVarianten();
+        dienst.seiten.put(7, List.of(new Seite(new Seitenort(1, 1, "s001.jpg", "1"), "Post nach Nova Civitas", null)));
+        aufFx(() -> {
+            platz.toleranz().setValue(0);
+            platz.suchfeld().setText("Neustadt");
+            assertTrue(platz.schreibhinweis().getText().contains("bitte Ort wählen"));
+            assertTrue(platz.ortswahl().isVisible());
+            assertEquals(List.of("„Neustadt“ bezeichnet:", "Neustadt (Baden, Ort 50)", "Neustadt (Sachsen, Ort 51)",
+                    "ohne ausdrückliche Wahl"), platz.ortswahl().getItems().stream().map(MenuItem::getText).toList());
+            layout();
+            abbild("04_ortswahl");
+        });
+        sucheUndWarte("Neustadt");
+        aufFx(() -> {
+            assertEquals(List.of(), kennungen(), "ohne Ortswahl keine Variante");
+            platz.ortswahl().getItems().get(1).fire();
+            assertEquals("„Neustadt“ = Neustadt (Baden, Ort 50): auch Nova Civitas", platz.schreibhinweis().getText());
+        });
+        sucheUndWarte("Neustadt");
+        aufFx(() -> {
+            assertEquals(List.of(1), kennungen());
+            assertTrue(platz.tabelle().getItems().getFirst().suchgrund().startsWith("belegte Variante: „Nova Civitas“"));
+            platz.ladeVarianten(Path.of("pom.xml"));
+        });
+        warteBis(() -> platz.variantenstand().getText().startsWith("Variantendatei nicht übernommen"));
+        aufFx(() -> assertTrue(platz.variantenstand().getText().endsWith("Die bisherige Datei bleibt in Gebrauch.")));
+    }
+
+    @Test
+    void vorschlagErscheintNurNachVollstaendigemNulltrefferUndSuchtErstNachAuswahl() throws Throwable {
+        dienst.seiten.put(7, List.of(new Seite(new Seitenort(1, 1, "s001.jpg", "1"), "Bote nach Prinsbach", null),
+                new Seite(new Seitenort(2, 2, "s002.jpg", "2"), "von Prinsbach und Prinspach", null)));
+        sucheUndWarte("Prinzbach");
+        aufFx(() -> {
+            layout();
+            assertEquals(0, platz.tabelle().getItems().size(), "Vorschläge zählen nicht als Treffer");
+            assertTrue(platz.status().getText().startsWith("Keine Treffer · 2 Seiten durchsucht"));
+            assertEquals(List.of("Prinsbach (2)", "Prinspach (1)"), vorschlaege().stream().map(Button::getText).toList());
+            assertEquals(1, dienst.abbrueche.size(), "keine automatische Mitsuche");
+            abbild("05_suchassistent");
+            vorschlaege().getFirst().fire();
+            assertEquals("Prinsbach", platz.suchfeld().getText());
+        });
+        warteBis(() -> !platz.laeuftProperty().get());
+        aufFx(() -> {
+            assertEquals(List.of(1, 2), kennungen());
+            assertEquals("wörtlich", platz.tabelle().getItems().getFirst().suchgrund());
+            platz.suchbereich().setValue(Recherchearbeitsplatz.Suchbereich.ALLE);
+        });
+        dienst.unlesbar.add(8);
+        sucheUndWarte("Prinzbach");
+        aufFx(() -> {
+            layout();
+            assertEquals(List.of(), vorschlaege(), "Lesefehler: kein Vorschlag");
+            assertTrue(platz.status().getText().contains("Ergebnis unvollständig"));
+        });
+        dienst.unlesbar.clear();
+        dienst.sperre = new CountDownLatch(1);
+        dienst.sperreVorBand = 9;
+        aufFx(() -> suche("Prinzbach"));
+        warteBis(() -> platz.status().getText().startsWith("Band 2 von 3"));
+        aufFx(() -> {
+            platz.abbruchtaste().fire();
+            layout();
+            assertEquals(List.of(), vorschlaege(), "Abbruch: kein Vorschlag");
+            assertTrue(platz.status().getText().startsWith("Abgebrochen nach Band 2 von 3"));
+        });
+    }
+
+    private List<Button> vorschlaege() {
+        return platz.wurzel().lookupAll(".ord-suchvorschlag").stream().map(Button.class::cast).toList();
+    }
+
+    @Test
+    void erweiterteOptionenBleibenImSchmalenFensterBedienbar() throws Throwable {
+        ladeVarianten();
+        aufFx(() -> {
+            platz.toleranz().setValue(3);
+            platz.varianten().setSelected(true);
+            platz.suchfeld().setText("\"Lahr nach Prinzbach\" Neustadt");
+            platz.wurzel().resize(900, 560);
+            layout();
+            for (var r : List.of(platz.toleranz(), platz.varianten(), platz.ortswahl())) {
+                assertTrue(r.localToScene(r.getBoundsInLocal()).getMaxX() <= 900 && r.getWidth() >= r.prefWidth(-1) - 1,
+                        r.toString());
+            }
+            assertTrue(platz.tabelle().getHeight() > 150, "Trefferliste bleibt nutzbar");
+            abbild("06_schmales_fenster");
+        });
+    }
+
     // ------------------------------------------------------------------ Eingabe
 
     @Test
@@ -710,7 +901,7 @@ class RecherchearbeitsplatzFxTest {
                 anzeigen.setAccessible(true);
                 var kern = new Suchkern(Suchanfrage.lies("Postamt", Suchanfrage.Optionen.STANDARD));
                 anzeigen.invoke(app, new Treffer(Treffer.Herkunft.OCR_ORIGINAL, BAND7, null,
-                        new Seitenort(3, 3, "s003.jpg", "3"), de.kluecki.recherche.Klasse.NORMALISIERT, "", ""), kern, 1);
+                        new Seitenort(3, 3, "s003.jpg", "3"), de.kluecki.recherche.Klasse.NORMALISIERT, 0, "", ""), kern, 1);
             } catch (ReflectiveOperationException fehler) {
                 throw new AssertionError(fehler);
             }

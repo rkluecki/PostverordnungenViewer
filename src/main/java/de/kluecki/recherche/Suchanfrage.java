@@ -1,7 +1,9 @@
 package de.kluecki.recherche;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Geprüfte Suchanfrage. Vorrang von stark nach schwach: Klammern und Wortfolgen, NAHE, NICHT, UND (auch als
@@ -11,23 +13,52 @@ public final class Suchanfrage {
     public static final int MAX_SUCHWOERTER = 50;
     public static final int STANDARDABSTAND = 5;
     public static final int MAX_ABSTAND = 100;
+    public static final int MAX_TOLERANZ = 3;
 
     /**
      * @param ganzesWort           Wortgrenzen an beiden Enden, sonst auch Wortteile
      * @param vermuteteTrennungen  S8: Trennungen ohne Trennstrich mitsuchen
+     * @param toleranz             ORD-166: höchste Zahl abweichender Buchstaben je Wort, 0 bis 3
+     * @param varianten            ORD-167: belegte Varianten mitsuchen, sonst {@code null}
      */
-    public record Optionen(boolean ganzesWort, boolean vermuteteTrennungen) {
+    public record Optionen(boolean ganzesWort, boolean vermuteteTrennungen, int toleranz, Variantenwahl varianten) {
         public static final Optionen STANDARD = new Optionen(false, true);
+
+        public Optionen {
+            if (toleranz < 0 || toleranz > MAX_TOLERANZ) {
+                throw new IllegalArgumentException("Toleranz " + toleranz);
+            }
+        }
+
+        public Optionen(boolean ganzesWort, boolean vermuteteTrennungen) {
+            this(ganzesWort, vermuteteTrennungen, 0, null);
+        }
+    }
+
+    /** @param orte ausdrücklich gewählte OrtID je Suchwort in Vergleichsform */
+    public record Variantenwahl(Variantenverzeichnis verzeichnis, Map<String, Integer> orte) {
+        public Variantenwahl {
+            orte = Map.copyOf(orte);
+        }
     }
 
     private final String eingabe;
     private final Ausdruck ausdruck;
     private final Optionen optionen;
+    private final Map<Suchmuster, Variantenverzeichnis.Deutung> deutungen = new LinkedHashMap<>();
 
     private Suchanfrage(String eingabe, Ausdruck ausdruck, Optionen optionen) {
         this.eingabe = eingabe;
         this.ausdruck = ausdruck;
         this.optionen = optionen;
+        if (optionen.varianten() != null) {
+            for (Suchmuster m : begriffe(ausdruck, true)) {
+                if (!m.hatPlatzhalter()) {
+                    deutungen.put(m, optionen.varianten().verzeichnis().deute(m.eingabe(), m.wortlaut(),
+                            optionen.varianten().orte()));
+                }
+            }
+        }
     }
 
     /** @throws UngueltigeSuchanfrage mit einer Meldung für die Anzeige am Suchfeld */
@@ -65,6 +96,54 @@ public final class Suchanfrage {
         return ausdruck;
     }
 
+    /** Suchbegriffe von links nach rechts, auf Wunsch auch die mit NICHT ausgeschlossenen. */
+    static List<Suchmuster> begriffe(Ausdruck a, boolean mitAusschluss) {
+        return switch (a) {
+            case Ausdruck.Begriff b -> List.of(b.muster());
+            case Ausdruck.Und u -> begriffe(u.teile(), mitAusschluss);
+            case Ausdruck.Oder o -> begriffe(o.teile(), mitAusschluss);
+            case Ausdruck.Nahe n -> begriffe(List.of(n.links(), n.rechts()), mitAusschluss);
+            case Ausdruck.Nicht n -> mitAusschluss ? begriffe(n.teil(), true) : List.of();
+        };
+    }
+
+    private static List<Suchmuster> begriffe(List<Ausdruck> teile, boolean mitAusschluss) {
+        return teile.stream().flatMap(t -> begriffe(t, mitAusschluss).stream()).toList();
+    }
+
+    Map<Suchmuster, Variantenverzeichnis.Deutung> deutungJeBegriff() {
+        return deutungen;
+    }
+
+    /** Zuordnung der Suchbegriffe zu Orten, je Schreibweise einmal; leer ohne belegte Varianten. */
+    public List<Variantenverzeichnis.Deutung> deutungen() {
+        Map<String, Variantenverzeichnis.Deutung> je = new LinkedHashMap<>();
+        deutungen.values().forEach(d -> je.putIfAbsent(d.schluessel(), d));
+        return List.copyOf(je.values());
+    }
+
+    /** Wörter, für die weniger Abweichungen gelten als eingestellt; leer, wenn die Einstellung überall gilt. */
+    public String toleranzhinweis() {
+        if (optionen.toleranz() == 0) {
+            return "";
+        }
+        var teile = new java.util.LinkedHashSet<String>();
+        begriffe(ausdruck, false).forEach(m -> teile.addAll(m.herabgesetzt(optionen.toleranz())));
+        if (begriffe(ausdruck, true).size() > begriffe(ausdruck, false).size()) {
+            teile.add("nach NICHT: keine");
+        }
+        return teile.isEmpty() ? "" : "Weniger Abweichungen als eingestellt – " + String.join("; ", teile);
+    }
+
+    /** Ersetzt ein Suchwort an seiner Stelle; wäre es allein ein Operator, kommt es in Anführungszeichen. */
+    String ersetze(int von, int bis, String wort) {
+        boolean inWortfolge = eingabe.substring(0, von).chars().filter(c -> anfuehrung((char) c)).count() % 2 == 1;
+        boolean allein = !inWortfolge && (von == 0 || Character.isWhitespace(eingabe.charAt(von - 1)) || eingabe.charAt(von - 1) == '(')
+                && (bis == eingabe.length() || Character.isWhitespace(eingabe.charAt(bis)) || eingabe.charAt(bis) == ')');
+        String neu = allein && operator(wort) != null ? "\"" + wort + "\"" : wort;
+        return eingabe.substring(0, von) + neu + eingabe.substring(bis);
+    }
+
     // ---------------------------------------------------------------- Zerlegung
 
     private enum Art { WORT, UND, ODER, NICHT, NAHE, AUF, ZU }
@@ -91,9 +170,11 @@ public final class Suchanfrage {
                 int j = folge ? i + 1 : i;
                 StringBuilder zeichen = new StringBuilder();
                 List<Boolean> platzhalter = new ArrayList<>();
+                List<Integer> stellen = new ArrayList<>();
                 boolean maskiert = false;
                 while (j < t.length()) {
                     char d = t.charAt(j);
+                    stellen.add(j);
                     if (d == '\\' && j + 1 < t.length() && "\\*?\"()".indexOf(t.charAt(j + 1)) >= 0) {
                         zeichen.append(t.charAt(j + 1));
                         platzhalter.add(false);
@@ -132,7 +213,8 @@ public final class Suchanfrage {
                         p[k] = platzhalter.get(k);
                     }
                     liste.add(new Zeichenfolge(Art.WORT,
-                            new Suchmuster(folge ? wort.strip() : t.substring(i, j), wort, p), 0));
+                            new Suchmuster(folge ? wort.strip() : t.substring(i, j), wort, p,
+                                    stellen.stream().mapToInt(Integer::intValue).toArray()), 0));
                 }
                 i = j;
             }

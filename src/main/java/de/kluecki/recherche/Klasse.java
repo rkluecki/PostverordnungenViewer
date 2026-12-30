@@ -7,7 +7,11 @@ public enum Klasse {
     /** Erst nach festen Regeln gleich (Zeilenumbruch, Leerraum, Trennung mit Strich, langes ſ). */
     NORMALISIERT("normalisiert"),
     /** Zeilenwechsel im Wort ohne Trennstrich (S8); ob es ein Wort ist, bleibt offen. */
-    VERMUTET("Trennung vermutet");
+    VERMUTET("Trennung vermutet"),
+    /** Andere Schreibweise desselben Orts mit Quellenangabe aus der Variantendatei (ORD-167). */
+    VARIANTE("belegte Variante"),
+    /** Nur rechnerisch ähnlich, kein Beleg (ORD-166). */
+    NAEHERUNG("Näherung");
 
     private final String text;
 
@@ -17,13 +21,5 @@ public enum Klasse {
 
     public String text() {
         return text;
-    }
-
-    static Klasse schwaechere(Klasse a, Klasse b) {
-        return a.compareTo(b) >= 0 ? a : b;
-    }
-
-    static Klasse bessere(Klasse a, Klasse b) {
-        return a.compareTo(b) <= 0 ? a : b;
     }
 }

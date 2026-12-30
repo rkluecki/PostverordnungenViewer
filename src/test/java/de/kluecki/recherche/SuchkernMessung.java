@@ -3,6 +3,7 @@ package de.kluecki.recherche;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.function.Consumer;
 
@@ -61,22 +62,49 @@ public final class SuchkernMessung {
             }
             @Override public void close() { }
         };
+        if (args.length > 0) {
+            erweiterung(bestand, seitenGesamt, args[0]);
+            return;
+        }
         String[] anfragen = {"Prinzbach", "Prinzbach", "Lahr Prinzbach", "\"Lahr Prinzbach\"", "Pr*bach", "Lahr NAHE/5 Porto",
                 "(Lahr ODER Porto) NICHT Prinzbach", "a b c d e f g h i j", "e"};
         for (String a : anfragen) {
+            messe(bestand, seitenGesamt, a, Suchanfrage.Optionen.STANDARD);
+        }
+    }
+
+    /** ORD-SUCHE.03: Toleranz, Varianten (Datei) und Nulltreffer mit Suchassistent. */
+    private static void erweiterung(Bestand bestand, int seitenGesamt, String datei) {
+        Suchanfrage.Variantenwahl v;
+        try {
+            v = new Suchanfrage.Variantenwahl(Variantenverzeichnis.lies(java.nio.file.Path.of(datei)), Map.of());
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+        messe(bestand, seitenGesamt, "Prinzbach", Suchanfrage.Optionen.STANDARD);
+        for (int t = 1; t <= 3; t++) {
+            messe(bestand, seitenGesamt, "Prinzbach", new Suchanfrage.Optionen(false, true, t, null));
+        }
+        messe(bestand, seitenGesamt, "Lahr", new Suchanfrage.Optionen(false, true, 1, null));
+        messe(bestand, seitenGesamt, "Lahr Prinzbach Donaueschingen", new Suchanfrage.Optionen(false, true, 3, null));
+        messe(bestand, seitenGesamt, "Prinzbach", new Suchanfrage.Optionen(false, true, 0, v));
+        messe(bestand, seitenGesamt, "Prinzbach", new Suchanfrage.Optionen(false, true, 2, v));
+        messe(bestand, seitenGesamt, "Donaueschingen", Suchanfrage.Optionen.STANDARD);
+        messe(bestand, seitenGesamt, "Qxyz NAHE/5 Donaueschingen", new Suchanfrage.Optionen(false, true, 3, v));
+    }
+
+    private static void messe(Bestand bestand, int seitenGesamt, String a, Suchanfrage.Optionen o) {
             System.gc();
             long start = System.nanoTime();
             long[] erster = {0};
-            var e = Suchlauf.starte(bestand, new Suchlauf.Auftrag(new Suchkern(Suchanfrage.lies(a,
-                    Suchanfrage.Optionen.STANDARD)), EnumSet.of(Treffer.Quelle.OCR), b -> true, false, null), () -> { }, f -> {
+            var e = Suchlauf.starte(bestand, new Suchlauf.Auftrag(new Suchkern(Suchanfrage.lies(a, o)), EnumSet.of(Treffer.Quelle.OCR), b -> true, false, null), () -> { }, f -> {
                 if (erster[0] == 0 && !f.neue().isEmpty()) erster[0] = System.nanoTime() - start;
             });
             long ende = System.nanoTime();
             System.gc();
             long mb = (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20;
-            System.out.printf("Messung %-36s %6.2f s, erste Treffer %5.2f s, %,7d Treffer, belegt nach Lauf %d MB (davon Testvorrat ~%d MB)%n",
-                    a, (ende - start) / 1e9, erster[0] / 1e9, e.treffer().size(), mb, (long) vorrat.size() * zeichen >> 20);
+            System.out.printf("Messung %-32s Abw. %d %s %6.2f s, erste Treffer %5.2f s, %,7d Treffer, belegt nach Lauf %d MB (davon Testvorrat ~%d MB)%n",
+                    a, o.toleranz(), o.varianten() == null ? "      " : "+ Var.", (ende - start) / 1e9, erster[0] / 1e9, e.treffer().size(), mb, 4000L * 1870 >> 20);
             if (e.seiten() != seitenGesamt) throw new AssertionError(e.seiten());
-        }
     }
 }

@@ -147,6 +147,7 @@ public class PostverordnungenApp extends Application {
     private int aktuellerBildIndex = -1;
     // ORD-NAV-04 Schritt 8: Begrenzungsleiste, Schaltfläche und Außerhalb-Kennzeichen (NAV-03, 6)
     private HBox begrenzungsleiste;
+    private final Suchgrundleiste suchgrundleiste = new Suchgrundleiste();   // ORD-SUCHE.03b
     private Label begrenzungstext;
     private final Tooltip begrenzungsleistenTipp = new Tooltip();
     private Button btnBegrenzen;
@@ -843,6 +844,7 @@ public class PostverordnungenApp extends Application {
             return false;
         }
 
+        suchgrundleiste.leere();   // auch im selben Band: jetzt gilt die OCR-Fundstelle
         springe(index, Navigationsbegrenzung.Sprungart.SPRUNG_VON_AUSSEN);
         return true;
     }
@@ -2095,9 +2097,10 @@ public class PostverordnungenApp extends Application {
             }
 
             InhaltseinheitenWindow.open(heftEintrag, () -> {
+                suchgrundleiste.leere();
                 explorerSteuerung.ladeInhalteNeu(heftEintrag);
                 updateOutputButtons();
-            }, explorerSteuerung::ladeAbschnitteNeu,
+            }, this::ladeAbschnitteNachBearbeitung,
                     seite -> springe(seite - 1, Navigationsbegrenzung.Sprungart.SPRUNG_VON_AUSSEN));   // W6: K6, R6
         });
 
@@ -2109,7 +2112,7 @@ public class PostverordnungenApp extends Application {
             InhaltTabellenEintrag inhalt = lstInhalteDetail.getSelectionModel().getSelectedItem();
             if (heftEintrag == null || inhalt == null) return;
             AbschnitteWindow.open(btnAbschnitte.getScene().getWindow(), heftEintrag, inhalt,
-                    explorerSteuerung::ladeAbschnitteNeu,
+                    this::ladeAbschnitteNachBearbeitung,
                     seite -> springe(seite - 1, Navigationsbegrenzung.Sprungart.SPRUNG_VON_AUSSEN));
         });
 
@@ -2206,6 +2209,7 @@ public class PostverordnungenApp extends Application {
         }
         if (explorerSteuerung != null) teile.addAll(explorerSteuerung.kontextteile());
         kontextpfad.setText(String.join(" › ", teile));
+        suchgrundleiste.aktualisiere(quellenAuswahl, explorerSteuerung != null && explorerSteuerung.suchtTreffer());
         aktualisiereAusserhalbHinweis();
     }
 
@@ -2220,7 +2224,13 @@ public class PostverordnungenApp extends Application {
 
 
 
+    private void ladeAbschnitteNachBearbeitung(int inhaltseinheitId) {
+        suchgrundleiste.leere();
+        explorerSteuerung.ladeAbschnitteNeu(inhaltseinheitId);
+    }
+
     private void waehleKontextUndTrefferAus(Treffer treffer) {
+        suchgrundleiste.leere();
         String zielGebiet = treffer.band().gebiet();
         int zielBandId = treffer.band().id();
 
@@ -2248,6 +2258,7 @@ public class PostverordnungenApp extends Application {
         var ziel = treffer.eintrag();
         String gesucht = treffer.herkunft().text() + " „" + java.util.Objects.requireNonNullElse(ziel.titel(), "") + "“";
         zeigeStatusKurz("Treffer geöffnet: " + gesucht);
+        suchgrundleiste.erwarte(treffer);
         explorerSteuerung.waehleSuchtreffer(ziel.heftId(), ziel.heftEintragId(), ziel.inhaltId(), ziel.abschnittId(),
                 () -> zeigeStatusKurz(gesucht + " wurde nicht gefunden oder ist nicht lesbar; die nächsthöhere Ebene ist geöffnet."));
     }
@@ -2257,6 +2268,7 @@ public class PostverordnungenApp extends Application {
             String zielGebiet,
             int zielBandId) {
 
+        suchgrundleiste.leere();   // Sprung zu einer OCR-Fundstelle
         if (zielGebiet == null || zielGebiet.isBlank()) {
             return false;
         }
@@ -2314,7 +2326,7 @@ public class PostverordnungenApp extends Application {
         documentPane.setMinSize(0, 0);
         documentPane.setTop(imageToolbar);
         documentPane.setCenter(bildUndOcrPane);
-        documentPane.setBottom(new VBox(begrenzungsleiste, bildNavigation));   // R4: Leiste über der Navigationszeile
+        documentPane.setBottom(new VBox(suchgrundleiste, begrenzungsleiste, bildNavigation));   // R4: Leiste über der Navigationszeile
         return documentPane;
     }
 
@@ -5158,6 +5170,7 @@ public class PostverordnungenApp extends Application {
 
         try {
             // ORD-R04b.4 (N1) / ORD-R04b.6: Neuladen über die Explorersteuerung, kein veralteter Zwischenspeicher
+            suchgrundleiste.leere();   // der gespeicherte Text kann vom gefundenen abweichen
             explorerSteuerung.ladeNachSpeicherung(aktuellesHeft.getHeftID(),
                     eintrag.getHeftEintragID());
 
@@ -5412,6 +5425,7 @@ public class PostverordnungenApp extends Application {
     private void zeigeGeaendertenHeftEintrag(HeftEintrag eintrag){
 
         try {
+            suchgrundleiste.leere();
             explorerSteuerung.ladeNachSpeicherung(eintrag.getHeftID(), eintrag.getHeftEintragID());
 
             showAlert("Erfolg",

@@ -67,9 +67,12 @@ class ExplorersteuerungFxTest {
         assertTrue(gestartet.await(10, TimeUnit.SECONDS));
     }
 
+    private Suchgrundleiste suchgrund;
+
     @BeforeEach
     void aufbau() throws Throwable {
         aufFx(() -> {
+            suchgrund = new Suchgrundleiste();
             hefte = Quellenexplorer.tabelle(Quellenexplorer.spalte("Heft", 80, FLEXIBEL, Heft::getHeftNummer));
             eintraege = Quellenexplorer.tabelle(Quellenexplorer.spalte("Titel", 120, FLEXIBEL, HeftEintrag::getTitel));
             inhalte = Quellenexplorer.tabelle(
@@ -128,6 +131,7 @@ class ExplorersteuerungFxTest {
 
                         @Override
                         public void auswahlGeaendert() {
+                            if (steuerung != null) suchgrund.aktualisiere(auswahl, steuerung.suchtTreffer());
                         }
 
                         @Override
@@ -916,6 +920,104 @@ class ExplorersteuerungFxTest {
             assertEquals(2, fehlt.get());
             steuerung.waehleSuchtreffer(77, 11, null, null, fehlt::incrementAndGet);
             assertEquals(3, fehlt.get());
+        });
+    }
+
+    // ORD-SUCHE.03b: dauerhafter Suchgrund für erfasste Einträge
+
+    private static de.kluecki.recherche.Treffer treffer(int eintrag, Integer inhalt, Integer abschnitt, String grund) {
+        var herkunft = abschnitt != null ? de.kluecki.recherche.Treffer.Herkunft.ABSCHNITT
+                : inhalt != null ? de.kluecki.recherche.Treffer.Herkunft.INHALTSEINHEIT
+                : de.kluecki.recherche.Treffer.Herkunft.HEFTEINTRAG;
+        var band = new de.kluecki.recherche.Bestand.Band(7, "Baden", 1865, null, null, null);
+        return new de.kluecki.recherche.Treffer(herkunft, band, new de.kluecki.recherche.Bestand.Eintrag(
+                de.kluecki.recherche.Bestand.Stufe.HEFTEINTRAG, band, 1, "1", eintrag, inhalt, abschnitt, null, null,
+                "Titel", null, null, null, 2, null), null, de.kluecki.recherche.Klasse.NAEHERUNG, 1, grund,
+                "Post nach Prinsbach");
+    }
+
+    private void springe(de.kluecki.recherche.Treffer t) throws Throwable {
+        aufFx(() -> {
+            suchgrund.erwarte(t);
+            var z = t.eintrag();
+            steuerung.waehleSuchtreffer(z.heftId(), z.heftEintragId(), z.inhaltId(), z.abschnittId(), () -> { });
+        });
+        warteBis(() -> !steuerung.laedt());
+    }
+
+    private void pruefeSuchgrund(String grund) throws Throwable {
+        aufFx(() -> {
+            assertEquals(grund != null, suchgrund.isVisible() && suchgrund.isManaged());
+            assertEquals(grund == null ? "" : "Suchgrund: " + grund + " · Fundstelle: Post nach Prinsbach",
+                    suchgrund.text());
+        });
+    }
+
+    @Test
+    void suchgrundBleibtAufAllenEbenenStehenUndVerschwindetBeimWechsel() throws Throwable {
+        abschnittsbestand.put(102, List.of(abschnitt(201, "1", "A1", 3, null), abschnitt(202, "2", "A2", 4, 5)));
+        springe(treffer(11, null, null, "G-Eintrag"));       // lädt Heft und Einträge erst nach
+        pruefeSuchgrund("G-Eintrag");
+        springe(treffer(11, 102, null, "G-Inhalt"));
+        pruefeSuchgrund("G-Inhalt");
+        springe(treffer(11, 102, 202, "G-Abschnitt"));
+        pruefeSuchgrund("G-Abschnitt");
+        aufFx(() -> blaettern(5));                            // dieselbe Auswahl
+        pruefeSuchgrund("G-Abschnitt");
+        springe(treffer(11, 102, 202, "G-neu"));             // zweiter Treffer auf dasselbe Ziel
+        pruefeSuchgrund("G-neu");
+
+        aufFx(() -> waehle(abschnitte, 201));
+        pruefeSuchgrund(null);
+        aufFx(() -> waehle(abschnitte, 202));
+        pruefeSuchgrund(null);                                // Rückkehr von Hand belebt ihn nicht wieder
+
+        springe(treffer(11, 102, null, "G-Inhalt"));
+        aufFx(() -> waehle(eintraege, 12));
+        warteBis(() -> !steuerung.laedt());
+        pruefeSuchgrund(null);
+
+        springe(treffer(12, null, null, "G-Eintrag"));
+        pruefeSuchgrund("G-Eintrag");
+        aufFx(() -> steuerung.leere());                       // Band- oder Gebietswechsel
+        pruefeSuchgrund(null);
+    }
+
+    @Test
+    void suchgrundErscheintNichtAnEinemErsatzziel() throws Throwable {
+        waehleI2MitAbschnitten();
+        springe(treffer(11, 102, 999, "G"));
+        pruefeSuchgrund(null);
+        springe(treffer(99, null, null, "G"));
+        pruefeSuchgrund(null);
+        springe(treffer(11, 102, 202, "G"));
+        pruefeSuchgrund("G");
+        aufFx(() -> ((javafx.scene.control.Button) suchgrund.getChildren().getLast()).fire());
+        pruefeSuchgrund(null);
+    }
+
+    /** Darstellung mit langem Suchgrund; Bild nur mit -Dordinata.suche03b.nachweis=&lt;Ordner&gt;. */
+    @Test
+    void langerSuchgrundBrichtUmUndBleibtBegrenzt() throws Throwable {
+        springe(treffer(11, 102, null, "belegte Variante: „Brunspach“ zu Prinzbach (Baden, Ort 12), belegt 1840–1870, "
+                + "Kanzlei, Quelle: Testquelle B, S. 7 · ausgeschlossenes Wort möglicherweise vorhanden "
+                + "(Variante zeitlich nicht gesichert oder unsicher getrennt)"));
+        aufFx(() -> {
+            var flaeche = new javafx.scene.layout.VBox(suchgrund);
+            var szene = new javafx.scene.Scene(flaeche, 760, 90);
+            de.kluecki.db.UI.gestaltung.Gestaltung.anwenden(szene);
+            flaeche.applyCss();
+            flaeche.layout();
+            assertTrue(suchgrund.getHeight() > 30 && suchgrund.getHeight() <= 70, "Höhe " + suchgrund.getHeight());
+            assertTrue(suchgrund.getWidth() <= 760);
+            String ablage = System.getProperty("ordinata.suche03b.nachweis");
+            if (ablage == null) return;
+            try {
+                javax.imageio.ImageIO.write(javafx.embed.swing.SwingFXUtils.fromFXImage(flaeche.snapshot(null, null), null),
+                        "png", java.nio.file.Path.of(ablage, "09_suchgrund_im_hauptfenster.png").toFile());
+            } catch (java.io.IOException fehler) {
+                throw new AssertionError(fehler);
+            }
         });
     }
 

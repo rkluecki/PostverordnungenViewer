@@ -15,11 +15,21 @@ final class Vergleichstext {
     /** Nicht durchsuchbarer Bereich. */
     static final char SPERRE = '\uE002';
 
+    /** Nachschlagen statt Bestimmen: wird je Seite mehrere tausend Mal gebraucht. */
+    private static final boolean[] WORTZEICHEN = new boolean[1 << 16];
+
+    static {
+        for (int c = 0; c < WORTZEICHEN.length; c++) {
+            WORTZEICHEN[c] = Character.isLetterOrDigit((char) c);
+        }
+    }
+
     final String original;
     final char[] z;
     final int[] pos;
     final int n;
     private int[] wort;
+    private byte[] anfang;
 
     Vergleichstext(String original) {
         this(original, List.of());
@@ -104,8 +114,22 @@ final class Vergleichstext {
         return z[stelle] == TRENNUNG && (gesucht == '-' || gesucht == original.charAt(pos[stelle]));
     }
 
+    /** Beginnt hier ein Wort? Einmal je Text bestimmt, weil die unscharfe Suche es je Suchwort und Stelle braucht. */
+    boolean wortanfang(int stelle, boolean bruchstuecke) {
+        if (anfang == null) {
+            byte[] a = new byte[n];
+            char vorher = ' ';
+            for (int i = 0; i < n; i++) {
+                a[i] = (byte) (!wortzeichen(z[i]) || wortzeichen(vorher) ? 0 : vorher == TRENNUNG ? 1 : 2);
+                vorher = z[i];
+            }
+            anfang = a;
+        }
+        return anfang[stelle] == 2 || bruchstuecke && anfang[stelle] == 1;
+    }
+
     static boolean wortzeichen(char c) {
-        return Character.isLetterOrDigit(c);
+        return WORTZEICHEN[c];
     }
 
     /** Sonderzeichen vor dem zweiten Wort tragen noch die Nummer des vorangehenden Worts. */

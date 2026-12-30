@@ -127,3 +127,60 @@ Lahr NICHT Kehl | | Lahr | Lahr Kehl | - |
 Lahr Prinzbach | | Lahr Prinz-⏎bach | | normalisiert: am Zeilenende getrennt | Lahr ; Prinz-⏎bach
 Lahr Prinzbach | | Lahr Prinz⏎bach | | Trennung vermutet: kein Trennstrich im Text | Lahr ; Prinz⏎bach
 Lahr ODER Prinzbach | | Lahr Prinz⏎bach | | wörtlich | Lahr ; Prinz⏎bach
+#
+# ===== ORD-SUCHE.03: Toleranz. Schalter 1, 2, 3 = Abweichungen je Wort; „ / “ im Suchgrund = Zeilenwechsel
+# --- ohne Einstellung bleibt die Suche genau; Zahl und Schreibweise werden genannt
+Prinzbach | | nach Prinsbach | | - |
+Prinzbach | 1 | nach Prinsbach | | Näherung: „Prinsbach“, 1 Abweichung von „Prinzbach“ | Prinsbach
+Prinzbach | 1 | nach Prinbach | | Näherung: „Prinbach“, 1 Abweichung von „Prinzbach“ | Prinbach
+Prinzbach | 1 | nach Prinzzbach | | Näherung: „Prinzzbach“, 1 Abweichung von „Prinzbach“ | Prinzzbach
+Prinzbach | 1 | nach Prinspach | | - |
+Prinzbach | 2 | nach Prinspach | | Näherung: „Prinspach“, 2 Abweichungen von „Prinzbach“ | Prinspach
+Prinzbach | 1 | nach Pr1nzbach | | Näherung: „Pr1nzbach“, 1 Abweichung von „Prinzbach“ | Pr1nzbach
+# --- Genaue Treffer gehen vor; Näherungen bleiben daneben erkennbar
+Prinzbach | 2 | Prinsbach und Prinzbach | | wörtlich | Prinsbach ; Prinzbach
+Prinzbach | 2 | nach Prinz-⏎bach | | normalisiert: am Zeilenende getrennt | Prinz-⏎bach
+Prinzbach | 2 | nach Prinz⏎bach | | Trennung vermutet: kein Trennstrich im Text | Prinz⏎bach
+Prinzbach | 1 | Prinsbach | Prinzbach | wörtlich [K] [B] | Prinzbach
+Prinzbach | 1 | Prinspach | Prinsbach | Näherung: „Prinsbach“, 1 Abweichung von „Prinzbach“ [K] | Prinsbach
+# --- Mindestlängen 4, 7, 11
+von | 3 | vor | | - |
+Lahr | 3 | Lehr | | Näherung: „Lehr“, 1 Abweichung von „Lahr“ | Lehr
+Lahr | 3 | Lehn | | - |
+Offnen | 2 | Afnen | | - |
+Hausach | 3 | Husech | | Näherung: „Husech“, 2 Abweichungen von „Hausach“ | Husech
+Hausach | 3 | Husek | | - |
+Donaueschingen | 3 | Donauöshing | | - |
+Donaueschingen | 3 | Donanöschingn | | Näherung: „Donanöschingn“, 3 Abweichungen von „Donaueschingen“ | Donanöschingn
+# --- Wortteile: der angeschnittene Rand muss stimmen; ganzes Wort
+Postamt | 1 | Poftamtsvorsteher | | Näherung: „Poftamt“, 1 Abweichung von „Postamt“ | Poftamt
+Postamt | G1 | Poftamtsvorsteher | | - |
+Postamt | G1 | das Poftamt. | | Näherung: „Poftamt“, 1 Abweichung von „Postamt“ | Poftamt
+Post | 1 | Reichspoft | | Näherung: „poft“, 1 Abweichung von „Post“ | poft
+Post | 1 | die Reichskoste | | - |
+# --- Trennung und langes s zusammen mit Abweichung
+Prinzbach | 1 | Prins-⏎bach | | Näherung: „Prins- / bach“, 1 Abweichung von „Prinzbach“; am Zeilenende getrennt | Prins-⏎bach
+Prinzbach | 1 | Prins⏎bach | | Näherung: „Prins / bach“, 1 Abweichung von „Prinzbach“; kein Trennstrich im Text | Prins⏎bach
+Prinzbach | O1 | Prins⏎bach | | - |
+Prinsbach | 1 | Prinſpach | | Näherung: „Prinſpach“, 1 Abweichung von „Prinsbach“; langes ſ | Prinſpach
+# --- Platzhalter und Ziffern bleiben genau
+Pr*bach | 3 | Prinzbech | | - |
+Pr*bach | 3 | Prinzbach | | wörtlich | Prinzbach
+1865 | 1 | im Jahre 1866 | | - |
+"Februar 1865" | 1 | Febrnar 1865 | | Näherung: „Febrnar 1865“, 1 Abweichung von „Februar 1865“ | Febrnar 1865
+"Februar 1865" | 1 | Februar 1866 | | - |
+# --- Wortfolge: Toleranz je Wort, Summe wird genannt
+"Lahr nach Prinzbach" | 1 | Lehr⏎nach Prinsbach | | Näherung: „Lehr / nach Prinsbach“, 2 Abweichungen von „Lahr nach Prinzbach“; Zeilenumbruch | Lehr⏎nach Prinsbach
+"Lahr nach Prinzbach" | 1 | Lehr nach Prinspach | | - |
+"Lahr nach Prinzbach" | 1 | Lehr, nach Prinsbach | | - |
+# --- UND: schwächstes Wort zählt; ODER: bester Zweig; NAHE: bestes Paar
+Lahr Prinzbach | 2 | Lahr, Prinspach | | Näherung: „Prinspach“, 2 Abweichungen von „Prinzbach“ | Lahr ; Prinspach
+Lahr Prinzbach | 2 | Lehr, Prinspach | | Näherung: „Lehr“, 1 Abweichung von „Lahr“; „Prinspach“, 2 Abweichungen von „Prinzbach“ | Lehr ; Prinspach
+Lahr ODER Prinzbach | 2 | Lahr, Prinspach | | wörtlich | Lahr ; Prinspach
+Lahr NAHE/1 Prinzbach | 1 | Lahr nach Prinsbach | | Näherung: „Prinsbach“, 1 Abweichung von „Prinzbach“ | Lahr ; Prinsbach
+Lahr NAHE/0 Prinzbach | 1 | Lahr nach Prinsbach | | - |
+Prinzbach ODER Prinsbach | 1 | Prinsbach | | wörtlich | Prinsbach
+# --- NICHT schließt nur bei gesicherter Fundstelle aus, eine Näherung wird gemeldet
+Lahr NICHT Prinzbach | 1 | Lahr Prinzbach | | - |
+Lahr NICHT Prinzbach | 1 | Lahr Prinsbach | | wörtlich [~] | Lahr
+Lahr NICHT Prinzbach | | Lahr Prinsbach | | wörtlich | Lahr
