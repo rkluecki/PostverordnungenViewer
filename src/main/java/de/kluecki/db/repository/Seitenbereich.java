@@ -29,31 +29,49 @@ public record Seitenbereich(int von, Integer bis) {
         return new Seitenbereich(Integer.parseInt(zeile[0]), zeile[1] == null ? null : Integer.valueOf(zeile[1]));
     }
 
+    /** Übergeordnete Ebene samt der Zeilen, deren Seitenbereich in ihr liegen muss (ORD-040.1: dritte Beziehung). */
+    enum Eltern {
+        HEFT("dbo.Heft", "HeftID", "des Hefts", "dbo.HeftEintrag", "HeftID", "Ein vorhandener Hefteintrag"),
+        HEFTEINTRAG("dbo.HeftEintrag", "HeftEintragID", "des Hefteintrags",
+                "dbo.Inhaltseinheit", "HeftEintragID", "Eine vorhandene Inhaltseinheit"),
+        INHALTSEINHEIT("dbo.Inhaltseinheit", "InhaltseinheitID", "der Inhaltseinheit",
+                "dbo.Inhaltseinheit", "ParentInhaltseinheitID", "Ein vorhandener Abschnitt");
+
+        private final String tabelle;
+        private final String schluessel;
+        private final String bezug;
+        private final String kindTabelle;
+        private final String kindSpalte;
+        private final String kindText;
+
+        Eltern(String tabelle, String schluessel, String bezug, String kindTabelle, String kindSpalte, String kindText) {
+            this.tabelle = tabelle;
+            this.schluessel = schluessel;
+            this.bezug = bezug;
+            this.kindTabelle = kindTabelle;
+            this.kindSpalte = kindSpalte;
+            this.kindText = kindText;
+        }
+    }
+
     // Aufruf nach der Band- und Elternsperre, in derselben Schreibtransaktion.
-    void pruefeEltern(Schreibvorgang v, boolean inHeft, int id) throws SQLException {
-        var zeilen = inHeft
-                ? v.leseAlleGesperrt("dbo.Heft", SPALTEN, "HeftID = ?", id)
-                : v.leseAlleGesperrt("dbo.HeftEintrag", SPALTEN, "HeftEintragID = ?", id);
+    void pruefeEltern(Schreibvorgang v, Eltern ebene, int id) throws SQLException {
+        var zeilen = v.leseAlleGesperrt(ebene.tabelle, SPALTEN, ebene.schluessel + " = ?", id);
         if (zeilen.size() != 1) {
             throw new FachlicheAblehnung("Der übergeordnete Datensatz fehlt oder ist nicht eindeutig.");
         }
         var eltern = gelesen(zeilen.getFirst());
         if (!eltern.enthaelt(this)) {
-            String bezug = inHeft ? "des Hefts" : "des Hefteintrags";
-            throw new FachlicheAblehnung("Anfangs- und Endseite müssen innerhalb " + bezug
+            throw new FachlicheAblehnung("Anfangs- und Endseite müssen innerhalb " + ebene.bezug
                     + " liegen (Seiten " + eltern.von + " bis " + eltern.ende() + ").");
         }
     }
 
-    void pruefeKinder(Schreibvorgang v, boolean heft, int id) throws SQLException {
-        var zeilen = heft
-                ? v.leseAlleGesperrt("dbo.HeftEintrag", SPALTEN, "HeftID = ?", id)
-                : v.leseAlleGesperrt("dbo.Inhaltseinheit", SPALTEN, "HeftEintragID = ?", id);
-        for (String[] zeile : zeilen) {
+    void pruefeKinder(Schreibvorgang v, Eltern ebene, int id) throws SQLException {
+        for (String[] zeile : v.leseAlleGesperrt(ebene.kindTabelle, SPALTEN, ebene.kindSpalte + " = ?", id)) {
             var kind = gelesen(zeile);
             if (!enthaelt(kind)) {
-                throw new FachlicheAblehnung((heft ? "Ein vorhandener Hefteintrag" : "Eine vorhandene Inhaltseinheit")
-                        + " (Seiten " + kind.von + " bis " + kind.ende()
+                throw new FachlicheAblehnung(ebene.kindText + " (Seiten " + kind.von + " bis " + kind.ende()
                         + ") liegt außerhalb des neuen Bereichs. Bitte die Grenzen prüfen.");
             }
         }

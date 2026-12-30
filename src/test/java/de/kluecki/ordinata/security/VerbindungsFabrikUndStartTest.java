@@ -159,6 +159,44 @@ class VerbindungsFabrikUndStartTest {
         }
     }
 
+    /** ORD-040.1a (R1/R2): fehlerhafte Schutzobjekte verweigern das Schreiben; das Protokoll nennt den wirksamen Modus. */
+    @Test
+    void fehlerhafteAbschnittsstrukturSperrtUndProtokolliertWirksamenModus() throws Exception {
+        for (Integer antwort : new Integer[]{1, 0, null}) {   // null = Abfrage liefert keine Zeile
+            SicherheitsKontext.zuruecksetzenNurFuerTests();
+            Schreibjournal.zentraleWurzel = tmp.resolve("pd" + antwort);
+            Path ordner = java.nio.file.Files.createDirectories(tmp.resolve("lauf" + antwort));
+            Path datei = new TestKonfiguration(ordner).setze("ordinata.modus", "REGELBETRIEB")
+                    .setze("db.login.schreiben", SchreibbetriebTest.SCHREIBER)
+                    .setze("zugangsdaten.ziel.schreiben", SchreibbetriebTest.ZIEL_SCHREIBEN).schreibeDatei();
+            FakeJdbc ziel = korrektesZiel();
+            if (antwort == null) {
+                ziel.antworten.remove(LeseAbfrage.ABSCHNITT_SCHEMA.sql());
+            } else {
+                ziel.antwort(LeseAbfrage.ABSCHNITT_SCHEMA.sql(), Map.of("SchemaVorhanden", antwort));
+            }
+            SicherheitsKontext k = SicherheitsStart.starte(datei, z -> z.equals(SchreibbetriebTest.ZIEL_SCHREIBEN)
+                            ? new Zugangsdaten(SchreibbetriebTest.SCHREIBER, "geheim-Schreiben".toCharArray())
+                            : new Zugangsdaten(TestKonfiguration.LOGIN, "geheim-Lesen".toCharArray()),
+                    (url, p) -> url.contains("-Schreiben")
+                            ? SchreibFake.gueltig(SchreibbetriebTest.SCHREIBER, 1, 0).verbindung() : ziel.verbindung(),
+                    Clock.systemDefaultZone());
+            String protokoll = Files.readString(k.protokoll().aktuelleDatei(), StandardCharsets.UTF_8);
+            if (Integer.valueOf(1).equals(antwort)) {
+                assertEquals(Betriebsmodus.REGELBETRIEB, k.modus());
+                k.schreibSperre().pruefe(Schreibeinstieg.INHALT_AENDERN);
+                assertTrue(protokoll.lines().anyMatch(l -> l.endsWith("| BEREIT | Betriebsmodus REGELBETRIEB")), protokoll);
+            } else {
+                assertEquals(Betriebsmodus.NUR_LESEN, k.modus());
+                for (Schreibeinstieg e : Schreibeinstieg.values()) {
+                    assertThrows(SicherheitsAusnahme.class, () -> k.schreibSperre().pruefe(e), e.name());
+                }
+                assertTrue(protokoll.contains("| BEREIT | Betriebsmodus NUR LESEN (konfiguriert: REGELBETRIEB), "
+                        + "alle Schreibeinstiege gesperrt"), protokoll);
+            }
+        }
+    }
+
     /** B02: Jede neue Verbindung nach dem Start wird erneut vollstaendig geprueft (Identitaet). */
     @Test
     void identitaetswechselNachErfolgreichemStartWirdAbgewiesen() throws Exception {

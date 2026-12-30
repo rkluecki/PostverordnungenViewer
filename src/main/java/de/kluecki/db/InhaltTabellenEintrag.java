@@ -18,6 +18,16 @@ public class InhaltTabellenEintrag {
     /** ORD-REST-03: stabile Identitaet aus der Datenbank; null = (noch) nicht aus der Datenbank geladen. */
     private Integer inhaltseinheitId;
     private Integer heftEintragId;
+    /** ORD-040.1: InhaltseinheitID der übergeordneten Inhaltseinheit; null = erste Stufe. */
+    private Integer elternId;
+
+    public Integer getElternId() {
+        return elternId;
+    }
+
+    public void setElternId(Integer elternId) {
+        this.elternId = elternId;
+    }
 
     public Integer getInhaltseinheitId() {
         return inhaltseinheitId;

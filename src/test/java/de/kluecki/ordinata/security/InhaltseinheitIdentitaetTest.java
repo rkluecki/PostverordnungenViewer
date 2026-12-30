@@ -28,7 +28,7 @@ class InhaltseinheitIdentitaetTest {
     private static final int BAND = 7;
     private static final int HEFTEINTRAG = 4;
     private static final int ID = 11;
-    private static final String IDENTITAET = "SELECT HeftEintragID, LfdNr FROM dbo.Inhaltseinheit WITH (UPDLOCK, HOLDLOCK)";
+    private static final String IDENTITAET = "SELECT HeftEintragID, LfdNr, ParentInhaltseinheitID FROM dbo.Inhaltseinheit WITH (UPDLOCK, HOLDLOCK)";
     private static final String NUMMER = "SELECT InhaltseinheitID FROM dbo.Inhaltseinheit WITH (UPDLOCK, HOLDLOCK)";
 
     @TempDir
@@ -87,7 +87,7 @@ class InhaltseinheitIdentitaetTest {
                 return a;
             }
             if (s.startsWith(IDENTITAET)) {
-                return List.of(zeile("HeftEintragID", heft, "LfdNr", nr));
+                return List.of(zeile("HeftEintragID", heft, "LfdNr", nr, "ParentInhaltseinheitID", null));
             }
             if (s.startsWith("SELECT QuelleID FROM dbo.Quelle")) {
                 return List.of(Map.of("QuelleID", BAND));
@@ -360,7 +360,7 @@ class InhaltseinheitIdentitaetTest {
         SchreibFake f = bestand(HEFTEINTRAG, null);
         starteKorrektur(f, "INHALT_LOESCHEN");
         new InhaltseinheitRepository().delete(ID, HEFTEINTRAG, null);
-        assertTrue(sqlMit(f, "DELETE FROM Inhaltseinheit").endsWith("AND LfdNr IS NULL"));
+        assertTrue(sqlMit(f, "DELETE FROM Inhaltseinheit").endsWith("AND LfdNr IS NULL AND ParentInhaltseinheitID IS NULL"));
         assertEquals(List.of("DELETE FROM Inhaltseinheit [" + ID + ", " + HEFTEINTRAG + "]"), aenderungen(f, "DELETE"));
         assertTrue(f.ereignisse.contains("commit"));
     }
@@ -508,5 +508,100 @@ class InhaltseinheitIdentitaetTest {
                 () -> new de.kluecki.db.repository.HeftEintragRepository().update(e));
         assertTrue(fehler.getMessage().contains("Inhaltseinheit"), fehler.getMessage());
         assertTrue(aenderungen(fake, "UPDATE dbo.HeftEintrag").isEmpty());
+    }
+
+    // ------------------------------------------------------------------ ORD-040.1: Abschnitte
+
+    private static final int ELTERN = 21;
+    private static final String GESCHWISTER = "SELECT InhaltseinheitID, LfdNr, SeiteVon, SeiteBis FROM dbo.Inhaltseinheit";
+
+    /** Abschnitt {@code ID} (Nr. 2, S. 12) der Inhaltseinheit {@code ELTERN} (S. 10-20), daneben ID 12 (Nr. 5, S. 14-16). */
+    private static SchreibFake abschnittsbestand(boolean elternVorhanden) {
+        return bestand(HEFTEINTRAG, 2, s -> {
+            if (s.startsWith(IDENTITAET)) {
+                return List.of(zeile("HeftEintragID", HEFTEINTRAG, "LfdNr", 2, "ParentInhaltseinheitID", ELTERN));
+            }
+            if (s.startsWith("SELECT COUNT(*) FROM dbo.Inhaltseinheit")) {
+                return List.of(Map.of("n", elternVorhanden ? 1 : 0));
+            }
+            if (s.startsWith("SELECT SeiteVon, SeiteBis FROM dbo.Inhaltseinheit")) {
+                return List.of(zeile("SeiteVon", 10, "SeiteBis", 20));
+            }
+            if (s.startsWith(GESCHWISTER)) {
+                return List.of(zeile("InhaltseinheitID", ID, "LfdNr", 2, "SeiteVon", 12, "SeiteBis", null),
+                        zeile("InhaltseinheitID", 12, "LfdNr", 5, "SeiteVon", 14, "SeiteBis", 16));
+            }
+            return null;
+        });
+    }
+
+    @Test
+    void abschnittErhaeltNaechsteNummerUndElternteil() throws Exception {
+        SchreibFake f = abschnittsbestand(true);
+        starteKorrektur(f, "INHALT_ANLEGEN");
+        assertEquals(6, new InhaltseinheitRepository().insertAbschnitt(ELTERN, HEFTEINTRAG, "A", 1, 16, 18, null));
+        String u = aenderungen(f, "INSERT INTO Inhaltseinheit").getFirst();
+        assertTrue(u.startsWith("INSERT INTO Inhaltseinheit [" + HEFTEINTRAG + ", 6, A, 1, 16, 18,") && u.endsWith(", " + ELTERN + "]"), u);
+    }
+
+    @Test
+    void abschnittWirdBeiFalschemElternteilTitelOderBereichAbgewiesen() throws Exception {
+        SchreibFake f = abschnittsbestand(true);
+        starteKorrektur(f, "INHALT_ANLEGEN,INHALT_AENDERN");
+        var repo = new InhaltseinheitRepository();
+        assertTrue(assertThrows(SchreibFehler.class, () -> repo.insertAbschnitt(ELTERN, HEFTEINTRAG, "", 1, 11, null, null))
+                .getMessage().contains("Titel"));
+        assertTrue(assertThrows(SchreibFehler.class, () -> repo.insertAbschnitt(ELTERN, HEFTEINTRAG, "A", 1, 21, null, null))
+                .getMessage().contains("innerhalb der Inhaltseinheit"));
+        assertTrue(assertThrows(SchreibFehler.class, () -> repo.insertAbschnitt(ELTERN, HEFTEINTRAG, "A", 1, 15, null, null))
+                .getMessage().contains("Abschnitt Nr. 5"));
+        assertTrue(assertThrows(SchreibFehler.class, () -> repo.updateAbschnitt(ID, 99, HEFTEINTRAG, 2, "A", 1, 12, null, null))
+                .getMessage().contains("anderen Inhaltseinheit"));
+        assertTrue(assertThrows(SchreibFehler.class, () -> aendere(ID, 2, 2)).getMessage().contains("ist ein Abschnitt"));
+        assertTrue(f.ausfuehrungen.isEmpty(), f.ausfuehrungen.toString());
+        SicherheitsKontext.zuruecksetzenNurFuerTests();
+        SchreibFake ohne = abschnittsbestand(false);
+        starteKorrektur(ohne, "INHALT_ANLEGEN");
+        assertTrue(assertThrows(SchreibFehler.class, () -> repo.insertAbschnitt(ELTERN, HEFTEINTRAG, "A", 1, 11, null, null))
+                .getMessage().contains("übergeordnete Inhaltseinheit"));
+    }
+
+    @Test
+    void reihenfolgetauschAendertBeideNummernInEinerAnweisung() throws Exception {
+        SchreibFake f = abschnittsbestand(true);
+        f.aenderungen = sql -> 2;
+        starteKorrektur(f, "INHALT_AENDERN");
+        var repo = new InhaltseinheitRepository();
+        repo.verschiebeAbschnitt(ID, ELTERN, HEFTEINTRAG, 2, false);
+        assertEquals(List.of("UPDATE Inhaltseinheit [" + ID + ", 5, 2, " + ID + ", 12, " + ELTERN + "]"), aenderungen(f, "UPDATE"));
+        assertTrue(assertThrows(SchreibFehler.class, () -> repo.verschiebeAbschnitt(ID, ELTERN, HEFTEINTRAG, 2, true))
+                .getMessage().contains("erster Stelle"));
+    }
+
+    @Test
+    void aendernSetztGeaendertAmUndPrueftVorhandeneAbschnitte() throws Exception {
+        SchreibFake f = bestand(HEFTEINTRAG, 3, s -> s.startsWith("SELECT SeiteVon, SeiteBis FROM dbo.Inhaltseinheit")
+                ? List.of(zeile("SeiteVon", 5, "SeiteBis", 6)) : null);
+        starteKorrektur(f, "INHALT_AENDERN");
+        assertTrue(assertThrows(SchreibFehler.class, () -> aendere(ID, 3, 3)).getMessage().contains("Ein vorhandener Abschnitt"));
+        assertTrue(f.ausfuehrungen.isEmpty());
+        new InhaltseinheitRepository().update(ID, HEFTEINTRAG, 3, 3, "Ue", 2, 5, 6, null);
+        assertTrue(sqlMit(f, "UPDATE Inhaltseinheit").contains("GeaendertAm = SYSDATETIME()"));
+    }
+
+    @Test
+    void loeschenBleibtR3UndVerlangtLeereInhaltseinheit() throws Exception {
+        assertEquals(Risikoklasse.R3_DESTRUKTIV, Schreibeinstieg.INHALT_LOESCHEN.risikoklasse());
+        SchreibFake f = bestand(HEFTEINTRAG, 3, s -> s.startsWith("SELECT COUNT(*) FROM dbo.Inhaltseinheit")
+                ? List.of(Map.of("n", 2)) : null);
+        starteKorrektur(f, "INHALT_LOESCHEN");
+        assertTrue(assertThrows(SchreibFehler.class, () -> new InhaltseinheitRepository().delete(ID, HEFTEINTRAG, 3))
+                .getMessage().contains("noch 2 Abschnitte"));
+        assertTrue(f.ausfuehrungen.isEmpty());
+        SicherheitsKontext.zuruecksetzenNurFuerTests();
+        SchreibFake g = abschnittsbestand(true);
+        starteKorrektur(g, "INHALT_AENDERN");
+        assertThrows(RuntimeException.class, () -> new InhaltseinheitRepository().deleteAbschnitt(ID, ELTERN, HEFTEINTRAG, 2));
+        assertTrue(g.ausfuehrungen.isEmpty(), "ohne R3-Freigabe gesperrt");
     }
 }

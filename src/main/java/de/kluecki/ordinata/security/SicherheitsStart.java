@@ -41,7 +41,7 @@ public final class SicherheitsStart {
             warnungen.add("Sicherheitsprotokoll nicht verfuegbar: " + protokoll.grundNichtVerfuegbar()
                     + ". Betrieb nur im Modus NUR LESEN.");
         }
-        protokoll.schreibe("START", AppInfo.KURZINFO + ", Modus " + k.modus() + ", Konfiguration "
+        protokoll.schreibe("START", AppInfo.KURZINFO + ", konfigurierter Modus " + k.modus() + ", Konfiguration "
                 + k.quelle() + ", SHA-256 " + k.pruefsummeSha256());
 
         Zugangsdaten zugang = null;
@@ -103,7 +103,8 @@ public final class SicherheitsStart {
                     + " / " + identitaet.anmeldung() + " / GUID " + identitaet.datenbankGuid());
             protokoll.schreibe("RECHTE_BESTAETIGT", "Leseanmeldung: Leserecht vorhanden, keine effektiven Schreibrechte");
             if (!stabilesSeitenschema) {
-                startSperrgrund = "Das Schema fuer stabile Seitenidentitaet ist nicht verfuegbar. Ordinata arbeitet lesend.";
+                startSperrgrund = "Das Datenbankschema passt nicht zu dieser Programmversion (stabile Seitenidentitaet, "
+                        + "Abschnitte). Ordinata arbeitet lesend.";
             }
             if (k.modus().istSchreibend() && startSperrgrund == null) {
                 // Rechtepruefung der Schreibanmeldung beim Programmstart (Identitaet + Schreibprofil)
@@ -118,7 +119,8 @@ public final class SicherheitsStart {
             }
             if (k.modus().istSchreibend()) {
                 protokoll.schreibe("FREIGABE", "Einstiege " + k.freigabeEinstiege() + ", gueltig bis "
-                        + (k.freigabeBis() == null ? "unbefristet" : k.freigabeBis()));
+                        + (k.freigabeBis() == null ? "unbefristet" : k.freigabeBis())
+                        + (startSperrgrund == null ? "" : " - nicht wirksam, Schreibeinstiege gesperrt"));
             }
             for (String w : warnungen) {
                 protokoll.schreibe("WARNUNG", w);
@@ -130,7 +132,11 @@ public final class SicherheitsStart {
                             startSperrgrund), pfadWaechter,
                     new NetzWaechter(k.netzErlaubt(), protokoll), fabrik, warnungen, journal, stabilesSeitenschema);
             SicherheitsKontext.setze(kontext);
-            protokoll.schreibe("BEREIT", "Betriebsmodus " + k.modus().anzeige());
+            // ORD-040.1a (R1): wirksamer, nicht konfigurierter Modus
+            protokoll.schreibe("BEREIT", "Betriebsmodus " + kontext.modus().anzeige()
+                    + (kontext.modus() == k.modus() ? "" : " (konfiguriert: " + k.modus().anzeige() + ")")
+                    + (k.modus().istSchreibend() && (startSperrgrund != null || journal.istGesperrt())
+                    ? ", alle Schreibeinstiege gesperrt" : ""));
             return kontext;
         } catch (SicherheitsAusnahme e) {
             if (zugang != null) {
@@ -148,8 +154,13 @@ public final class SicherheitsStart {
     }
 
     private static boolean pruefeSeitenschema(Connection c) {
-        try (var ps = c.prepareStatement(LeseAbfrage.STABILE_SEITENIDENTITAET_SCHEMA.sql());
-             var rs = ps.executeQuery()) {
+        return schemaVorhanden(c, LeseAbfrage.STABILE_SEITENIDENTITAET_SCHEMA.sql())
+                && schemaVorhanden(c, LeseAbfrage.ABSCHNITT_SCHEMA.sql());
+    }
+
+    /** Jeder Fehler (z. B. fehlende Spalte, unpassender Indexfilter) verweigert die Schreibfreigabe. */
+    private static boolean schemaVorhanden(Connection c, String sql) {
+        try (var ps = c.prepareStatement(sql); var rs = ps.executeQuery()) {
             return rs.next() && rs.getInt("SchemaVorhanden") == 1;
         } catch (SQLException e) {
             return false;

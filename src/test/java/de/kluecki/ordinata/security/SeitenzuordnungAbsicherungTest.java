@@ -779,6 +779,51 @@ class SeitenzuordnungAbsicherungTest {
         assertTrue(f.ereignisse.contains("commit"));
     }
 
+    /** ORD-040.1a (B1): Abschnitte {ID, Nr, von, bis} der Inhaltseinheit 21 (S. 1-2) nach der Umordnung. */
+    private SchreibFake neuaufbauMitAbschnitten(Object[]... abschnitte) {
+        SchreibFake f = neuaufbauFake(abc(), List.of(), List.of(), List.of());
+        var bisher = f.antwortFunktion;
+        f.antwortFunktion = sql -> {
+            if (sql.startsWith("SELECT ParentInhaltseinheitID FROM dbo.Inhaltseinheit")) {
+                return java.util.Arrays.stream(abschnitte).map(a -> zeile("ParentInhaltseinheitID", 21)).toList();
+            }
+            if (sql.startsWith("SELECT InhaltseinheitID, LfdNr, SeiteVon, SeiteBis FROM dbo.Inhaltseinheit")) {
+                return java.util.Arrays.stream(abschnitte).map(a -> zeile("InhaltseinheitID", a[0], "LfdNr", a[1],
+                        "SeiteVon", a[2], "SeiteBis", a[3])).toList();
+            }
+            if (sql.startsWith("SELECT SeiteVon, SeiteBis FROM dbo.Inhaltseinheit") && sql.endsWith("InhaltseinheitID = ?")) {
+                return List.of(zeile("SeiteVon", 1, "SeiteBis", 2));
+            }
+            return bisher.apply(sql);
+        };
+        return f;
+    }
+
+    @Test
+    void umordnungMitUnzulaessigenAbschnittenWirdVollstaendigZurueckgenommen() throws Exception {
+        record Fall(String meldung, Object[][] abschnitte) {
+        }
+        for (Fall fall : List.of(
+                new Fall("innerhalb der Inhaltseinheit", new Object[][]{{31, 1, 2, 3}}),
+                new Fall("Abschnitt Nr. 2", new Object[][]{{31, 1, 1, 2}, {32, 2, 1, 2}}))) {
+            SicherheitsKontext.zuruecksetzenNurFuerTests();
+            SchreibFake f = neuaufbauMitAbschnitten(fall.abschnitte());
+            starteKorrektur(f, "BILDINDEX_NEUAUFBAU");
+            SchreibFehler sf = assertThrows(SchreibFehler.class, () -> new SeitenMappingRepository()
+                    .synchronisiereBildIndexNachDateinamen(BAND, List.of("a.jpg", "c.jpg", "b.jpg")));
+            assertTrue(sf.getMessage().contains(fall.meldung()) && sf.getMessage().contains("neue Seitenreihenfolge"), sf.getMessage());
+            assertTrue(f.ereignisse.contains("rollback") && !f.ereignisse.contains("commit"), f.ereignisse.toString());
+        }
+    }
+
+    @Test
+    void umordnungMitGrenzseiteUndMehrerenAufEinerSeiteBleibtZulaessig() throws Exception {
+        SchreibFake f = neuaufbauMitAbschnitten(new Object[]{31, 1, 1, 2}, new Object[]{32, 2, 2, null}, new Object[]{33, 3, 2, 2});
+        starteKorrektur(f, "BILDINDEX_NEUAUFBAU");
+        new SeitenMappingRepository().synchronisiereBildIndexNachDateinamen(BAND, List.of("a.jpg", "c.jpg", "b.jpg"));
+        assertTrue(f.ereignisse.contains("commit"));
+    }
+
     @Test
     void neuaufbauMitVerwaisterEntscheidungWirdAbgewiesen() throws Exception {
         SchreibFake f = neuaufbauFake(abc(), List.of(), List.of(pe(9, 9)), List.of());

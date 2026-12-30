@@ -203,7 +203,29 @@ public enum LeseAbfrage {
          INNER JOIN Heft h ON he.HeftID = h.HeftID
          INNER JOIN Quelle qBand ON h.BandID = qBand.QuelleID
          LEFT JOIN Inhaltstyp it ON ie.InhaltstypID = it.InhaltstypID
-         WHERE ie.HeftEintragID = ?
+         WHERE ie.HeftEintragID = ? AND ie.ParentInhaltseinheitID IS NULL
+         ORDER BY ie.LfdNr, ie.InhaltseinheitID
+"""),
+
+    /** InhaltseinheitRepository#findAbschnitte (ORD-040.1): zweite Stufe einer Inhaltseinheit */
+    INHALTSEINHEIT_ABSCHNITTE("INHALTSEINHEIT.ABSCHNITTE", List.of(GANZZAHL), """
+           SELECT ie.InhaltseinheitID,
+                  ie.HeftEintragID,
+                  ie.LfdNr,
+                  ie.Ueberschrift,
+                  ie.SeiteVon,
+                  ie.SeiteBis,
+                  ie.InhaltstypID,
+                  it.Bezeichnung AS Typ,
+                  ie.Bemerkung,
+                  qBand.Region AS Gebiet,
+                  qBand.Jahr AS BandJahr
+         FROM Inhaltseinheit ie
+         INNER JOIN HeftEintrag he ON ie.HeftEintragID = he.HeftEintragID
+         INNER JOIN Heft h ON he.HeftID = h.HeftID
+         INNER JOIN Quelle qBand ON h.BandID = qBand.QuelleID
+         LEFT JOIN Inhaltstyp it ON ie.InhaltstypID = it.InhaltstypID
+         WHERE ie.ParentInhaltseinheitID = ?
          ORDER BY ie.LfdNr, ie.InhaltseinheitID
 """),
 
@@ -690,6 +712,15 @@ public enum LeseAbfrage {
     /** VerbindungsFabrik#oeffneGeprueft (DatenbankIdentitaet#lese), nur auf der Treiberverbindung vor der Freigabe */
     SICHERHEIT_IDENTITAET("SICHERHEIT.IDENTITAET", DatenbankIdentitaet.ABFRAGE),
 
+    /**
+     * Schemastand, den diese Programmversion zum Schreiben verlangt (sonst nur lesender Start), zusammen mit
+     * {@link #ABSCHNITT_SCHEMA}.
+     *
+     * <p><b>Versionsvertrag (ORD-040.1/.1a):</b> Der Name der Pruefregel fuer die Seitengrenzen kennzeichnet den Stand.
+     * {@code CK_Inhaltseinheit_Seitenbereich} = ohne Abschnitte, schreibend fuer 1.0.0 und 1.0.1;
+     * {@code CK_Inhaltseinheit_Seitenbereich_Stufen} = mit Abschnitten, schreibend erst ab dieser Version. Die Regel
+     * nicht umbenennen und nicht zusaetzlich unter dem alten Namen anlegen, sonst schreiben 1.0.0 und 1.0.1 wieder.</p>
+     */
     STABILE_SEITENIDENTITAET_SCHEMA("SICHERHEIT.STABILE_SEITENIDENTITAET", List.of(), """
             SELECT CASE WHEN
                 11 = (SELECT COUNT(*) FROM sys.columns c JOIN sys.tables t ON t.object_id = c.object_id
@@ -718,7 +749,76 @@ public enum LeseAbfrage {
                         'CK_SeitenMapping_LogischeSeite_BildIndex', 'CK_SeitenMapping_BildIndex_positiv',
                         'CK_Heft_Seitenbereich', 'CK_Heft_MappingSeite', 'CK_HeftEintrag_Seitenbereich',
                         'CK_HeftEintrag_MappingSeite', 'CK_Inhaltseinheit_Band',
-                        'CK_Inhaltseinheit_Seitenbereich', 'CK_Inhaltseinheit_MappingSeite'))
+                        'CK_Inhaltseinheit_Seitenbereich_Stufen', 'CK_Inhaltseinheit_MappingSeite'))
+                THEN 1 ELSE 0 END AS SchemaVorhanden
+            """),
+
+    /**
+     * ORD-040.1a (R2): Struktur der Schutzobjekte der Abschnittsebene, nicht nur ihre Namen. Jeder Fehler der Abfrage
+     * (fehlende Spalte, fehlender Index, unpassender Filter) gilt als "Schema passt nicht".
+     * <ul>
+     *   <li>Spalten, Schluesselspalten, Fremdschluesselpaare, Eindeutigkeit und Vertrauensstatus: aus dem Katalog.</li>
+     *   <li>Indexfilter: Der Text ist fuer die Leseanmeldung nicht sichtbar. Mit INDEX-Hinweis kann SQL Server die
+     *       Abfrage nur ausfuehren, wenn der Filter alle verlangten Zeilen abdeckt (sonst Fehler 8622). Zusaetzlich
+     *       tragen beide Indizes die Kennung (siehe unten).</li>
+     *   <li>Berechnete Spalten und Pruefregeln: Auch dieser Text ist nicht sichtbar. Die Migration vergleicht ihn
+     *       vollstaendig und setzt erst danach die Kennung OrdinataAbschnitt. Beides laesst sich nur durch Loeschen und
+     *       Neuanlegen aendern; dabei geht die Kennung verloren.</li>
+     * </ul>
+     */
+    ABSCHNITT_SCHEMA("SICHERHEIT.ABSCHNITT_SCHEMA", List.of(), """
+            WITH tab AS (SELECT t.object_id FROM sys.tables t JOIN sys.schemas s ON s.schema_id = t.schema_id
+                WHERE s.name = 'dbo' AND t.name = 'Inhaltseinheit'),
+            regeln AS (SELECT k.object_id, k.name FROM sys.check_constraints k JOIN tab ON tab.object_id = k.parent_object_id
+                WHERE k.is_disabled = 0 AND k.is_not_trusted = 0
+                AND k.name IN ('CK_Inhaltseinheit_Abschnitt', 'CK_Inhaltseinheit_Seitenbereich_Stufen')),
+            stufen AS (SELECT c.object_id, c.column_id, c.name FROM sys.computed_columns c JOIN tab ON tab.object_id = c.object_id
+                WHERE c.is_persisted = 1 AND c.system_type_id = 48
+                AND ((c.name = 'Stufe' AND c.is_nullable = 0) OR (c.name = 'ElternStufe' AND c.is_nullable = 1))),
+            indexspalten AS (SELECT CONCAT(i.name, '/', i.is_unique, i.is_disabled, i.is_hypothetical, i.ignore_dup_key,
+                    '/', i.has_filter, '/', x.key_ordinal, '/', c.name) AS ist
+                FROM sys.indexes i JOIN tab ON tab.object_id = i.object_id
+                JOIN sys.index_columns x ON x.object_id = i.object_id AND x.index_id = i.index_id AND x.key_ordinal > 0
+                JOIN sys.columns c ON c.object_id = x.object_id AND c.column_id = x.column_id
+                WHERE i.name IN ('UQ_Inhaltseinheit_ID_HeftEintrag_Stufe', 'UX_Inhaltseinheit_HeftEintrag_LfdNr',
+                    'UX_Inhaltseinheit_Parent_LfdNr')),
+            bezug AS (SELECT CONCAT(f.is_disabled, f.is_not_trusted, f.delete_referential_action, f.update_referential_action,
+                    '/', x.constraint_column_id, '/', a.name, '/', b.name) AS ist
+                FROM sys.foreign_keys f JOIN tab ON tab.object_id = f.parent_object_id AND tab.object_id = f.referenced_object_id
+                JOIN sys.foreign_key_columns x ON x.constraint_object_id = f.object_id
+                JOIN sys.columns a ON a.object_id = x.parent_object_id AND a.column_id = x.parent_column_id
+                JOIN sys.columns b ON b.object_id = x.referenced_object_id AND b.column_id = x.referenced_column_id
+                WHERE f.name = 'FK_Inhaltseinheit_Abschnitt')
+            SELECT CASE WHEN
+                2 = (SELECT COUNT(*) FROM stufen JOIN sys.extended_properties p ON p.class = 1 AND p.major_id = stufen.object_id
+                    AND p.minor_id = stufen.column_id AND p.name = 'OrdinataAbschnitt'
+                    AND CONVERT(nvarchar(200), p.value) = CONCAT('ORD-040.1a:', stufen.name))
+                AND 2 = (SELECT COUNT(*) FROM regeln JOIN sys.extended_properties p ON p.class = 1 AND p.major_id = regeln.object_id
+                    AND p.minor_id = 0 AND p.name = 'OrdinataAbschnitt'
+                    AND CONVERT(nvarchar(200), p.value) = CONCAT('ORD-040.1a:', regeln.name))
+                AND 2 = (SELECT COUNT(*) FROM sys.indexes i JOIN tab ON tab.object_id = i.object_id
+                    JOIN sys.extended_properties p ON p.class = 7 AND p.major_id = i.object_id AND p.minor_id = i.index_id
+                    AND p.name = 'OrdinataAbschnitt' AND CONVERT(nvarchar(200), p.value) = CONCAT('ORD-040.1a:', i.name)
+                    WHERE i.name IN ('UX_Inhaltseinheit_HeftEintrag_LfdNr', 'UX_Inhaltseinheit_Parent_LfdNr'))
+                AND 7 = (SELECT COUNT(*) FROM indexspalten)
+                AND 7 = (SELECT COUNT(*) FROM indexspalten WHERE ist IN (
+                    'UQ_Inhaltseinheit_ID_HeftEintrag_Stufe/1000/0/1/InhaltseinheitID',
+                    'UQ_Inhaltseinheit_ID_HeftEintrag_Stufe/1000/0/2/HeftEintragID',
+                    'UQ_Inhaltseinheit_ID_HeftEintrag_Stufe/1000/0/3/Stufe',
+                    'UX_Inhaltseinheit_HeftEintrag_LfdNr/1000/1/1/HeftEintragID',
+                    'UX_Inhaltseinheit_HeftEintrag_LfdNr/1000/1/2/LfdNr',
+                    'UX_Inhaltseinheit_Parent_LfdNr/1000/1/1/ParentInhaltseinheitID',
+                    'UX_Inhaltseinheit_Parent_LfdNr/1000/1/2/LfdNr'))
+                AND 3 = (SELECT COUNT(*) FROM bezug)
+                AND 3 = (SELECT COUNT(*) FROM bezug WHERE ist IN ('0000/1/ParentInhaltseinheitID/InhaltseinheitID',
+                    '0000/2/HeftEintragID/HeftEintragID', '0000/3/ElternStufe/Stufe'))
+                AND NOT EXISTS (SELECT 1 FROM dbo.Inhaltseinheit ie
+                    WHERE ie.Stufe <> CASE WHEN ie.ParentInhaltseinheitID IS NULL THEN 1 ELSE 2 END
+                    OR ISNULL(ie.ElternStufe, 0) <> CASE WHEN ie.ParentInhaltseinheitID IS NULL THEN 0 ELSE 1 END)
+                AND (SELECT COUNT(*) FROM dbo.Inhaltseinheit WITH (INDEX = UX_Inhaltseinheit_Parent_LfdNr)
+                        WHERE ParentInhaltseinheitID IS NOT NULL) >= 0
+                AND (SELECT COUNT(*) FROM dbo.Inhaltseinheit WITH (INDEX = UX_Inhaltseinheit_HeftEintrag_LfdNr)
+                        WHERE ParentInhaltseinheitID IS NULL AND HeftEintragID IS NOT NULL AND LfdNr IS NOT NULL) >= 0
                 THEN 1 ELSE 0 END AS SchemaVorhanden
             """),
 

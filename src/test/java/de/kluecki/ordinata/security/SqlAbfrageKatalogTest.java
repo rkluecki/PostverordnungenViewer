@@ -56,9 +56,9 @@ class SqlAbfrageKatalogTest {
             "HEFTEINTRAG.NACH_HEFT", "HEFTEINTRAG.ANZAHL_ZU_HEFT", "HEFTEINTRAG.TITELSUCHE",
             "HEFTEINTRAG.TITELSUCHE_IM_BAND", "HEFTEINTRAG.TITELSUCHE_IM_GEBIET", "HEFTEINTRAGTYP.AKTIVE",
             "HEFT.NACH_BAND", "HEFT.ANZAHL_ZU_BAND", "HEFT.NACH_ID",
-            "INHALTSTYP.ID_NACH_BEZEICHNUNG", "INHALTSEINHEIT.NACH_HEFTEINTRAG", "INHALTSTYP.ALLE",
+            "INHALTSTYP.ID_NACH_BEZEICHNUNG", "INHALTSEINHEIT.NACH_HEFTEINTRAG", "INHALTSEINHEIT.ABSCHNITTE", "INHALTSTYP.ALLE",
             "OCRPRUEFUNG.BAND", "OCRPRUEFUNG.BAND_ALT", "OCRPRUEFUNG.OCR_ZU_BAND", "OCRKONTROLLE.ALLE",
-            "MAPPING.FACHLICHE_BEREICHE", "SICHERHEIT.STABILE_SEITENIDENTITAET",
+            "MAPPING.FACHLICHE_BEREICHE", "SICHERHEIT.STABILE_SEITENIDENTITAET", "SICHERHEIT.ABSCHNITT_SCHEMA",
             "QUELLE.ALLE", "BAND.ID_NACH_ZEITRAUM", "BAND.ID_NACH_JAHR", "HAUPTBAND.ID_NACH_ZEITRAUM",
             "HAUPTBAND.ID_NACH_JAHR", "HAUPTBAND.JAHRE_IM_GEBIET", "BAND.NAVIGATION_IM_GEBIET",
             "HAUPTBAENDE.IM_GEBIET", "UNTERBAENDE.ZU_BAND", "UNTERBAND.TITEL_ZU_BAND", "UNTERBAND.ANZAHL_ZU_BAND",
@@ -73,7 +73,7 @@ class SqlAbfrageKatalogTest {
             "OCR.HEFTGRENZEN", "OCR.HISTORIE", "OCR.HISTORISCHE_FASSUNG");
 
     /** Nur aus einer gesperrten Schreibmethode erreichbar (synchronisiereMappingMitDateiliste). */
-    private static final Set<String> NUR_AUS_SCHREIBMETHODE = Set.of("OCRPRUEFUNG.BAND_ALT", "SICHERHEIT.STABILE_SEITENIDENTITAET", "OCR.HISTORISCHE_FASSUNG"); // ORD-SEC-02b.1: MAX_BILDINDEX entfallen
+    private static final Set<String> NUR_AUS_SCHREIBMETHODE = Set.of("OCRPRUEFUNG.BAND_ALT", "SICHERHEIT.STABILE_SEITENIDENTITAET", "SICHERHEIT.ABSCHNITT_SCHEMA", "OCR.HISTORISCHE_FASSUNG"); // ORD-SEC-02b.1: MAX_BILDINDEX entfallen
 
     /** Inventar der referenzierten Datenbankobjekte (ohne Schemapraefix). */
     private static final Set<String> ERWARTET_OBJEKTE = Set.of(
@@ -177,7 +177,7 @@ class SqlAbfrageKatalogTest {
         assertTrue(verstoesse.isEmpty(), "Leseabfragen ausserhalb des Katalogs: " + verstoesse);
         for (LeseAbfrage a : LeseAbfrage.values()) {
             if (a.abfrage().bereich() == RegistrierteAbfrage.Bereich.ANWENDUNG) {
-                String nutzer = a == LeseAbfrage.STABILE_SEITENIDENTITAET_SCHEMA
+                String nutzer = a == LeseAbfrage.STABILE_SEITENIDENTITAET_SCHEMA || a == LeseAbfrage.ABSCHNITT_SCHEMA
                         ? Files.readString(quellen.resolve("de/kluecki/ordinata/security/SicherheitsStart.java"))
                         : alleNutzer.toString();
                 assertTrue(nutzer.contains("LeseAbfrage." + a.name() + "."), "verwaister Eintrag " + a);
@@ -213,6 +213,7 @@ class SqlAbfrageKatalogTest {
         InhaltseinheitRepository ie = new InhaltseinheitRepository();
         ie.findInhaltstypIdByName("Verordnung");
         ie.findByHeftEintragId(4);
+        ie.findAbschnitte(5);
         new InhaltstypRepository().findAllInhaltstypen();
         new OcrPruefungRepository().pruefeBand(2, "OFFEN");
         new OrdinataOcrKontrolleRepository(c).findAll();
@@ -453,7 +454,8 @@ class SqlAbfrageKatalogTest {
         //               OcrPruefentscheidung mit)
         // ORD-DATA-01b.1: 38 (einheitliche OCR-Schreibregel: ein gemeinsames Update ohne Seitenangaben)
         // ORD-DATA-01d.2: 37 (UPDATE LogischeSeite entfernt, E-D1)
-        assertEquals(43, texte.size(), "Anzahl schreibender SQL-Texte in den Repositories hat sich geaendert");
+        // ORD-040.1: 44 (Reihenfolgetausch der Abschnitte)
+        assertEquals(44, texte.size(), "Anzahl schreibender SQL-Texte in den Repositories hat sich geaendert");
         FakeJdbc treiber = new FakeJdbc();
         Connection c = SchreibgeschuetzteVerbindung.umhuelle(treiber.verbindung(), s -> { });
         for (String sql : texte) {
@@ -521,6 +523,16 @@ class SqlAbfrageKatalogTest {
                     katalogsicht.add(system.group(1));
                 }
                 assertEquals(Set.of("columns", "tables", "schemas", "key_constraints", "foreign_keys", "check_constraints"), katalogsicht);
+                continue;
+            }
+            if (a.kennung().equals("SICHERHEIT.ABSCHNITT_SCHEMA")) {
+                Matcher system = Pattern.compile("\\bsys\\.([a-z_]+)").matcher(a.sql());
+                Set<String> katalogsicht = new TreeSet<>();
+                while (system.find()) {
+                    katalogsicht.add(system.group(1));
+                }
+                assertEquals(Set.of("tables", "schemas", "columns", "computed_columns", "check_constraints", "extended_properties", "indexes", "index_columns",
+                        "foreign_keys", "foreign_key_columns"), katalogsicht);
                 continue;
             }
             Matcher m = objekt.matcher(a.sql());

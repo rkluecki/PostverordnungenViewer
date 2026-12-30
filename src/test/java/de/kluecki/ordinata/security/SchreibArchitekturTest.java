@@ -69,7 +69,7 @@ class SchreibArchitekturTest {
                 }
             }
         }
-        assertEquals(32, geprueft, "Anzahl Methoden mit separater Schreibschutzprüfung");
+        assertEquals(36, geprueft, "Anzahl Methoden mit separater Schreibschutzprüfung");
         String arbeitsstand = Files.readString(QUELLEN.resolve("de/kluecki/db/repository/OcrArbeitsstandRepository.java"));
         assertTrue(arbeitsstand.contains("return Schreibvorgang.ausfuehren(einstieg,"));
         assertEquals(5, arbeitsstand.split("return aendere\\(Schreibeinstieg\\.", -1).length - 1);

@@ -142,4 +142,23 @@ class ManuelleSkripteZielbindungTest {
         assertTrue(aus.contains("SKALAR=Int32"), "Skalare bleiben unveraendert: " + aus);
         assertTrue(aus.contains("GEGENPROBE=Object[]"), "ohne Komma wuerde aufgezaehlt: " + aus);
     }
+
+    /** ORD-040.1a (B2): Sperre atomar wie im Programm, vor dem Skript uebernommen, nach der Verbindung freigegeben. */
+    @Test
+    void abschnittsmigrationHaeltDieInstanzsperreDesProgramms() throws Exception {
+        String s = lies("ORD-040.1_Abschnitte_Admin.ps1");
+        int zielPruefung = s.indexOf("throw 'Zielidentitaet weicht ab.");
+        int oeffnen = s.indexOf("[IO.FileMode]::OpenOrCreate");
+        int sperren = s.indexOf("$sperre.Lock(0, 1)");
+        int abbruch = s.indexOf("throw \"Instanzsperre nicht uebernommen");
+        int skript = s.indexOf("$befehl.ExecuteScalar()");
+        int trennen = s.indexOf("$verbindung.Dispose()");
+        int freigeben = s.indexOf("$sperre.Dispose()");
+        assertTrue(zielPruefung > 0 && zielPruefung < oeffnen && oeffnen < sperren && sperren < abbruch
+                && abbruch < skript && skript < trennen && trennen < freigeben);
+        assertFalse(s.contains("Remove-Item") || s.contains("Test-Path"), "Sperrdatei weder geloescht noch vorab abgefragt");
+        String programm = Files.readString(Path.of("src/main/java/de/kluecki/ordinata/security/Schreibjournal.java"));
+        assertTrue(programm.contains("wurzel.resolve(schluessel + \".sperre\")") && programm.contains("tryLock(0, 1, false)"),
+                "gleiche Datei und gleicher Bytebereich wie im Programm");
+    }
 }

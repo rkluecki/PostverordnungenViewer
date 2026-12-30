@@ -154,7 +154,7 @@ public class HeftEintragRepository {
             }
             var referenz = FachlicheSeitenreferenz.aufloesen(v, band, eintrag.getSeiteVon(), eintrag.getSeiteBis());
             new Seitenbereich(eintrag.getSeiteVon(), eintrag.getSeiteBis())
-                    .pruefeKinder(v, false, eintrag.getHeftEintragID());
+                    .pruefeKinder(v, Seitenbereich.Eltern.HEFTEINTRAG, eintrag.getHeftEintragID());
             v.vorher("dbo.HeftEintrag", "HeftEintragID = ?", eintrag.getHeftEintragID());
             try (PreparedStatement stmt = v.verbindung().prepareStatement(sql)) {
 
@@ -192,7 +192,7 @@ public class HeftEintragRepository {
             throw new Schreibvorgang.FachlicheAblehnung("Der HeftEintrag gehoert zu einem anderen Band.");
         }
         new Seitenbereich(eintrag.getSeiteVon(), eintrag.getSeiteBis())
-                .pruefeEltern(v, true, eintrag.getHeftID());
+                .pruefeEltern(v, Seitenbereich.Eltern.HEFT, eintrag.getHeftID());
         return band;
     }
 

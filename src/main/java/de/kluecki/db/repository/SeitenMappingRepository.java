@@ -754,6 +754,8 @@ public class SeitenMappingRepository {
                 + "OR LogischeSeite IS NULL OR LogischeSeite <> CONVERT(nvarchar(20), BildIndex))",
                 bandId, groesse), 0, "BildIndex ausserhalb 1.." + groesse + " oder LogischeSeite ungleich BildIndex");
         pruefeStabileBezuege(v, bandId);
+        // ORD-040.1a (B1): einzige Stelle, an der sich gespeicherte Seitenbereiche durch das Mapping verschieben
+        InhaltseinheitRepository.pruefeAbschnitteImBand(v, bandId);
         return einfuegen ? ergaenzt : positioniert;
     }
 

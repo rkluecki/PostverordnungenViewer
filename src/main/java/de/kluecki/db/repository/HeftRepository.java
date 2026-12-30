@@ -164,7 +164,7 @@ public class HeftRepository {
             } else {
                 pruefeUeberschneidung(v, band, heft.getHeftID(), von, bis, bestaetigung);
             }
-            new Seitenbereich(heft.getSeiteVon(), heft.getSeiteBis()).pruefeKinder(v, true, heft.getHeftID());
+            new Seitenbereich(heft.getSeiteVon(), heft.getSeiteBis()).pruefeKinder(v, Seitenbereich.Eltern.HEFT, heft.getHeftID());
             v.vorher("dbo.Heft", "HeftID = ?", heft.getHeftID());
             try (PreparedStatement stmt = v.verbindung().prepareStatement(sql)) {
 
