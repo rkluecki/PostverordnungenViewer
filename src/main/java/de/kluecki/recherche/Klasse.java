@@ -11,7 +11,9 @@ public enum Klasse {
     /** Andere Schreibweise desselben Orts mit Quellenangabe aus der Variantendatei (ORD-167). */
     VARIANTE("belegte Variante"),
     /** Nur rechnerisch ähnlich, kein Beleg (ORD-166). */
-    NAEHERUNG("Näherung");
+    NAEHERUNG("Näherung"),
+    /** Trifft auf einen regulären Ausdruck zu (ORD-171); steht nie neben anderen Klassen. */
+    MUSTER("regulärer Ausdruck");
 
     private final String text;
 

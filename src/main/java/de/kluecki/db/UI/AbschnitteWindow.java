@@ -122,7 +122,7 @@ public final class AbschnitteWindow {
         this.geaendert = geaendert;
         this.seiteAuswaehlen = seiteAuswaehlen;
 
-        HilfeKontext.setze(stage, Hilfeziel.H11_5);
+        HilfeKontext.setze(stage, Hilfeziel.H11_6);
         stage.setTitle(TITEL);
         stage.initModality(Modality.APPLICATION_MODAL);
         if (besitzer != null) stage.initOwner(besitzer);
@@ -417,7 +417,7 @@ public final class AbschnitteWindow {
         frage.setTitle("Abschnitt löschen");
         frage.setHeaderText(null);
         ((Button) frage.getDialogPane().lookupButton(ButtonType.CANCEL)).setText("Abbrechen");
-        HilfeKontext.setze(frage, Hilfeziel.H11_5);
+        HilfeKontext.setze(frage, Hilfeziel.H11_6);
         if (frage.showAndWait().filter(ja::equals).isEmpty()) return;
         schreibe("Abschnitt löschen", () -> dienst.loeschen(abschnitt, elternId, heftEintragId), null);
     }

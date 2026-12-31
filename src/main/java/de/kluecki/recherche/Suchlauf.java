@@ -14,6 +14,9 @@ import java.util.function.Predicate;
 public final class Suchlauf {
     /** Nach so vielen unlesbaren Bänden in Folge ist die Datenbank nicht erreichbar; weitere Versuche entfallen. */
     static final int MAX_FEHLER_IN_FOLGE = 3;
+    /** Erreicht ein regulärer Ausdruck so oft die Rechengrenze, endet die Suche statt stundenlang zu rechnen. */
+    static final int MAX_RECHENGRENZEN = 20;
+    private static final String ZU_AUFWENDIG = "nicht weiter durchsucht, weil der reguläre Ausdruck zu aufwendig ist";
 
     /** @param zuerst Band, der zuerst durchsucht wird (der gerade geöffnete), oder {@code null} */
     public record Auftrag(Suchkern kern, Set<Treffer.Quelle> quellen, Predicate<Bestand.Band> bereich,
@@ -41,13 +44,18 @@ public final class Suchlauf {
         }
     }
 
+    private static final class Rechenstopp extends CancellationException { }
+
+    private final Suchkern kern;
     private final Auftrag auftrag;
     private final Runnable pruefeAbbruch;
     private final Consumer<Fortschritt> meldung;
     private final List<Treffer> treffer = new ArrayList<>();
     private final List<Lesefehler> fehler = new ArrayList<>();
     private final List<String> luecken = new ArrayList<>();
+    /** {@code null} bei einem regulären Ausdruck: er enthält keine Suchwörter. */
     private final Suchassistent assistent;
+    private int rechengrenzen;
     private int gemeldet;
     private int seiten;
     private int ohneOcr;
@@ -56,7 +64,9 @@ public final class Suchlauf {
         this.auftrag = auftrag;
         this.pruefeAbbruch = pruefeAbbruch;
         this.meldung = meldung;
-        this.assistent = new Suchassistent(auftrag.kern());
+        this.kern = auftrag.kern().anfrage().istRegulaer()
+                ? new Suchkern(auftrag.kern().anfrage(), pruefeAbbruch) : auftrag.kern();
+        this.assistent = kern.anfrage().istRegulaer() ? null : new Suchassistent(kern);
     }
 
     /**
@@ -83,7 +93,9 @@ public final class Suchlauf {
             gelesen += f == null ? 1 : 0;
         }
         int baende = 0;
-        if (auftrag.quellen().contains(Treffer.Quelle.OCR)) {
+        if (auftrag.quellen().contains(Treffer.Quelle.OCR) && rechengrenzen >= MAX_RECHENGRENZEN) {
+            fehler.add(new Lesefehler("OCR-Text", ZU_AUFWENDIG, false));
+        } else if (auftrag.quellen().contains(Treffer.Quelle.OCR)) {
             List<Bestand.Band> liste = null;
             try {
                 pruefeAbbruch.run();
@@ -106,23 +118,39 @@ public final class Suchlauf {
         pruefeAbbruch.run();
         treffer.sort(Treffer.ORDNUNG);
         return new Ergebnis(List.copyOf(treffer), baende, seiten, ohneOcr, List.copyOf(luecken), List.copyOf(fehler),
-                treffer.isEmpty() && fehler.isEmpty() ? assistent.befund() : null);
+                assistent != null && treffer.isEmpty() && fehler.isEmpty() ? assistent.befund() : null);
     }
 
     private RuntimeException eintraege(String was, java.util.function.Supplier<List<Bestand.Eintrag>> lade) {
+        if (rechengrenzen >= MAX_RECHENGRENZEN) {
+            fehler.add(new Lesefehler(was, ZU_AUFWENDIG, false));
+            return null;
+        }
+        int vorher = rechengrenzen;
         try {
             pruefeAbbruch.run();
             for (Bestand.Eintrag e : lade.get()) {
+                pruefeAbbruch.run();
                 if (!auftrag.bereich().test(e.band()) || !auftrag.quellen().contains(quelle(e))) {
                     continue;
                 }
-                Treffer t = Treffer.aus(e, auftrag.mitForschungsnotizen(), auftrag.kern());
+                Treffer t;
+                try {
+                    t = Treffer.aus(e, auftrag.mitForschungsnotizen(), kern);
+                } catch (RegulaererAusdruck.Rechengrenze g) {
+                    if (++rechengrenzen >= MAX_RECHENGRENZEN) {
+                        fehler.add(new Lesefehler(was, ZU_AUFWENDIG, false));
+                        break;
+                    }
+                    continue;
+                }
                 if (t != null) {
                     treffer.add(t);
-                } else if (treffer.isEmpty()) {
+                } else if (assistent != null && treffer.isEmpty()) {
                     assistent.sammle(List.of(e.suchtext(auftrag.mitForschungsnotizen()).vergleichstext()));
                 }
             }
+            meldeRechengrenzen(was, rechengrenzen - vorher, "Einträge", false);
             melde(0, 0);
             return null;
         } catch (CancellationException e) {
@@ -155,7 +183,13 @@ public final class Suchlauf {
                 fehler.add(new Lesefehler(name, "nicht mehr versucht, weil mehrere Bände nacheinander nicht lesbar waren", true));
                 continue;
             }
+            if (rechengrenzen >= MAX_RECHENGRENZEN) {
+                fehler.add(new Lesefehler(name, ZU_AUFWENDIG, true));
+                continue;
+            }
             int vorher = ohneOcr;
+            int grenzenVorher = rechengrenzen;
+            boolean beendet = false;
             try {
                 pruefeAbbruch.run();
                 bestand.seiten(band.id(), s -> {
@@ -164,26 +198,53 @@ public final class Suchlauf {
                         ohneOcr++;
                         return;
                     }
-                    seiten++;
-                    var text = Suchkern.Seitentext.aus(s.original(), s.korrigiert());
-                    Treffer t = Treffer.aus(band, s, text, auftrag.kern());
-                    if (t != null) {
-                        treffer.add(t);
-                    } else if (treffer.isEmpty()) {
-                        assistent.sammle(text.fassungen());
+                    if (assistent != null) {
+                        var text = Suchkern.Seitentext.aus(s.original(), s.korrigiert());
+                        Treffer t = Treffer.aus(band, s, text, kern);
+                        seiten++;
+                        if (t != null) {
+                            treffer.add(t);
+                        } else if (treffer.isEmpty()) {
+                            assistent.sammle(text.fassungen());
+                        }
+                        return;
+                    }
+                    try {
+                        Treffer t = Treffer.aus(band, s, kern);
+                        seiten++;
+                        if (t != null) {
+                            treffer.add(t);
+                        }
+                    } catch (RegulaererAusdruck.Rechengrenze g) {
+                        if (++rechengrenzen >= MAX_RECHENGRENZEN) {
+                            throw new Rechenstopp();
+                        }
                     }
                 });
                 inFolge = 0;
+            } catch (Rechenstopp grenze) {
+                beendet = true;
             } catch (CancellationException e) {
                 throw e;
             } catch (RuntimeException e) {
                 inFolge++;
                 fehler.add(new Lesefehler(name, grund(e), true));
             }
+            meldeRechengrenzen(name, rechengrenzen - grenzenVorher, "Seiten", true);
+            if (beendet) {
+                fehler.add(new Lesefehler(name, ZU_AUFWENDIG, true));
+            }
             if (ohneOcr > vorher) {
                 luecken.add(name + ": " + (ohneOcr - vorher));
             }
             melde(i + 1, liste.size());
+        }
+    }
+
+    private void meldeRechengrenzen(String was, int anzahl, String einheit, boolean band) {
+        if (anzahl > 0) {
+            fehler.add(new Lesefehler(was, "Rechengrenze des regulären Ausdrucks erreicht, nicht zu Ende geprüfte "
+                    + einheit + ": " + anzahl, band));
         }
     }
 

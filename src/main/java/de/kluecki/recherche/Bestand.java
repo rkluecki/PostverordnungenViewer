@@ -35,9 +35,11 @@ public interface Bestand extends AutoCloseable {
 
         /** Zeitraum des Bands zum Vergleich mit dem Belegzeitraum einer Variante. */
         public Zeitraum zeitraum() {
-            return jahrVon != null && jahrBis != null ? new Zeitraum(jahrVon, jahrBis)
-                    : jahr != null ? new Zeitraum(jahr, jahr)
-                    : jahrVon != null ? new Zeitraum(jahrVon, jahrVon) : new Zeitraum(jahrBis, jahrBis);
+            // Dieselbe Jahrbereich-Regel wie im Bandfilter (R05). Widerspruechliche
+            // Grenzen erlauben keinen gesicherten Ausschluss durch eine Variante.
+            Integer von = jahrVon != null ? jahrVon : jahr != null ? jahr : jahrBis;
+            Integer bis = jahrBis != null ? jahrBis : jahr != null ? jahr : jahrVon;
+            return von == null || von > bis ? Zeitraum.UNBEKANNT : new Zeitraum(von, bis);
         }
 
         int ordnungsjahr() {

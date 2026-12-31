@@ -53,9 +53,10 @@ public class HilfeRepository {
     public HilfeStart ladeKurzhilfe(Runnable pruefeAktualitaet) {
         try (Connection conn = DatabaseConnection.getConnection()) {
             pruefeAktualitaet.run();
-            var themen = leseThemen(conn);
-            var inhalt = themen.isEmpty() ? List.<HilfeInhalt>of()
+            var themen = new ArrayList<>(leseThemen(conn));
+            var inhalt = themen.isEmpty() ? Programmhilfe.abschnitte()
                     : leseThema(conn, themen.getFirst().getHilfeThemaID(), pruefeAktualitaet);
+            themen.add(Programmhilfe.thema());   // ORD-180
             return new HilfeStart(themen, inhalt);
         } catch (Exception e) {
             throw Lesefehler.alsAusnahme("Kurzhilfe", e);
@@ -64,6 +65,7 @@ public class HilfeRepository {
 
     /** Lädt nur das ausgewählte Thema und seine Hinweise. */
     public List<HilfeInhalt> ladeKurzhilfeThema(int themaId, Runnable pruefeAktualitaet) {
+        if (themaId == Programmhilfe.ABSCHNITTE) return Programmhilfe.abschnitte();
         try (Connection conn = DatabaseConnection.getConnection()) {
             return leseThema(conn, themaId, pruefeAktualitaet);
         } catch (Exception e) {

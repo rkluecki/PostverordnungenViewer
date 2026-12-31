@@ -1,0 +1,14 @@
+1. Wählen Sie im Quellenexplorer Heft, Hefteintrag und Inhaltseinheit. Die Spalte „Abschnitte“ zeigt die Abschnitte der gewählten Inhaltseinheit.
+   - INFO: Abschnitte sind die vierte und unterste Ebene. Sie gliedern eine Inhaltseinheit weiter auf, zum Beispiel in einzelne Bestimmungen. Weitere Ebenen darunter gibt es nicht.
+2. Klicken Sie in der Spalte „Abschnitte“ auf „Bearbeiten“. Links steht die Liste der Abschnitte, rechts stehen die Angaben zum gewählten Abschnitt.
+3. Wählen Sie „Neu“ für einen weiteren Abschnitt oder einen Abschnitt aus der Liste, den Sie ändern möchten. Bei der Auswahl zeigt die Dokumentansicht dessen erste Seite.
+   - INFO: Die Nummer vergibt Ordinata selbst. Sie gibt die Reihenfolge an und muss keiner Nummer im Original entsprechen.
+4. Geben Sie Titel, Typ und „Seite von“ an. Der Typ „Abschnitt“ ist bei neuen Einträgen vorgewählt. „Seite bis“ bleibt leer, wenn der Abschnitt auf einer einzigen Seite steht. Die Beschreibung ist freiwillig.
+   - WICHTIG: Gemeint ist die logische Seite in Ordinata, nicht die gedruckte Seitenzahl.
+5. Prüfen Sie die Seiten am Original. Sie müssen innerhalb der Inhaltseinheit liegen. Zwei Abschnitte dürfen sich eine Grenzseite teilen, und mehrere Abschnitte dürfen auf derselben einzelnen Seite stehen. Andere Überschneidungen weist Ordinata ab und nennt den betroffenen Abschnitt.
+6. Wählen Sie „Speichern“. Wechseln Sie vorher zu einem anderen Abschnitt oder schließen Sie das Fenster, fragt Ordinata nach, bevor Eingaben verloren gehen.
+   - INFO: Ist „Speichern“ gesperrt, erlaubt der Betriebsmodus keine Änderung, oder die Abschnitte konnten nicht geladen werden. Im zweiten Fall steht der Grund in der Liste.
+7. Mit „Nach oben“ und „Nach unten“ ändern Sie die Reihenfolge. Die Nummern passen sich an.
+8. „Löschen“ entfernt den gewählten Abschnitt nach einer Rückfrage. Dafür ist eine besondere Freigabe nötig; ohne sie bleibt die Schaltfläche gesperrt.
+   - INFO: Die Suche findet Abschnitte über Titel und Beschreibung, wenn im Recherchearbeitsplatz „Abschnitte“ angehakt ist.
+   - INFO: Weiterführend: Benutzerhandbuch, Kapitel 10.

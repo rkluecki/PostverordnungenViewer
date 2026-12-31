@@ -85,6 +85,15 @@ public record Treffer(Herkunft herkunft, Bestand.Band band, Bestand.Eintrag eint
                 + (bis == null || bis <= eintrag.seiteVon() ? "" : "–" + bis);
     }
 
+    /** Auswertung eines erfassten Eintrags für die Anzeige oder {@code null}. */
+    public Suchkern.Auswertung eintragsauswertung(Suchkern kern, Suchtext text) {
+        try {
+            return kern.werteAus(text, eintrag.zeitraum());
+        } catch (RegulaererAusdruck.Rechengrenze e) {
+            return null;
+        }
+    }
+
     static Treffer aus(Bestand.Eintrag e, boolean mitNotiz, Suchkern kern) {
         Suchtext text = e.suchtext(mitNotiz);
         var a = kern.werteAus(text, e.zeitraum());
@@ -100,11 +109,14 @@ public record Treffer(Herkunft herkunft, Bestand.Band band, Bestand.Eintrag eint
     }
 
     static Treffer aus(Bestand.Band band, Bestand.Seite s, Suchkern kern) {
-        return aus(band, s, Suchkern.Seitentext.aus(s.original(), s.korrigiert()), kern);
+        return aus(band, s, kern.werteSeiteAus(s.original(), s.korrigiert(), band.zeitraum()));
     }
 
     static Treffer aus(Bestand.Band band, Bestand.Seite s, Suchkern.Seitentext text, Suchkern kern) {
-        var t = kern.werteSeiteAus(text, band.zeitraum());
+        return aus(band, s, kern.werteSeiteAus(text, band.zeitraum()));
+    }
+
+    private static Treffer aus(Bestand.Band band, Bestand.Seite s, Suchkern.Seitentreffer t) {
         if (t == null) {
             return null;
         }
@@ -133,7 +145,12 @@ public record Treffer(Herkunft herkunft, Bestand.Band band, Bestand.Eintrag eint
 
     /** Auswertung der angezeigten Fassung oder {@code null}. */
     public Suchkern.Auswertung ocrAuswertung(Suchkern kern, String original, String korrigiert) {
-        var t = kern.werteSeiteAus(original, korrigiert, band.zeitraum());
+        Suchkern.Seitentreffer t;
+        try {
+            t = kern.werteSeiteAus(original, korrigiert, band.zeitraum());
+        } catch (RegulaererAusdruck.Rechengrenze e) {
+            return null;   // Anzeige ohne Markierung
+        }
         return t == null ? null : herkunft == Herkunft.OCR_KORRIGIERT ? t.korrigiert() : t.original();
     }
 

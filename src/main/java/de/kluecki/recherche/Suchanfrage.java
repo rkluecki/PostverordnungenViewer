@@ -43,13 +43,16 @@ public final class Suchanfrage {
     }
 
     private final String eingabe;
+    /** {@code null} bei einem regulären Ausdruck. */
     private final Ausdruck ausdruck;
+    private final RegulaererAusdruck regulaer;
     private final Optionen optionen;
     private final Map<Suchmuster, Variantenverzeichnis.Deutung> deutungen = new LinkedHashMap<>();
 
-    private Suchanfrage(String eingabe, Ausdruck ausdruck, Optionen optionen) {
+    private Suchanfrage(String eingabe, Ausdruck ausdruck, RegulaererAusdruck regulaer, Optionen optionen) {
         this.eingabe = eingabe;
         this.ausdruck = ausdruck;
+        this.regulaer = regulaer;
         this.optionen = optionen;
         if (optionen.varianten() != null) {
             for (Suchmuster m : begriffe(ausdruck, true)) {
@@ -76,7 +79,29 @@ public final class Suchanfrage {
             throw new UngueltigeSuchanfrage("NICHT braucht ein Suchwort, das vorkommen muss, zum Beispiel "
                     + "„Lahr NICHT Offenburg“. Das gilt auch für jeden Teil einer ODER-Suche.");
         }
-        return new Suchanfrage(text, a, optionen);
+        return new Suchanfrage(text, a, null, optionen);
+    }
+
+    /**
+     * ORD-171: Die ganze Eingabe ist ein regulärer Ausdruck. Operatoren, Trennungen, Abweichungen und Varianten
+     * wirken dabei nicht.
+     *
+     * @throws UngueltigeSuchanfrage mit einer Meldung für die Anzeige am Suchfeld
+     */
+    public static Suchanfrage regulaer(String eingabe) {
+        String text = eingabe == null ? "" : eingabe.strip();
+        if (text.isEmpty()) {
+            throw new UngueltigeSuchanfrage("Bitte einen regulären Ausdruck eingeben.");
+        }
+        return new Suchanfrage(text, null, new RegulaererAusdruck(text), new Optionen(false, false));
+    }
+
+    public boolean istRegulaer() {
+        return regulaer != null;
+    }
+
+    RegulaererAusdruck regulaer() {
+        return regulaer;
     }
 
     public String eingabe() {
@@ -89,7 +114,7 @@ public final class Suchanfrage {
 
     /** So wurde die Eingabe verstanden, mit Operatoren und Klammern. */
     public String verstanden() {
-        return ausdruck.lesbar();
+        return regulaer != null ? Klasse.MUSTER.text() : ausdruck.lesbar();
     }
 
     Ausdruck ausdruck() {

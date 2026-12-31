@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.List;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
@@ -16,7 +17,13 @@ final class FensterzustandSpeicher {
                    Rectangle2D explorerLage, boolean explorerMaximiert, double andockhoehe,
                    QuellenAuswahl.Ansicht ansicht, Rectangle2D rechercheLage, boolean rechercheMaximiert,
                    Rectangle2D ocrLage, boolean ocrMaximiert, Rectangle2D hilfeLage, boolean hilfeMaximiert,
-                   double hilfeNavigation) {}
+                   double hilfeNavigation, List<Suchverlauf.Eintrag> suchverlauf) {
+        Zustand mitSuchverlauf(List<Suchverlauf.Eintrag> neu) {
+            return new Zustand(haupt, maximiert, explorer, explorerLage, explorerMaximiert, andockhoehe, ansicht,
+                    rechercheLage, rechercheMaximiert, ocrLage, ocrMaximiert, hilfeLage, hilfeMaximiert,
+                    hilfeNavigation, neu);
+        }
+    }
 
     private static final String DATEI = "fensterzustand.properties";
     private static final Set<String> SCHLUESSEL_V1 = Set.of("version", "haupt", "maximiert", "explorer",
@@ -35,6 +42,11 @@ final class FensterzustandSpeicher {
     private static final Set<String> SCHLUESSEL_V5 = Set.of("version", "haupt", "maximiert", "explorer",
             "explorerLage", "explorerMaximiert", "andockhoehe", "ansicht", "rechercheLage", "rechercheMaximiert",
             "ocrLage", "ocrMaximiert", "hilfeLage", "hilfeMaximiert", "hilfeNavigation");
+    /** ORD-172: Version 6 ergänzt den Suchverlauf; Versionen 1–5 bleiben lesbar. */
+    private static final Set<String> SCHLUESSEL_V6 = java.util.stream.Stream.concat(SCHLUESSEL_V5.stream(),
+            java.util.stream.Stream.of("suchverlauf")).collect(java.util.stream.Collectors.toUnmodifiableSet());
+    /** Reicht für 50 Anfragen der größten gemerkten Länge, auch wenn jedes Zeichen maskiert ist. */
+    static final int MAX_BYTES = 2 * 1024 * 1024;
     private final Path ordner;
 
     private FensterzustandSpeicher(Path ordner) {
@@ -65,8 +77,8 @@ final class FensterzustandSpeicher {
             Path datei = pruefeZiel();
             if (!Files.isRegularFile(datei, LinkOption.NOFOLLOW_LINKS)) return Optional.empty();
             try (var eingabe = Files.newInputStream(datei, LinkOption.NOFOLLOW_LINKS)) {
-                byte[] daten = eingabe.readNBytes(4097);
-                if (daten.length > 4096) return Optional.empty();
+                byte[] daten = eingabe.readNBytes(MAX_BYTES + 1);
+                if (daten.length > MAX_BYTES) return Optional.empty();
                 Properties werte = new Properties() {
                     @Override
                     public synchronized Object put(Object schluessel, Object wert) {
@@ -85,7 +97,10 @@ final class FensterzustandSpeicher {
                         && werte.stringPropertyNames().equals(SCHLUESSEL_V4);
                 boolean v5 = "5".equals(werte.getProperty("version"))
                         && werte.stringPropertyNames().equals(SCHLUESSEL_V5);
-                if (!v1 && !v2 && !v3 && !v4 && !v5) return Optional.empty();
+                boolean v6 = "6".equals(werte.getProperty("version"))
+                        && werte.stringPropertyNames().equals(SCHLUESSEL_V6);
+                if (!v1 && !v2 && !v3 && !v4 && !v5 && !v6) return Optional.empty();
+                v5 |= v6;
                 v4 |= v5;
                 v3 |= v4;
                 return Optional.of(new Zustand(rechteck(werte.getProperty("haupt")), bool(werte, "maximiert"),
@@ -99,10 +114,25 @@ final class FensterzustandSpeicher {
                         v3 && bool(werte, "ocrMaximiert"),
                         v4 ? rechteck(werte.getProperty("hilfeLage")) : null,
                         v4 && bool(werte, "hilfeMaximiert"),
-                        v5 ? zahl(werte.getProperty("hilfeNavigation"), 0, 16384) : 0));
+                        v5 ? zahl(werte.getProperty("hilfeNavigation"), 0, 16384) : 0,
+                        v6 ? Suchverlauf.ausText(werte.getProperty("suchverlauf")) : List.of()));
             }
         } catch (IOException | RuntimeException fehler) {
             return Optional.empty();
+        }
+    }
+
+    /** Ohne Datei wird der Zustand erst beim Beenden angelegt. Eine unlesbare Datei
+     * kann noch Anfragen enthalten und darf keine erfolgreiche Loeschung vortaeuschen. */
+    boolean speichereSuchverlauf(List<Suchverlauf.Eintrag> verlauf) {
+        var zustand = lade();
+        if (zustand.isPresent()) {
+            return speichere(zustand.get().mitSuchverlauf(verlauf));
+        }
+        try {
+            return ordner == null || Files.notExists(pruefeZiel(), LinkOption.NOFOLLOW_LINKS);
+        } catch (IOException | RuntimeException fehler) {
+            return false;
         }
     }
 
@@ -117,7 +147,7 @@ final class FensterzustandSpeicher {
             if (!Files.exists(ordner, LinkOption.NOFOLLOW_LINKS)) Files.createDirectory(ordner);
             pruefeZiel();
             Properties werte = new Properties();
-            werte.setProperty("version", "5");
+            werte.setProperty("version", "6");
             werte.setProperty("haupt", text(zustand.haupt()));
             werte.setProperty("maximiert", Boolean.toString(zustand.maximiert()));
             werte.setProperty("explorer", zustand.explorer().name());
@@ -132,6 +162,7 @@ final class FensterzustandSpeicher {
             werte.setProperty("hilfeLage", text(zustand.hilfeLage()));
             werte.setProperty("hilfeMaximiert", Boolean.toString(zustand.hilfeMaximiert()));
             werte.setProperty("hilfeNavigation", Double.toString(zahl(Double.toString(zustand.hilfeNavigation()), 0, 16384)));
+            werte.setProperty("suchverlauf", Suchverlauf.alsText(zustand.suchverlauf()));
             temporaer = Files.createTempFile(ordner, "fensterzustand-", ".tmp");
             var ausgabe = new java.io.ByteArrayOutputStream();
             werte.store(ausgabe, "Ordinata Fensterzustand");

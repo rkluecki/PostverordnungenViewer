@@ -182,6 +182,10 @@ final class Recherchearbeitsplatz implements AutoCloseable {
     private final Button suchen = new Button("Suchen");
     private final Button abbrechen = new Button("Abbrechen");
     private final Button neueSuche = new Button("Neue Suche");
+    private final MenuButton verlaufswahl = new MenuButton("Verlauf");
+    private final Suchverlauf suchverlauf = new Suchverlauf();
+    /** Einstellungen des angezeigten oder laufenden Suchlaufs, für den Suchverlauf. */
+    private Suchverlauf.Einstellungen laufeinstellungen;
     private final Button hilfe = Symbole.taste(Linie.INFO, "Suchhilfe");
     private final Map<Treffer.Quelle, CheckBox> quellen = new EnumMap<>(Treffer.Quelle.class);
     private final ComboBox<Suchbereich> suchbereich = new ComboBox<>(
@@ -194,6 +198,7 @@ final class Recherchearbeitsplatz implements AutoCloseable {
     private final TextField jahrBis = jahresfeld("Jahr bis");
     private final CheckBox ganzesWort = new CheckBox("ganzes Wort");
     private final CheckBox vermutete = new CheckBox("vermutete Trennungen");
+    private final CheckBox regulaer = new CheckBox("regulärer Ausdruck");
     private final CheckBox forschungsnotizen = new CheckBox("Forschungsnotizen");
     private final Label verstanden = new Label();
     private final ComboBox<Integer> toleranz = new ComboBox<>(FXCollections.observableArrayList(0, 1, 2, 3));
@@ -280,11 +285,14 @@ final class Recherchearbeitsplatz implements AutoCloseable {
         abbrechen.setOnAction(e -> brecheAb());
         Symbole.beschrifte(neueSuche, Linie.ROTATE_CCW, "Suchbegriff, Ergebnisse und Auswahl zurücksetzen");
         neueSuche.setOnAction(e -> neueSuche());
+        Symbole.beschrifte(verlaufswahl, Linie.LIST, "Letzte " + Suchverlauf.MAX_EINTRAEGE
+                + " Suchanfragen mit ihren Einstellungen wieder einsetzen oder löschen");
+        fuelleVerlauf();
         hilfe.setOnAction(e -> zeigeSuchhilfe(fenster));
-        for (var taste : List.of(verknuepfen, suchen, abbrechen, neueSuche)) {
+        for (var taste : List.of(verknuepfen, suchen, abbrechen, neueSuche, verlaufswahl)) {
             taste.setMinWidth(Region.USE_PREF_SIZE);
         }
-        HBox zeile = new HBox(8, suchfeld, verknuepfen, suchen, abbrechen, neueSuche, hilfe);
+        HBox zeile = new HBox(8, suchfeld, verknuepfen, suchen, abbrechen, neueSuche, verlaufswahl, hilfe);
         zeile.getStyleClass().add("ord-suchzeile");
 
         HBox bereichszeile = optionszeile(feldtitel("Suchen in"));
@@ -313,11 +321,17 @@ final class Recherchearbeitsplatz implements AutoCloseable {
         verstanden.setMinWidth(0);
         verstanden.getStyleClass().add(Stilklassen.HINWEIS);
         HBox.setHgrow(verstanden, Priority.ALWAYS);
-        for (CheckBox wahl : List.of(ganzesWort, vermutete, forschungsnotizen)) {
+        for (CheckBox wahl : List.of(ganzesWort, vermutete, forschungsnotizen, regulaer)) {
             wahl.setMinWidth(Region.USE_PREF_SIZE);
         }
-        HBox wortzeile = optionszeile(ganzesWort, vermutete, forschungsnotizen, verstanden);
+        HBox wortzeile = optionszeile(ganzesWort, vermutete, forschungsnotizen, regulaer, verstanden);
         HBox schreibzeile = baueSchreibzeile();
+        regulaer.setTooltip(new Tooltip("Für Geübte: Die ganze Eingabe ist ein regulärer Ausdruck. Verknüpfungen, "
+                + "ganzes Wort, Trennungen, Abweichungen und Varianten wirken dann nicht."));
+        regulaer.selectedProperty().addListener((obs, alt, neu) -> zeigeVerstanden());
+        for (Node n : List.of(verknuepfen, ganzesWort, vermutete, toleranz, varianten, variantendatei, ortswahl)) {
+            n.disableProperty().bind(regulaer.selectedProperty());
+        }
 
         fortschritt.getStyleClass().add("ord-suchfortschritt");
         fortschritt.setMaxWidth(Double.MAX_VALUE);
@@ -578,7 +592,7 @@ final class Recherchearbeitsplatz implements AutoCloseable {
     private void zeigeVerstanden() {
         String text = "";
         try {
-            var anfrage = Suchanfrage.lies(suchfeld.getText(), optionen());
+            var anfrage = liesAnfrage();
             text = anfrage.verstanden().contains(" ") ? "Verstanden als: " + anfrage.verstanden() : "";
         } catch (UngueltigeSuchanfrage unvollstaendig) {
             // Eingabe noch nicht vollständig
@@ -586,6 +600,11 @@ final class Recherchearbeitsplatz implements AutoCloseable {
         Meldungsstil.zeige(verstanden, Meldungsstil.Art.NEUTRAL, text);
         verstanden.setTooltip(text.isEmpty() ? null : new Tooltip(text));
         zeigeSchreibhinweis();
+    }
+
+    private Suchanfrage liesAnfrage() {
+        return regulaer.isSelected() ? Suchanfrage.regulaer(suchfeld.getText())
+                : Suchanfrage.lies(suchfeld.getText(), optionen());
     }
 
     private Suchanfrage.Optionen optionen() {
@@ -685,12 +704,12 @@ final class Recherchearbeitsplatz implements AutoCloseable {
         List<String> teile = new ArrayList<>();
         boolean achtung = false;
         List<Variantenverzeichnis.Deutung> waehlbar = List.of();
-        if (varianten.isSelected() && verzeichnis == null) {
+        if (varianten.isSelected() && verzeichnis == null && !regulaer.isSelected()) {
             teile.add("Für belegte Varianten bitte eine Variantendatei laden.");
             achtung = true;
         }
         try {
-            var anfrage = Suchanfrage.lies(suchfeld.getText(), optionen());
+            var anfrage = liesAnfrage();
             if (!anfrage.toleranzhinweis().isEmpty()) {
                 teile.add(anfrage.toleranzhinweis());
                 achtung = true;
@@ -799,14 +818,14 @@ final class Recherchearbeitsplatz implements AutoCloseable {
     private void starteSuche() {
         Suchanfrage anfrage;
         try {
-            anfrage = Suchanfrage.lies(suchfeld.getText(), optionen());
+            anfrage = liesAnfrage();
         } catch (UngueltigeSuchanfrage fehler) {
             Meldungsstil.zeige(verstanden, Meldungsstil.Art.WARNUNG, fehler.getMessage());
             verstanden.setTooltip(new Tooltip(fehler.getMessage()));
             weiseZurueck("Suche nicht gestartet: " + fehler.getMessage(), suchfeld);
             return;
         }
-        if (varianten.isSelected() && verzeichnis == null) {
+        if (varianten.isSelected() && verzeichnis == null && !regulaer.isSelected()) {
             weiseZurueck(DATEI_FEHLT, variantendatei);
             return;
         }
@@ -856,9 +875,125 @@ final class Recherchearbeitsplatz implements AutoCloseable {
             case ALLE -> "alle Gebiete";
         } + (jv == null && jb == null ? "" : ", Jahre " + (jv == null ? "…" : jv) + "–" + (jb == null ? "…" : jb))
                 + (anfrage.optionen().toleranz() == 0 ? "" : ", Abweichungen je Wort bis " + anfrage.optionen().toleranz())
-                + (anfrage.optionen().varianten() == null ? "" : ", mit belegten Varianten");
+                + (anfrage.optionen().varianten() == null ? "" : ", mit belegten Varianten")
+                + (anfrage.istRegulaer() ? ", regulärer Ausdruck" : "");
+        laufeinstellungen = einstellungen(gewaehlt, bereich, gebiet, von, bis);
         suche(new Suchlauf.Auftrag(new Suchkern(anfrage), gewaehlt, auswahl, forschungsnotizen.isSelected(),
                 bandId > 0 ? bandId : null));
+    }
+
+    // ---------------------------------------------------------------- Suchverlauf (ORD-172)
+
+    void verbindeSuchverlauf(List<Suchverlauf.Eintrag> gespeichert,
+                             Predicate<List<Suchverlauf.Eintrag>> ablage) {
+        suchverlauf.verbinde(gespeichert, ablage);
+        fuelleVerlauf();
+    }
+
+    private Suchverlauf.Einstellungen einstellungen(Set<Treffer.Quelle> gewaehlt, Suchbereich bereich, String gebiet,
+                                                    String von, String bis) {
+        boolean mitVarianten = varianten.isSelected() && !regulaer.isSelected();
+        return new Suchverlauf.Einstellungen(suchfeld.getText().strip(), regulaer.isSelected(), gewaehlt, bereich,
+                bereich == Suchbereich.GEBIET ? gebiet : "", von, bis, ganzesWort.isSelected(), vermutete.isSelected(),
+                forschungsnotizen.isSelected(), toleranz.getValue(), varianten.isSelected(),
+                mitVarianten ? verzeichnis.stand().pruefsumme() : "", mitVarianten ? gewaehlteOrte : Map.of());
+    }
+
+    private void ergaenzeVerlauf(String ergebnis) {
+        suchverlauf.ergaenze(laufeinstellungen, ergebnis);
+        fuelleVerlauf();
+    }
+
+    private void fuelleVerlauf() {
+        List<MenuItem> eintraege = new ArrayList<>();
+        var liste = suchverlauf.eintraege();
+        verlaufswahl.setDisable(liste.isEmpty());
+        if (!liste.isEmpty()) {
+            // zweite Ebene statt Rückfrage: ein einzelner Fehlklick löscht nichts
+            MenuItem loeschen = new MenuItem("Alle Einträge endgültig löschen");
+            loeschen.setOnAction(e -> loescheVerlauf());
+            eintraege.add(new javafx.scene.control.Menu("Verlauf löschen", Symbole.linie(Linie.TRASH_2), loeschen));
+            eintraege.add(new SeparatorMenuItem());
+        }
+        for (var x : liste) {
+            MenuItem eintrag = new MenuItem(verlaufstext(x));
+            eintrag.setMnemonicParsing(false);   // Unterstriche gehören zur Anfrage
+            eintrag.setOnAction(e -> uebernimm(x.einstellungen()));
+            eintraege.add(eintrag);
+        }
+        verlaufswahl.getItems().setAll(eintraege);
+    }
+
+    private void loescheVerlauf() {
+        boolean gespeichert = suchverlauf.loesche();
+        fuelleVerlauf();
+        if (!gespeichert) {
+            weiseZurueck("Suchverlauf geleert, aber die gespeicherte Fassung ließ sich nicht löschen. "
+                    + "Ordinata versucht es beim Beenden erneut.", suchfeld);
+        } else if (!laeuft.get()) {
+            setzeStatus("Suchverlauf gelöscht.", Meldungsstil.Art.NEUTRAL);
+        }
+    }
+
+    static String verlaufstext(Suchverlauf.Eintrag x) {
+        var e = x.einstellungen();
+        List<String> teile = new ArrayList<>();
+        teile.add(e.eingabe().length() > 60 ? e.eingabe().substring(0, 60) + " …" : e.eingabe());
+        teile.add(e.bereich() == Suchbereich.GEBIET ? e.gebiet() : e.bereich().text);
+        if (!e.von().isEmpty() || !e.bis().isEmpty()) {
+            teile.add((e.von().isEmpty() ? "…" : e.von()) + "–" + (e.bis().isEmpty() ? "…" : e.bis()));
+        }
+        if (e.quellen().size() < Treffer.Quelle.values().length) {
+            teile.add(String.join(", ", e.quellen().stream().sorted().map(Treffer.Quelle::text).toList()));
+        }
+        if (e.regulaer()) {
+            teile.add("regulärer Ausdruck");
+        } else {
+            if (e.ganzesWort()) teile.add("ganzes Wort");
+            if (!e.vermutete()) teile.add("ohne vermutete Trennungen");
+            if (e.toleranz() > 0) teile.add("Abweichungen bis " + e.toleranz());
+            if (e.varianten()) teile.add("belegte Varianten");
+        }
+        if (e.notizen()) teile.add("mit Forschungsnotizen");
+        teile.add(x.ergebnis());
+        teile.add(x.zeit().format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")));
+        return String.join(" · ", teile);
+    }
+
+    /** Setzt die Einstellungen ein, ohne zu suchen; ein angezeigtes Ergebnis bleibt bis zur nächsten Suche. */
+    private void uebernimm(Suchverlauf.Einstellungen e) {
+        suchfeld.setText(e.eingabe());
+        regulaer.setSelected(e.regulaer());
+        quellen.forEach((q, wahl) -> wahl.setSelected(e.quellen().contains(q)));
+        suchbereich.setValue(e.bereich());
+        ganzesWort.setSelected(e.ganzesWort());
+        vermutete.setSelected(e.vermutete());
+        forschungsnotizen.setSelected(e.notizen());
+        toleranz.setValue(e.toleranz());
+        varianten.setSelected(e.varianten());
+        String hinweis = "";
+        if (e.bereich() == Suchbereich.BAND) {
+            hinweis = " Gesucht wird im jetzt geöffneten Band.";
+        } else {
+            jahrVon.setText(e.von());
+            jahrBis.setText(e.bis());
+        }
+        if (e.bereich() == Suchbereich.GEBIET) {
+            aktualisiereGebiete();
+            boolean vorhanden = gebietswahl.getItems().contains(e.gebiet());
+            gebietswahl.setValue(vorhanden ? e.gebiet() : null);
+            hinweis = vorhanden ? "" : " Das Gebiet „" + e.gebiet() + "“ gibt es nicht mehr; bitte neu wählen.";
+        }
+        if (e.varianten() && !e.regulaer()) {
+            gewaehlteOrte.clear();
+            if (verzeichnis != null && verzeichnis.stand().pruefsumme().equals(e.variantendatei())) {
+                gewaehlteOrte.putAll(e.orte());
+            } else {
+                hinweis += " Damals galt eine andere Variantendatei; das Ergebnis kann abweichen.";
+            }
+        }
+        zeigeVerstanden();
+        weiseZurueck("Suchanfrage aus dem Verlauf eingesetzt. „Suchen“ startet sie." + hinweis, suchfeld);
     }
 
     private void weiseZurueck(String meldung, Node ziel) {
@@ -873,6 +1008,8 @@ final class Recherchearbeitsplatz implements AutoCloseable {
         auftrag = neu;
         stand = null;
         laeuft.set(true);
+        suchverlauf.merke(laufeinstellungen, Suchverlauf.NICHT_BEENDET);
+        fuelleVerlauf();
         fortschritt.setProgress(ProgressIndicator.INDETERMINATE_PROGRESS);
         leereErgebnis(Listenzustand.laedt("Suche läuft …"));
         setzeStatus("Suche läuft: " + neu.kern().anfrage().eingabe() + " · " + umfang, Meldungsstil.Art.INFO);
@@ -890,6 +1027,7 @@ final class Recherchearbeitsplatz implements AutoCloseable {
                 this::zeigeErgebnis,
                 fehler -> {
                     beendeLauf();
+                    ergaenzeVerlauf("fehlgeschlagen");
                     // ORD-085: Fehler nie als leere Trefferliste
                     String text = "Suche fehlgeschlagen (kein Suchergebnis): "
                             + Lesefehler.alsAusnahme("Suche", fehler).getMessage();
@@ -923,6 +1061,7 @@ final class Recherchearbeitsplatz implements AutoCloseable {
         beendeLauf();
         treffer = new ArrayList<>(e.treffer());
         ordneNeu();
+        ergaenzeVerlauf(trefferzahl() + (e.vollstaendig() ? "" : ", unvollständig"));
         boolean mitOcr = auftrag.quellen().contains(Treffer.Quelle.OCR);
         String gelesen = (mitOcr ? " · " + zahl(e.seiten()) + " Seiten durchsucht"
                 + (e.ohneOcr() > 0 ? ", " + zahl(e.ohneOcr()) + " ohne OCR-Text" : "") : "") + " · " + umfang;
@@ -931,9 +1070,11 @@ final class Recherchearbeitsplatz implements AutoCloseable {
             Listenzustand.setze(tabelle, e.assistent() == null ? Listenzustand.leer(keineTreffer())
                     : nulltreffer(e.assistent()));
         } else {
+            long stellen = e.fehler().stream().map(Suchlauf.Lesefehler::was).distinct().count();
             boolean nurBaende = e.fehler().stream().allMatch(Suchlauf.Lesefehler::band);
-            String was = e.fehler().size() == 1 ? e.fehler().getFirst().was() + " nicht lesbar"
-                    : zahl(e.fehler().size()) + (nurBaende ? " Bände" : " Teile des Suchbestands") + " nicht lesbar";
+            String was = (stellen == 1 ? e.fehler().getFirst().was()
+                    : zahl((int) stellen) + (nurBaende ? " Bände" : " Teile des Suchbestands"))
+                    + (auftrag.kern().anfrage().istRegulaer() ? " nicht vollständig durchsucht" : " nicht lesbar");
             String text = was + " – Ergebnis unvollständig";
             setzeStatus(text + " · " + (treffer.isEmpty() ? "bisher keine Treffer" : trefferzahl()) + gelesen,
                     Meldungsstil.Art.WARNUNG);
@@ -1025,6 +1166,7 @@ final class Recherchearbeitsplatz implements AutoCloseable {
         laeuft.set(false);
         treffer.sort(Treffer.ORDNUNG);
         ordneNeu();
+        ergaenzeVerlauf(trefferzahl() + ", abgebrochen");
         String wo = stand == null || stand.baendeGesamt() == 0 ? "Abgebrochen"
                 : "Abgebrochen nach Band " + zahl(stand.baende()) + " von " + zahl(stand.baendeGesamt());
         Listenzustand.setze(tabelle, Listenzustand.keineAuswahl(wo + " – Ergebnis unvollständig"));
@@ -1230,7 +1372,7 @@ final class Recherchearbeitsplatz implements AutoCloseable {
         vorschaulauf.verwerfe();
         if (neu.eintrag() != null) {
             var text = neu.eintrag().suchtext(auftrag.mitForschungsnotizen());
-            var wertung = auftrag.kern().werteAus(text, neu.eintrag().zeitraum());
+            var wertung = neu.eintragsauswertung(auftrag.kern(), text);
             trefferkontext.zeige(neu.fundort(), neu.herkunft().text(), text.text(),
                     wertung == null ? List.of() : wertung.stellen(),
                     wertung == null ? 0 : wertung.massgeblich(), false);
@@ -1578,6 +1720,26 @@ final class Recherchearbeitsplatz implements AutoCloseable {
 
     Label schreibhinweis() {
         return schreibhinweis;
+    }
+
+    CheckBox regulaer() {
+        return regulaer;
+    }
+
+    CheckBox vermutete() {
+        return vermutete;
+    }
+
+    CheckBox forschungsnotizen() {
+        return forschungsnotizen;
+    }
+
+    MenuButton verlaufswahl() {
+        return verlaufswahl;
+    }
+
+    Suchverlauf suchverlauf() {
+        return suchverlauf;
     }
 
     CheckBox ganzesWort() {

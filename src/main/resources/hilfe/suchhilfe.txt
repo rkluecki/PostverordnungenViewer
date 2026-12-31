@@ -131,6 +131,32 @@ Der Beleg gilt der Schreibweise. Ob die Fundstelle wirklich diesen
 Ort meint, prüfen Sie bitte an der Quelle.
 
 
+9) Reguläre Ausdrücke
+------------------------------------------------------------
+Für Geübte: Mit dem Häkchen „regulärer Ausdruck“ ist die ganze
+Eingabe ein Muster nach festen Regeln. Groß- und Kleinschreibung
+spielt auch hier keine Rolle.
+
+Beispiele:
+  18[0-9]{2} findet Jahreszahlen von 1800 bis 1899.
+  Prin[tz]+bach findet Prinzbach und Printzbach.
+  \bPost(amt|halter)\b findet nur die ganzen Wörter.
+  Lahr\s+nach findet beide Wörter auch über den Zeilenwechsel.
+
+  • Gesucht wird im Text, wie er gespeichert ist. Am Zeilenende
+    getrennte Wörter werden nicht zusammengesetzt; UND, ODER, NICHT,
+    NAHE, ganzes Wort, Abweichungen und Varianten wirken nicht.
+  • Möglich sind . [ ] ( ) | ^ $ \b \d \w \s \p{…} sowie * + ? und
+    {2,5}. Rückverweise, Vorschau und Rückschau gibt es nicht.
+  • Wiederholt werden kann nur, was mindestens ein Zeichen verlangt.
+    Der Ausdruck darf höchstens 500 Zeichen lang sein.
+  • Je Text ist die Rechenarbeit begrenzt. Seiten, die nicht zu Ende
+    geprüft wurden, stehen unter „Einzelheiten“, und das Ergebnis
+    heißt unvollständig. Nach 20 solchen Seiten oder Einträgen
+    endet die Suche; bitte den Ausdruck dann enger fassen.
+  • Vorschläge bei fehlenden Treffern gibt es hier nicht.
+
+
 SUCHBEREICH UND JAHRBEREICH
 ============================================================
 
@@ -162,6 +188,7 @@ Die Spalte „Suchgrund“ sagt, warum ein Treffer gefunden wurde:
   • Näherung: Das Wort ist nur rechnerisch ähnlich. Genannt werden
     die gefundene Schreibung und die Zahl der Abweichungen. Eine
     Näherung ist kein Beleg.
+  • regulärer Ausdruck: Die Stelle passt zum eingegebenen Muster.
 
 Vermutete Trennungen stehen hinter den sicheren Treffern. Ohne das
 Häkchen „vermutete Trennungen“ entfallen sie. Bei NICHT schließen
@@ -192,6 +219,26 @@ keine Treffer. Erst ein Klick darauf startet eine neue Suche.
 
 Ab 1000 Treffern blättern Sie mit „Weitere Treffer“ und
 „Vorherige Treffer“. Dabei wird nicht neu gesucht.
+
+
+SUCHVERLAUF
+============================================================
+
+„Verlauf“ zeigt die letzten 50 Suchanfragen mit Einstellungen,
+Zeitpunkt und Ergebnis. Ein Klick setzt Anfrage und Einstellungen
+wieder ein. Gesucht wird erst mit „Suchen“.
+
+  • Dieselbe Anfrage mit denselben Einstellungen steht nur einmal
+    im Verlauf.
+  • „aktueller Band“ meint immer den Band, der beim Suchen im
+    Hauptfenster geöffnet ist.
+  • Die Variantendatei selbst wird nicht gespeichert. Ist sie nicht
+    oder in anderer Fassung geladen, weist Ordinata darauf hin.
+  • Anfragen mit mehr als 2000 Zeichen werden nicht gemerkt.
+
+Der Verlauf liegt nur auf diesem Rechner in Ihrem
+Benutzerprofil und bleibt nach dem Beenden erhalten. „Verlauf
+löschen“ entfernt alle Einträge endgültig.
 
 
 WICHTIGE HINWEISE

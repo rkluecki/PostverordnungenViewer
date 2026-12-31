@@ -1165,11 +1165,129 @@ class RecherchearbeitsplatzFxTest {
         fail("Bedingung nicht erreicht");
     }
 
+    // ------------------------------------------------------------------ Suchverlauf und reguläre Ausdrücke
+
+    private List<MenuItem> verlauf() {
+        var alle = platz.verlaufswahl().getItems();
+        return alle.isEmpty() ? List.of() : alle.subList(2, alle.size());
+    }
+
+    @Test
+    void verlaufSetztAlleEinstellungenWiederEinUndLoescht() throws Throwable {
+        List<List<Suchverlauf.Eintrag>> abgelegt = new ArrayList<>();
+        aufFx(() -> {
+            platz.verbindeSuchverlauf(List.of(), abgelegt::add);
+            assertTrue(platz.verlaufswahl().isDisabled());
+            platz.suchbereich().setValue(Recherchearbeitsplatz.Suchbereich.GEBIET);
+            platz.gebietswahl().setValue("Bayern");
+            platz.jahrVon().setText("1850");
+            platz.jahrBis().setText("1855");
+            platz.ganzesWort().setSelected(true);
+            platz.vermutete().setSelected(false);
+            platz.forschungsnotizen().setSelected(true);
+            platz.toleranz().setValue(2);
+            platz.quelle(Treffer.Quelle.HEFTEINTRAEGE).setSelected(false);
+        });
+        sucheUndWarte("Post_amt ODER Postamt");
+        aufFx(() -> {
+            assertEquals(1, verlauf().size());
+            String text = verlauf().getFirst().getText();
+            assertFalse(verlauf().getFirst().isMnemonicParsing());
+            assertTrue(text.startsWith("Post_amt ODER Postamt · Bayern · 1850–1855 · "), text);
+            assertTrue(text.contains("ganzes Wort") && text.contains("Abweichungen bis 2")
+                    && text.contains(platz.tabelle().getItems().size() + " Treffer"), text);
+            platz.suchbereich().setValue(Recherchearbeitsplatz.Suchbereich.BAND);
+            platz.ganzesWort().setSelected(false);
+            platz.vermutete().setSelected(true);
+            platz.forschungsnotizen().setSelected(false);
+            platz.toleranz().setValue(0);
+            platz.quelle(Treffer.Quelle.HEFTEINTRAEGE).setSelected(true);
+        });
+        sucheUndWarte("Porto");
+        aufFx(() -> {
+            assertEquals(2, verlauf().size());
+            verlauf().get(1).fire();
+            assertFalse(platz.laeuftProperty().get(), "Einsetzen sucht noch nicht");
+            assertEquals("Post_amt ODER Postamt", platz.suchfeld().getText());
+            assertEquals(Recherchearbeitsplatz.Suchbereich.GEBIET, platz.suchbereich().getValue());
+            assertEquals("Bayern", platz.gebietswahl().getValue());
+            assertEquals("1850", platz.jahrVon().getText());
+            assertEquals("1855", platz.jahrBis().getText());
+            assertTrue(platz.ganzesWort().isSelected() && platz.forschungsnotizen().isSelected());
+            assertFalse(platz.vermutete().isSelected() || platz.quelle(Treffer.Quelle.HEFTEINTRAEGE).isSelected());
+            assertEquals(2, platz.toleranz().getValue());
+        });
+        aufFx(() -> platz.suchtaste().fire());
+        warteBis(() -> !platz.laeuftProperty().get());
+        aufFx(() -> {
+            assertEquals(2, verlauf().size(), "gleiche Anfrage steht nur einmal im Verlauf");
+            assertTrue(verlauf().getFirst().getText().startsWith("Post_amt"));
+            assertEquals(platz.suchverlauf().eintraege(), abgelegt.getLast());
+            ((javafx.scene.control.Menu) platz.verlaufswahl().getItems().getFirst()).getItems().getFirst().fire();
+            assertTrue(platz.verlaufswahl().isDisabled());
+            assertEquals(List.of(), abgelegt.getLast(), "Löschen wirkt sofort auf die Ablage");
+        });
+    }
+
+    @Test
+    void verlaufNenntAbbruchUndGeloeschtesKehrtNichtZurueck() throws Throwable {
+        dienst.sperre = new CountDownLatch(1);
+        aufFx(() -> {
+            suche("Postamt");
+            assertTrue(verlauf().getFirst().getText().contains(Suchverlauf.NICHT_BEENDET));
+            platz.abbruchtaste().fire();
+            assertTrue(verlauf().getFirst().getText().contains("abgebrochen"));
+            suche("Porto");
+            platz.suchverlauf().loesche();
+            platz.abbruchtaste().fire();
+            assertTrue(platz.suchverlauf().eintraege().isEmpty());
+        });
+    }
+
+    @Test
+    void regulaererAusdruckNurNachWahlMitRechengrenzeUndAbbruch() throws Throwable {
+        sucheUndWarte("Post[a-z]+");
+        aufFx(() -> assertTrue(platz.tabelle().getItems().isEmpty(), "ohne Häkchen gewöhnlicher Text"));
+        aufFx(() -> {
+            platz.regulaer().setSelected(true);
+            assertTrue(platz.toleranz().isDisabled() && platz.varianten().isDisabled() && platz.verknuepfen().isDisabled());
+        });
+        sucheUndWarte("Post[a-z]+");
+        aufFx(() -> {
+            assertEquals(4, platz.tabelle().getItems().size());
+            assertEquals("regulärer Ausdruck", platz.tabelle().getItems().getLast().suchgrund().split(" · ")[0]);
+            assertEquals(4, platz.tabelle().getItems().size());
+            suche("(a");
+            assertFalse(platz.laeuftProperty().get());
+            assertTrue(platz.status().getText().contains("Klammer fehlt"), platz.status().getText());
+        });
+        dienst.seiten.put(7, List.of(new Seite(new Seitenort(1, 1, "s001.jpg", "1"), "x".repeat(3000), null),
+                Dienst.seite(2, "s002.jpg", null)));
+        sucheUndWarte("(x+x+)+y|Postamt");
+        aufFx(() -> {
+            assertTrue(platz.status().getText().contains("nicht vollständig durchsucht – Ergebnis unvollständig"),
+                    platz.status().getText());
+            assertEquals(List.of(2), kennungen(), "übrige Seiten werden geprüft");
+            assertTrue(platz.einzelheitenTaste().isVisible());
+            verlauf().getFirst().fire();
+            assertTrue(platz.regulaer().isSelected());
+        });
+        // Abbruch wirkt zwischen zwei Seiten, auch wenn jede Seite die Grenze erreicht
+        dienst.seiten.put(7, java.util.stream.IntStream.range(0, 19).mapToObj(i -> new Seite(
+                new Seitenort(100 + i, i, "x" + i + ".jpg", ""), "x".repeat(3000), null)).toList());
+        aufFx(() -> {
+            suche("(x+x+)+y");
+            platz.abbruchtaste().fire();
+            assertFalse(platz.laeuftProperty().get());
+        });
+        warteBis(() -> dienst.offen.get() == 0);
+    }
+
     @Test
     void lokaleSuchhilfeErklaertSuchformenUndTreffer() {
         String hilfe = Recherchearbeitsplatz.suchhilfetext().replaceAll("\\s+", " ");
         for (String text : List.of("ganzes Wort", "NAHE/5", "Trennung vermutet", "Forschungsnotizen",
-                "Pfeilen im Trefferkontext", "Im Hauptfenster öffnen", "Abbrechen", "unvollständig")) {
+                "Pfeilen im Trefferkontext", "Im Hauptfenster öffnen", "Abbrechen", "unvollständig", "regulärer Ausdruck", "Verlauf löschen")) {
             assertTrue(hilfe.contains(text), text);
         }
     }

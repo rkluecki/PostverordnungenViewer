@@ -91,7 +91,14 @@ public final class Suchkern {
     private final int toleranz;
     private final Map<Suchmuster, List<Variante>> varianten = new HashMap<>();
 
+    private final Runnable pruefeAbbruch;
+
     public Suchkern(Suchanfrage anfrage) {
+        this(anfrage, () -> { });
+    }
+
+    Suchkern(Suchanfrage anfrage, Runnable pruefeAbbruch) {
+        this.pruefeAbbruch = pruefeAbbruch;
         this.anfrage = anfrage;
         this.ganzesWort = anfrage.optionen().ganzesWort();
         this.vermutete = anfrage.optionen().vermuteteTrennungen();
@@ -110,6 +117,9 @@ public final class Suchkern {
 
     /** Ein einzelner Text; {@code null}, wenn die Anfrage nicht erfüllt ist. */
     public Auswertung werteAus(Suchtext text, Zeitraum zeit) {
+        if (anfrage.istRegulaer()) {
+            return muster(text.text(), text.gesperrt());
+        }
         Vergleichstext v = text.vergleichstext();
         return werteAus(v, List.of(v), zeit);
     }
@@ -127,7 +137,24 @@ public final class Suchkern {
      * NICHT schließt die Seite aus, sobald das Wort in einer der Fassungen sicher steht.
      */
     public Seitentreffer werteSeiteAus(String original, String korrigiert, Zeitraum zeit) {
+        if (anfrage.istRegulaer()) {
+            // Keine Positionsfelder in voller OCR-Laenge vor der begrenzten Musterpruefung anlegen.
+            Auswertung o = musterSeite(original);
+            Auswertung k = musterSeite(korrigiert);
+            return o == null && k == null ? null : new Seitentreffer(o, k);
+        }
         return werteSeiteAus(Seitentext.aus(original, korrigiert), zeit);
+    }
+
+    private Auswertung musterSeite(String text) {
+        pruefeAbbruch.run();
+        return leer(text) ? null : muster(Suchtext.einheitlicheZeilenenden(text), List.of());
+    }
+
+    private Auswertung muster(String text, List<int[]> gesperrt) {
+        List<Fundstelle> stellen = anfrage.regulaer().suche(text, gesperrt, pruefeAbbruch);
+        return stellen.isEmpty() ? null
+                : new Auswertung(Klasse.MUSTER, 0, Klasse.MUSTER.text(), stellen, 0, null);
     }
 
     Seitentreffer werteSeiteAus(Seitentext seite, Zeitraum zeit) {
@@ -171,28 +198,35 @@ public final class Suchkern {
         if (w == null || w.stellen().isEmpty()) {
             return null;
         }
-        List<Fundstelle> stellen = eindeutig(w.stellen());
-        List<Fundstelle> massgeblich = eindeutig(w.massgeblich());
-        Fundstelle erste = massgeblich.stream().filter(f -> f.klasse() == w.klasse()).findFirst().orElseThrow();
+        List<Fundstelle> stellen = eindeutig(w.stellen(), false);
+        // Ein UND kann dieselbe Spanne genau und als Naeherung brauchen. Beide Belege
+        // begruenden das Ergebnis, die Markierung zeigt den entscheidenden Rang.
+        List<Fundstelle> massgeblich = eindeutig(w.massgeblich(), true);
+        Fundstelle erste = massgeblich.stream().filter(f -> f.rang() == w.rang()).findFirst().orElseThrow();
         int stelle = 0;
         for (int i = 0; i < stellen.size(); i++) {
             if (stellen.get(i).start() == erste.start() && stellen.get(i).ende() == erste.ende()) {
                 stelle = i;
+                if (stellen.get(i).rang() != erste.rang()) {
+                    stellen.set(i, erste);
+                }
+                break;
             }
         }
-        return new Auswertung(w.klasse(), w.rang() % 1000, suchgrund(w.klasse(), massgeblich), stellen, stelle,
+        return new Auswertung(w.klasse(), w.rang() % 1000, suchgrund(w.klasse(), massgeblich), List.copyOf(stellen), stelle,
                 lage.ausschluss);
     }
 
     /** Nach Position; bei gleicher Position zählt die beste Erklärung, bei Gleichstand jeder ihrer Gründe. */
-    private static List<Fundstelle> eindeutig(List<Suchmuster.Stelle> alle) {
+    private static List<Fundstelle> eindeutig(List<Suchmuster.Stelle> alle, boolean jeRang) {
         List<Fundstelle> stellen = new ArrayList<>();
         alle.stream().map(Suchmuster.Stelle::fund)
                 .sorted(Comparator.comparingInt(Fundstelle::start).thenComparingInt(Fundstelle::ende)
                         .thenComparingInt(Fundstelle::rang))
                 .forEach(f -> {
                     Fundstelle vorher = stellen.isEmpty() ? null : stellen.getLast();
-                    if (vorher == null || vorher.start() != f.start() || vorher.ende() != f.ende()) {
+                    if (vorher == null || vorher.start() != f.start() || vorher.ende() != f.ende()
+                            || jeRang && vorher.rang() != f.rang()) {
                         stellen.add(f);
                     } else if (vorher.rang() == f.rang() && !(vorher.gruende().containsAll(f.gruende())
                             && vorher.zusatz().contains(f.zusatz()))) {
@@ -205,7 +239,7 @@ public final class Suchkern {
                                         : vorher.zusatz() + "; " + f.zusatz()));
                     }
                 });
-        return List.copyOf(stellen);
+        return stellen;
     }
 
     /** Einstufung mit Begründung; verlangt die Anfrage weitere Suchwörter, wird auch deren Beleg genannt. */

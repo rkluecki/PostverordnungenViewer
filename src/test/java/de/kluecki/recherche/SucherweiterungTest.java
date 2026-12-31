@@ -48,6 +48,15 @@ class SucherweiterungTest {
         return t == null ? null : t.suchgrund();
     }
 
+    @Test
+    void undMitZweiBelegenAnDerselbenStelle() throws IOException {
+        var a = kern("Prinzbach Prinzboch", 1, null).werteSeiteAus("Prinzbach", null).original();
+        assertEquals(Klasse.NAEHERUNG, a.klasse());
+        assertEquals(1, a.abweichungen());
+        assertEquals(1, a.stellen().size());
+        assertEquals(a.klasse(), a.stellen().get(a.massgeblich()).klasse());
+    }
+
     // ------------------------------------------------------------------ ORD-166
 
     /** Vollständigkeit: dieselben Wörter wie eine einfache Referenzrechnung ohne Abkürzungen. */
@@ -226,6 +235,18 @@ class SucherweiterungTest {
         assertNull(grund(k, "Lahr Brunspach"));
         assertEquals(VARIANTE_UNGESICHERT, grund(k, "Lahr Prinßbach"));
         assertEquals("wörtlich", grund(k, "Lahr Porto"));
+    }
+
+    @Test
+    void nichtPrueftDenGanzenZeitraumDesBandfilters() throws IOException {
+        var k = kern("Lahr NICHT Prinzbach", 0, Map.of());
+        for (var band : List.of(new Bestand.Band(1, "Baden", 1865, 1700, null, null),
+                new Bestand.Band(2, "Baden", 1865, null, 2000, null),
+                new Bestand.Band(3, "Baden", null, 1866, 1864, null))) {
+            var a = k.werteSeiteAus("Lahr Brunspach", null, band.zeitraum());
+            assertNotNull(a);
+            assertEquals(Klasse.VARIANTE, a.original().ausschluss());
+        }
     }
 
     private static final String VARIANTE_UNGESICHERT = "wörtlich · ausgeschlossenes Wort möglicherweise vorhanden "

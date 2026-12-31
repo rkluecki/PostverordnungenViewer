@@ -12,7 +12,10 @@ public enum Hilfeziel {
     H05(14, Gruppe.OCR), H06(15, Gruppe.OCR), H07(9, Gruppe.OCR), H08_1(16, Gruppe.OCR), H08_2(17, Gruppe.OCR),
     H08_3(18, Gruppe.OCR), H09(19, Gruppe.OCR), H10(20, Gruppe.OCR),
     H11_1(1, Gruppe.ERFASSUNG), H11_2(3, Gruppe.ERFASSUNG), H11_3(5, Gruppe.ERFASSUNG), H11_4(21, Gruppe.ERFASSUNG),
-    H11_5(6, Gruppe.ERFASSUNG), H12_1(22, Gruppe.ERFASSUNG), H12_2(23, Gruppe.ERFASSUNG), H12_3(4, Gruppe.ERFASSUNG),
+    H11_5(6, Gruppe.ERFASSUNG),
+    /** ORD-180: mit dem Programm ausgeliefertes Thema ohne Datensatz in den Hilfetabellen. */
+    H11_6(de.kluecki.db.repository.Programmhilfe.ABSCHNITTE, Gruppe.ERFASSUNG),
+    H12_1(22, Gruppe.ERFASSUNG), H12_2(23, Gruppe.ERFASSUNG), H12_3(4, Gruppe.ERFASSUNG),
     H12_4(2, Gruppe.ERFASSUNG),
     H13_1(24, Gruppe.AUSGABE), H13_2(25, Gruppe.AUSGABE), H14_1(26, Gruppe.AUSGABE), H14_2(27, Gruppe.AUSGABE),
     H14_3(28, Gruppe.AUSGABE);

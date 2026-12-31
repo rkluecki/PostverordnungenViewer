@@ -19,7 +19,7 @@ class FensterzustandSpeicherTest {
         return new FensterzustandSpeicher.Zustand(new Rectangle2D(0, 0, 1000, 680), true,
                 ExplorerFenster.Modus.FENSTER, new Rectangle2D(-1200, 30, 800, 480), true, 280, ansicht,
                 new Rectangle2D(1930, 40, 1200, 720), false, new Rectangle2D(-1250, 70, 1200, 680), true,
-                new Rectangle2D(200, 120, 1040, 700), false, 380);
+                new Rectangle2D(200, 120, 1040, 700), false, 380, java.util.List.of(SuchverlaufTest.eintrag("Lahr_ä NAHE/5 \"%\"")));
     }
 
     @Test
@@ -41,7 +41,7 @@ class FensterzustandSpeicherTest {
         assertTrue(speicher.speichere(zustand(QuellenAuswahl.Ansicht.OCR)));
         Path datei = profil.resolve("Ordinata").resolve("fensterzustand.properties");
         var text = Files.readString(datei);
-        Files.writeString(datei, text.replace("version=5", "version=6"));
+        Files.writeString(datei, text.replace("version=6", "version=7"));
         assertTrue(speicher.lade().isEmpty());
         Files.writeString(datei, text.replace("andockhoehe=280.0", "andockhoehe=NaN"));
         assertTrue(speicher.lade().isEmpty());
@@ -87,6 +87,40 @@ class FensterzustandSpeicherTest {
         assertEquals(new Rectangle2D(200, 120, 1040, 700), geladen.hilfeLage());
         assertEquals(380, geladen.hilfeNavigation());
         assertEquals(0, v3.hilfeNavigation(), "ältere Versionen: Standardbreite");
+        // ORD-172: Version 5 bleibt ohne Suchverlauf lesbar
+        Files.writeString(datei, Files.readString(datei).replace("version=4", "version=5") + "hilfeNavigation=300.0\n");
+        var v5 = speicher.lade().orElseThrow();
+        assertEquals(300, v5.hilfeNavigation());
+        assertTrue(v5.suchverlauf().isEmpty());
+    }
+
+    @Test
+    void suchverlaufWirdAlleinErsetztUndGeloescht() throws Exception {
+        var speicher = FensterzustandSpeicher.ausBenutzerprofil(profil.toString());
+        assertTrue(speicher.speichereSuchverlauf(java.util.List.of()), "ohne Zustandsdatei ist nichts zu tun");
+        var vorher = zustand(QuellenAuswahl.Ansicht.OCR);
+        assertTrue(speicher.speichere(vorher));
+        Path datei = profil.resolve("Ordinata").resolve("fensterzustand.properties");
+        assertTrue(Files.readString(datei).contains("NAHE"));
+        // 50 längste Anfragen, jedes Zeichen maskiert, bleiben lesbar
+        var voll = java.util.stream.IntStream.range(0, Suchverlauf.MAX_EINTRAEGE)
+                .mapToObj(i -> SuchverlaufTest.eintrag("„".repeat(Suchverlauf.MAX_LAENGE - 2) + (i + 10))).toList();
+        assertTrue(speicher.speichereSuchverlauf(voll));
+        assertEquals(vorher.mitSuchverlauf(voll), speicher.lade().orElseThrow());
+        assertTrue(speicher.speichereSuchverlauf(java.util.List.of()));
+        assertEquals(vorher.mitSuchverlauf(java.util.List.of()), speicher.lade().orElseThrow());
+        assertFalse(Files.readString(datei).contains("%"), "keine Anfrage bleibt in der Datei");
+    }
+
+    @Test
+    void unlesbarerZustandBestaetigtKeineLoeschung() throws Exception {
+        var speicher = FensterzustandSpeicher.ausBenutzerprofil(profil.toString());
+        assertTrue(speicher.speichere(zustand(QuellenAuswahl.Ansicht.OCR)));
+        Path datei = profil.resolve("Ordinata").resolve("fensterzustand.properties");
+        String defekt = Files.readString(datei) + "version=6\n";
+        Files.writeString(datei, defekt);
+        assertFalse(speicher.speichereSuchverlauf(java.util.List.of()));
+        assertEquals(defekt, Files.readString(datei));
     }
 
     @Test

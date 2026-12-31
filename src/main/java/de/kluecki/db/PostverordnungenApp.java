@@ -468,6 +468,8 @@ public class PostverordnungenApp extends Application {
         stage.setMinHeight(440);
         var zustandSpeicher = FensterzustandSpeicher.lokal();
         var fensterzustand = zustandSpeicher.lade();
+        recherche.verbindeSuchverlauf(fensterzustand.map(FensterzustandSpeicher.Zustand::suchverlauf).orElse(List.of()),
+                zustandSpeicher::speichereSuchverlauf);
         var normaleHauptlage = new javafx.beans.property.SimpleObjectProperty<javafx.geometry.Rectangle2D>();
         fensterzustand.ifPresent(zustand -> {
             normaleHauptlage.set(zustand.haupt());
@@ -541,7 +543,8 @@ public class PostverordnungenApp extends Application {
                     recherche.lage(), recherche.maximiert(), ocrArbeitsplatz.lage(), ocrArbeitsplatz.maximiert(),
                     hilfelage.map(de.kluecki.db.UI.HilfeFensterlage.Lage::rechteck).orElse(null),
                     hilfelage.map(de.kluecki.db.UI.HilfeFensterlage.Lage::maximiert).orElse(false),
-                    hilfelage.map(de.kluecki.db.UI.HilfeFensterlage.Lage::navigationsbreite).orElse(0.0)));
+                    hilfelage.map(de.kluecki.db.UI.HilfeFensterlage.Lage::navigationsbreite).orElse(0.0),
+                    recherche.suchverlauf().eintraege()));
             explorerFenster.close();
             recherche.close();
             ocrArbeitsplatz.close();

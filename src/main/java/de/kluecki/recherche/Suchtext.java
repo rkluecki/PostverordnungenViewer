@@ -54,6 +54,10 @@ public final class Suchtext {
         return !stellen.isEmpty() && stellen.stream().allMatch(s -> s.start() >= notizAb);
     }
 
+    List<int[]> gesperrt() {
+        return List.copyOf(gesperrt);
+    }
+
     Vergleichstext vergleichstext() {
         return new Vergleichstext(text(), gesperrt);
     }

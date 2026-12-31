@@ -28,6 +28,7 @@ final class Vergleichstext {
     final char[] z;
     final int[] pos;
     final int n;
+    final List<int[]> gesperrt;
     private int[] wort;
     private byte[] anfang;
 
@@ -37,6 +38,7 @@ final class Vergleichstext {
 
     Vergleichstext(String original, List<int[]> gesperrt) {
         this.original = original;
+        this.gesperrt = gesperrt;
         int laenge = original.length();
         z = new char[laenge];
         pos = new int[laenge];
