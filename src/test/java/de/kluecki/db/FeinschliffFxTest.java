@@ -47,8 +47,7 @@ class FeinschliffFxTest {
             var navigation = pruefung.navigation();
             var hinweise = navigation.getItems().stream().filter(Label.class::isInstance)
                     .map(Label.class::cast).toList();
-            var markierung = hinweise.get(0);
-            var notiz = hinweise.get(1);
+            var notiz = hinweise.getFirst();
             String kurz = "Notiz: prüfen";
             notiz.setText(kurz);
             pruefung.wurzel().layout();
@@ -56,8 +55,6 @@ class FeinschliffFxTest {
             assertEquals(kurz, notiz.getTooltip().getText());
             assertEquals(kurz, notiz.getAccessibleText());
             assertTrue(notiz.prefWidth(-1) < 240);
-            assertEquals(markierung.getText(), markierung.getTooltip().getText());
-            assertEquals(markierung.getText(), markierung.getAccessibleText());
 
             String lang = "Notiz: " + "Jahresbericht und Amtsblatt vergleichen. ".repeat(12);
             notiz.setText(lang);
@@ -404,8 +401,6 @@ class FeinschliffFxTest {
                     new Button("Bearbeiten"), new Button("Bearbeiten"),
                     () -> {}, sync, ziel);
 
-            label(app, "lblSeitenmarkierung", PostverordnungenApp.navigationshinweis(
-                    "Seitenmarkierung: 18–23", Symbole.Linie.BOOKMARK));
             label(app, "lblForschungsnotiz", PostverordnungenApp.navigationshinweis(
                     "Notiz: Jahresbericht und Amtsblatt vergleichen", Symbole.Linie.NOTEBOOK_PEN));
             var navbau = PostverordnungenApp.class.getDeclaredMethod("createImageNavigationBar");
@@ -429,6 +424,44 @@ class FeinschliffFxTest {
         } catch (ReflectiveOperationException fehler) {
             throw new AssertionError(fehler);
         }
+    }
+
+    @Test
+    void seitenmarkierungPerTastaturUndMenue() throws Throwable {
+        aufFx(() -> {
+            try {
+                var app = new PostverordnungenApp();
+                var bau = PostverordnungenApp.class.getDeclaredMethod("createImageToolbar");
+                bau.setAccessible(true);
+                VBox box = (VBox) bau.invoke(app);
+                var szene = new Scene(box, 410, 60);
+                box.applyCss();
+                box.layout();
+                var zeile = (javafx.scene.layout.HBox) box.getChildren().get(0);
+                var start = (Label) zeile.getChildren().get(1);
+                var ende = (Label) zeile.getChildren().get(2);
+                var index = PostverordnungenApp.class.getDeclaredField("aktuellerBildIndex");
+                index.setAccessible(true);
+                index.setInt(app, 8);
+                szene.getAccelerators().get(javafx.scene.input.KeyCombination.valueOf("Ctrl+Shift+S")).run();
+                assertEquals("Startseite 9", start.getText());
+                assertTrue(ende.getStyleClass().contains("ord-ungesetzt"));
+                index.setInt(app, 2);
+                szene.getAccelerators().get(javafx.scene.input.KeyCombination.valueOf("Ctrl+Shift+E")).run();
+                assertEquals("Startseite 3", start.getText());
+                assertEquals("Endseite 9", ende.getText());
+                assertTrue(ende.getBoundsInParent().getMaxX() <= 410);
+                var reset = PostverordnungenApp.class.getDeclaredMethod("resetSeitenmarkierung");
+                reset.setAccessible(true);
+                reset.invoke(app);
+                assertEquals("Startseite –", start.getText());
+                assertEquals("Endseite –", ende.getText());
+                assertTrue(start.getStyleClass().contains("ord-ungesetzt"));
+                assertTrue(ende.getStyleClass().contains("ord-ungesetzt"));
+            } catch (ReflectiveOperationException ex) {
+                throw new AssertionError(ex);
+            }
+        });
     }
 
     private static void label(PostverordnungenApp app, String feld, Label label) throws ReflectiveOperationException {

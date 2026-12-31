@@ -492,6 +492,17 @@ public final class HilfeDialog {
         schritte.getStyleClass().add("ord-hilfe-schritte");
         for (var eintrag : inhalt) {
             var hinweise = new ArrayList<Node>();
+            int themaId = thema.getHilfeThemaID();
+            int schritt = eintrag.schritt().getReihenfolge();
+            if ((themaId == Hilfeziel.H04.themaId() && schritt == 4)
+                    || (themaId == Hilfeziel.H11_1.themaId() && schritt == 3)
+                    || (themaId == Hilfeziel.H11_3.themaId() && schritt == 2)) {
+                hinweise.add(HilfeDarstellung.hinweis("TIPP",
+                        "Mit Strg+Umschalt+S markieren Sie die aktuelle Seite als Startseite, mit Strg+Umschalt+E als Endseite. "
+                        + "Rechts neben „Inhalt“ sehen Sie beide Seitenzahlen. "
+                        + "Grün steht für den Start, Bernstein für das Ende. "
+                        + "Ein grauer Strich bedeutet, dass die Seite noch fehlt. Ein neuer Start löscht die Endmarkierung."));
+            }
             for (var hinweis : eintrag.hinweise()) hinweise.add(HilfeDarstellung.hinweis(hinweis.getTyp(), hinweis.getText()));
             schritte.getChildren().add(HilfeDarstellung.schritt(eintrag.schritt().getReihenfolge(),
                     eintrag.schritt().getText(), hinweise));

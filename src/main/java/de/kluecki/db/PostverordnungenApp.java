@@ -169,7 +169,12 @@ public class PostverordnungenApp extends Application {
     // Statusanzeige / UI-Labels
     private Button lblSeitenstand;
     private TextField txtSeiteDirekt;
-    private Label lblSeitenmarkierung;
+    private Label lblStartseite;
+    private Label lblEndseite;
+    private static final KeyCodeCombination START_TASTE = markierungstaste(KeyCode.S);
+    private static final KeyCodeCombination ENDE_TASTE = markierungstaste(KeyCode.E);
+    private Button btnStartSeitenmarkierung;
+    private Button btnEndeSeitenmarkierung;
     private Label lblForschungsnotiz;
     private Label statusLabel;
 
@@ -354,7 +359,6 @@ public class PostverordnungenApp extends Application {
         VBox imageToolbar = createImageToolbar();
 
 
-        lblSeitenmarkierung = navigationshinweis("Keine Seitenmarkierung", Linie.BOOKMARK);
 
 
         lblForschungsnotiz = navigationshinweis("", Linie.NOTEBOOK_PEN);
@@ -462,6 +466,8 @@ public class PostverordnungenApp extends Application {
         );
         // ORD-NAV-04 Schritt 9 (R2, R3, R12): Strg+B begrenzt bzw. hebt auf, auch im eigenständigen Explorer
         scene.getAccelerators().put(STRG_B, this::schalteBegrenzung);
+        explorerFenster.tastenkuerzel(START_TASTE, btnStartSeitenmarkierung::fire);
+        explorerFenster.tastenkuerzel(ENDE_TASTE, btnEndeSeitenmarkierung::fire);
         explorerFenster.tastenkuerzel(STRG_B, this::schalteBegrenzung);
 
         stage.setMinWidth(740);
@@ -2350,8 +2356,8 @@ public class PostverordnungenApp extends Application {
         btnInhaltPrint = new Button("Inhalt drucken");
         btnInhaltPrint.setTooltip(new Tooltip("Ausgewählten Inhalt drucken"));
 
-        Button btnStartSeitenmarkierung = new Button("Startseite markieren");
-        Button btnEndeSeitenmarkierung = new Button("Endseite markieren");
+        btnStartSeitenmarkierung = new Button("Startseite markieren    Strg+Umschalt+S");
+        btnEndeSeitenmarkierung = new Button("Endseite markieren    Strg+Umschalt+E");
         Button btnHeftErfassen = new Button("Heft erfassen");
         btnHeftErfassen.setOnAction(e -> oeffneHeftDialog());
 
@@ -2448,7 +2454,31 @@ public class PostverordnungenApp extends Application {
                         btnHeftEintragDrucken, btnHeftEintragPdf),
                 aktionsgruppe("Inhalt", Linie.ALIGN_LEFT, btnInhaltPrint, btnInhaltPdf));
         werkzeuge.getStyleClass().add(Stilklassen.WERKZEUGLEISTE);
-        return new VBox(werkzeuge);
+        // Die beiden Anzeigen bleiben auch bei Überlauf der Werkzeugleiste sichtbar.
+        werkzeuge.setMinWidth(0);
+        werkzeuge.setMaxWidth(Region.USE_PREF_SIZE);
+        HBox.setHgrow(werkzeuge, Priority.ALWAYS);
+        lblStartseite = new Label();
+        lblEndseite = new Label();
+        updateSeitenmarkierung();
+        HBox zeile = new HBox(6, werkzeuge, lblStartseite, lblEndseite);
+        zeile.setAlignment(Pos.CENTER_LEFT);
+        // MenuItem-Accelerators verschwinden, wenn JavaFX die Gruppe in den Ueberlauf verschiebt.
+        zeile.sceneProperty().addListener((obs, alt, neu) -> {
+            if (alt != null) {
+                alt.getAccelerators().remove(START_TASTE);
+                alt.getAccelerators().remove(ENDE_TASTE);
+            }
+            if (neu != null) {
+                neu.getAccelerators().put(START_TASTE, btnStartSeitenmarkierung::fire);
+                neu.getAccelerators().put(ENDE_TASTE, btnEndeSeitenmarkierung::fire);
+            }
+        });
+        return new VBox(zeile);
+    }
+
+    private static KeyCodeCombination markierungstaste(KeyCode taste) {
+        return new KeyCodeCombination(taste, KeyCombination.CONTROL_DOWN, KeyCombination.SHIFT_DOWN);
     }
 
     private static MenuButton aktionsgruppe(String titel, Linie symbol, Button... aktionen) {
@@ -2601,7 +2631,7 @@ public class PostverordnungenApp extends Application {
 
         ToolBar bildNavigation = new ToolBar(btnErsteSeite, minusZehn, minusFuenf, btnZurueck,
                 lblSeitenstand, txtSeiteDirekt, btnWeiter, plusFuenf, plusZehn, btnLetzteSeite,
-                begrenzenHuelle, lblSeitenmarkierung, lblForschungsnotiz);
+                begrenzenHuelle, lblForschungsnotiz);
         bildNavigation.getStyleClass().add("ord-seitennavigation");
         return bildNavigation;
     }
@@ -3353,19 +3383,15 @@ public class PostverordnungenApp extends Application {
     }
 
     private void updateSeitenmarkierung(){
-        if (lblSeitenmarkierung == null) return;
+        if (lblStartseite == null) return;
+        zeigeMarkierung(lblStartseite, "Startseite", markierteStartSeite, "ord-startseite");
+        zeigeMarkierung(lblEndseite, "Endseite", markierteEndeSeite, "ord-endseite");
+    }
 
-        if (markierteStartSeite == null && markierteEndeSeite == null) {
-            lblSeitenmarkierung.setText("Keine Seitenmarkierung");
-        } else if (markierteStartSeite != null && markierteEndeSeite == null) {
-            lblSeitenmarkierung.setText("Seitenmarkierung: Startseite " + markierteStartSeite);
-        } else if (markierteStartSeite != null && markierteEndeSeite != null && markierteStartSeite.equals(markierteEndeSeite)) {
-            lblSeitenmarkierung.setText("Seitenmarkierung: Seite " + markierteStartSeite);
-        } else {
-            lblSeitenmarkierung.setText(
-                    "Seitenmarkierung: Seite " + markierteStartSeite + " bis " + markierteEndeSeite
-            );
-        }
+    private static void zeigeMarkierung(Label label, String titel, Integer seite, String stil) {
+        label.setText(titel + " " + (seite == null ? "–" : seite));
+        label.getStyleClass().setAll("label", "ord-markierung", seite == null ? "ord-ungesetzt" : stil);
+        label.setMinWidth(Region.USE_PREF_SIZE);
     }
 
     private void updateOutputButtons() {
@@ -5177,9 +5203,7 @@ public class PostverordnungenApp extends Application {
             explorerSteuerung.ladeNachSpeicherung(aktuellesHeft.getHeftID(),
                     eintrag.getHeftEintragID());
 
-            markierteStartSeite = null;
-            markierteEndeSeite = null;
-            updateSeitenmarkierung();
+            resetSeitenmarkierung();
 
             updateOutputButtons();
 
@@ -5758,9 +5782,7 @@ public class PostverordnungenApp extends Application {
             // neuen Heft "hängen bleiben" (F1: keine Heftauswahl), eine Begrenzung bleibt unverändert (R11)
             explorerSteuerung.ladeHefteNeu(heftRepository.ladeHefte(bandIdReload), false);
 
-            markierteStartSeite = null;
-            markierteEndeSeite = null;
-            updateSeitenmarkierung();
+            resetSeitenmarkierung();
 
             updateOutputButtons();
 

@@ -229,6 +229,22 @@
 }
 
 .tool-bar,
+.ord-markierung {
+    -fx-padding: 0.25em 0.5em;
+    -fx-background-radius: 4;
+}
+.ord-markierung.ord-ungesetzt {
+    -fx-text-fill: -ord-text-gedaempft;
+}
+.ord-markierung.ord-startseite {
+    -fx-background-color: -ord-erfolg-hell;
+    -fx-text-fill: -ord-erfolg;
+}
+.ord-markierung.ord-endseite {
+    -fx-background-color: -ord-warnung-hell;
+    -fx-text-fill: -ord-warnung-text;
+}
+
 .ord-werkzeugleiste {
     -fx-padding: 4;
     -fx-background-color: -ord-creme-dunkel;
