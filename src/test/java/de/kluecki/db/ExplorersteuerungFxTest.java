@@ -50,6 +50,7 @@ class ExplorersteuerungFxTest {
     private int aktivierungen;
     private Runnable aktiviereHauptfenster = () -> {};
     private javafx.scene.layout.HBox explorerInhalt;
+    private Map<Integer, List<InhaltTabellenEintrag>> inhaltsbestand;
     private List<HeftEintrag> eintragsbestand;
     private final java.util.concurrent.atomic.AtomicReference<Runnable> vorRueckgabe =
             new java.util.concurrent.atomic.AtomicReference<>();
@@ -86,7 +87,7 @@ class ExplorersteuerungFxTest {
                     eintrag(11, "Verordnung A", "Verordnung", 2, 5),
                     eintrag(12, "Verordnung B", "Verordnung", 5, 8),
                     eintrag(13, "Bekanntmachung", "Bekanntmachung", 9, 10));
-            Map<Integer, List<InhaltTabellenEintrag>> inhaltsbestand = Map.of(
+            inhaltsbestand = Map.of(
                     11, List.of(inhalt(101, "I1", 2, 3), inhalt(102, "I2", 3, 5)),
                     12, List.of(inhalt(103, "I3", 5, 8)),
                     13, List.of());
@@ -517,6 +518,88 @@ class ExplorersteuerungFxTest {
             assertNull(eintraege.getSelectionModel().getSelectedItem());
             assertTrue(inhalte.getItems().isEmpty());
         });
+    }
+
+    private void bayern1844() throws Throwable {
+        aufFx(() -> {
+            eintragsbestand = List.of(eintrag(11, "460", "Verordnung", 15, 19));
+            inhaltsbestand = Map.of(11, List.of(inhalt(101, "Ludwig", 15, 15),
+                    inhalt(102, "$. I", 15, 15), inhalt(103, "$. II", 15, 15), inhalt(104, "$. III", 15, 15)));
+            hefte.getSelectionModel().selectFirst();
+        });
+        warteBis(() -> !steuerung.laedt());
+        aufFx(() -> waehle(eintraege, 11));
+        warteBis(() -> !steuerung.laedt());
+    }
+
+    @Test
+    void gleicheStartseiteWechseltNurAuswahlUndSpringtNachBlaetternZurueck() throws Throwable {
+        bayern1844();
+        aufFx(() -> {
+            assertEquals(15, seite);
+            int vorher = seitenspruenge;
+            var zeile = zeileFuer(inhalte, inhalte.getItems().get(2));
+            klicke(zeile, 1);
+            klicke(zeile, 2);
+            assertEquals(103, auswahl.inhalt());
+            assertEquals(1, aktivierungen);
+            assertEquals(vorher, seitenspruenge);
+            assertEquals(15, seite);
+        });
+        warteBis(() -> !steuerung.laedt());
+        aufFx(() -> {
+            assertEquals(15, seite);
+            blaettern(17);
+            assertEquals(17, seite);
+            var zeile = zeileFuer(inhalte, inhalte.getItems().get(2));
+            klicke(zeile, 1);
+            klicke(zeile, 2);
+            assertEquals(2, aktivierungen);
+        });
+        warteBis(() -> !steuerung.laedt());
+        aufFx(() -> assertEquals(15, seite));
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "ord.maustest", matches = "true")
+    void echterDoppelklickImExplorer() throws Throwable {
+        bayern1844();
+        var fenster = new javafx.stage.Stage[1];
+        try {
+            aufFx(() -> {
+                fenster[0] = new javafx.stage.Stage();
+                fenster[0].setScene(explorerInhalt.getScene());
+                fenster[0].setAlwaysOnTop(true);
+                fenster[0].show();
+            });
+            warteBis(() -> fenster[0].isFocused());
+            for (int start : List.of(15, 17)) {
+                Thread.sleep(800); // Fensterposition stabilisieren und vorherige Klickfolge beenden.
+                aufFx(() -> {
+                    blaettern(start);
+                    var cell = zeileFuer(inhalte, inhalte.getItems().get(2)).lookup(".table-cell");
+                    var maus = new javafx.scene.robot.Robot();
+                    maus.mouseMove(cell.localToScreen(30, 10));
+                    maus.mouseMove(cell.localToScreen(10, 10));
+                });
+                warteBis(() -> zeileFuer(inhalte, inhalte.getItems().get(2)).isHover());
+                for (int i = 0; i < 2; i++) {
+                    aufFx(() -> {
+                        assertTrue(fenster[0].isFocused() && zeileFuer(inhalte, inhalte.getItems().get(2)).isHover());
+                        new javafx.scene.robot.Robot().mouseClick(javafx.scene.input.MouseButton.PRIMARY);
+                    });
+                    Thread.sleep(100);
+                }
+                warteBis(() -> !steuerung.laedt());
+                aufFx(() -> {
+                    assertEquals(103, auswahl.inhalt());
+                    assertEquals(15, seite);
+                    assertEquals(start == 15 ? 1 : 2, aktivierungen);
+                });
+            }
+        } finally {
+            aufFx(() -> fenster[0].close());
+        }
     }
 
     private void pruefeDoppelklick(TableView<?> tabelle, int start, int ziel, QuellenAuswahl.Bereich grenze) {
@@ -1096,6 +1179,23 @@ class ExplorersteuerungFxTest {
         assertEquals(ziel, seite);
         assertEquals(wechsel, seitenspruenge - vorher);
         assertFalse(steuerung.begrenzung().aktiv());
+    }
+
+    @Test
+    void doppelklickBehaeltAbschnittsgrenzeNurBeiPassendemSprungziel() throws Throwable {
+        waehleI2MitAbschnitten();
+        aufFx(() -> {
+            waehle(abschnitte, 202);
+            assertTrue(steuerung.schalteBegrenzung());
+            synchron.set(false);
+            blaettern(5);
+            klicke(zeileFuerAuswahl(abschnitte), 2);
+            assertEquals(4, seite);
+            assertTrue(steuerung.begrenzung().betrifft(ABSCHNITT, 202));
+            klicke(zeileFuerAuswahl(inhalte), 2);
+            assertEquals(3, seite);
+            assertFalse(steuerung.begrenzung().aktiv());
+        });
     }
 
     @Test
