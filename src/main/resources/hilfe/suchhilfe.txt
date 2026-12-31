@@ -117,6 +117,9 @@ Sie stammen aus einer Exportdatei von Itinerarium, die Sie mit
 „Variantendatei …“ für die laufende Sitzung laden. Schreibweisen
 ohne Quellenangabe werden nicht verwendet.
 
+Diese Exportdatei gibt es noch nicht. Historische Namensvarianten
+sind deshalb in dieser Version noch nicht im Alltag nutzbar.
+
   • Steht ein Name für mehrere Orte, wählen Sie unter „Ort wählen“
     den gemeinten. Ohne Wahl werden keine Varianten gesucht.
   • Mehrteilige Ortsnamen gehören in Anführungszeichen.

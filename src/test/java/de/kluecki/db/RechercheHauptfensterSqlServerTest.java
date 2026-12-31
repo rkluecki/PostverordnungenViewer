@@ -7,6 +7,8 @@ import de.kluecki.recherche.Treffer.Herkunft;
 import de.kluecki.db.model.BandNavigationEintrag;
 import de.kluecki.db.model.HeftEintrag;
 import javafx.application.Platform;
+import javafx.scene.control.Button;
+import javafx.scene.control.TextField;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextArea;
 import javafx.stage.Stage;
@@ -61,6 +63,7 @@ class RechercheHauptfensterSqlServerTest {
         warteBis(() -> feld("recherche") != null && feld("ocrArbeitsplatz") != null);
         Recherchearbeitsplatz platz = feld("recherche");
         aufFx(() -> {
+            this.<ExplorerFenster>feld("explorerFenster").wechsle(ExplorerFenster.Modus.ANGEDOCKT);
             platz.zeige(Recherchearbeitsplatz.Einstieg.VOLLTEXT);
             for (var q : Treffer.Quelle.values()) platz.quelle(q).setSelected(true);
             platz.suchbereich().setValue(Recherchearbeitsplatz.Suchbereich.ALLE);
@@ -81,6 +84,11 @@ class RechercheHauptfensterSqlServerTest {
             spruenge++;
         }
         assertEquals(16, spruenge);
+        if (Boolean.getBoolean("ordinata.suche.speicherprobe")) {
+            springeUndPruefe(platz, treffer.stream().filter(t -> t.herkunft() == Herkunft.ABSCHNITT)
+                    .findFirst().orElseThrow());
+            pruefeAbschnittSpeichern();
+        }
         aufFx(() -> {
             platz.fenster().close();
             app.stop();
@@ -124,8 +132,66 @@ class RechercheHauptfensterSqlServerTest {
                 assertEquals("Prinzbach", markiert.replaceAll("[-\\s]", ""), t.seite().dateiname());
             }
         });
+        aufFx(() -> pruefeLeiste(t));
+        Thread.sleep(400);
+        aufFx(() -> pruefeLeiste(t));
         System.out.println("SPRUNG " + t.herkunft() + " " + t.band().jahr() + " -> " + datei + " ok");
         abbild(t.herkunft() + "_" + datei.replace(".jpg", ""));
+    }
+
+    private void pruefeAbschnittSpeichern() throws Throwable {
+        Button bearbeiten = feld("btnAbschnitte");
+        aufFx(() -> {
+            assertEquals("Bearbeiten", bearbeiten.getText());
+            assertTrue(bearbeiten.getScene().getWindow().isShowing() && bearbeiten.getWidth() > 0);
+            assertTrue(bearbeiten.isVisible() && !bearbeiten.isDisabled());
+            Platform.runLater(bearbeiten::fire);
+        });
+        Callable<Stage> dialog = () -> javafx.stage.Window.getWindows().stream()
+                .filter(Stage.class::isInstance).map(Stage.class::cast)
+                .filter(s -> "Abschnitte bearbeiten".equals(s.getTitle())).findFirst().orElse(null);
+        warteBis(() -> dialog.call() != null);
+        FutureTask<Stage> finde = new FutureTask<>(dialog);
+        Platform.runLater(finde);
+        Stage editor = finde.get(5, TimeUnit.SECONDS);
+        abbild("dialog", editor.getScene());
+        String neu = "Bote bis Prinzbach (Test)";
+        aufFx(() -> {
+            var root = editor.getScene().getRoot();
+            TableView<?> liste = (TableView<?>) root.lookup(".table-view");
+            assertEquals(2, liste.getItems().size());
+            liste.getSelectionModel().select(1);
+            TextField titel = root.lookupAll(".text-field").stream().filter(TextField.class::isInstance)
+                    .map(TextField.class::cast).filter(f -> "Bote bis Prinzbach".equals(f.getText()))
+                    .findFirst().orElseThrow();
+            System.out.println("Explorer Bearbeiten -> Abschnitte bearbeiten, Bote bis Prinzbach");
+            titel.setText(neu);
+            Button speichern = root.lookupAll(".button").stream().filter(Button.class::isInstance)
+                    .map(Button.class::cast).filter(b -> "Speichern".equals(b.getText())).findFirst().orElseThrow();
+            assertFalse(speichern.isDisabled());
+            speichern.fire();
+            editor.close();
+        });
+        TableView<InhaltTabellenEintrag> liste = feld("tblAbschnitte");
+        warteBis(() -> liste.getItems().stream().anyMatch(a -> neu.equals(a.getTitel())));
+        aufFx(() -> pruefeLeiste(null));
+        System.out.println("Gespeicherter Titel neu geladen, Suchgrund entfernt");
+        abbild("gespeichert");
+    }
+
+    private void pruefeLeiste(Treffer t) {
+        Suchgrundleiste leiste = feld("suchgrundleiste");
+        boolean sichtbar = t != null && t.eintrag() != null;
+        assertEquals(sichtbar, leiste.isVisible());
+        assertEquals(sichtbar, leiste.isManaged());
+        if (sichtbar) {
+            assertTrue(leiste.getScene().getWindow().isShowing() && leiste.getHeight() > 0);
+            assertTrue(leiste.getAccessibleText().contains(t.herkunft().text()));
+            assertTrue(leiste.text().contains(t.suchgrund()) && leiste.text().contains(t.ausschnitt()));
+        } else {
+            assertEquals("", leiste.text());
+            assertNull(leiste.getAccessibleText());
+        }
     }
 
     private String angezeigteDatei() {
@@ -146,12 +212,16 @@ class RechercheHauptfensterSqlServerTest {
     }
 
     private void abbild(String name) throws Throwable {
+        abbild(name, ((TextArea) feld("txtOcrText")).getScene());
+    }
+
+    private void abbild(String name, javafx.scene.Scene scene) throws Throwable {
         String ordner = System.getProperty("ordinata.suche.nachweis");
         if (ordner == null) return;
         Path ziel = Path.of(ordner, "hauptfenster_" + name + ".png");
         if (Files.exists(ziel)) return;
         aufFx(() -> {
-            var bild = ((TextArea) feld("txtOcrText")).getScene().snapshot(null);
+            var bild = scene.snapshot(null);
             var puffer = new java.awt.image.BufferedImage((int) bild.getWidth(), (int) bild.getHeight(),
                     java.awt.image.BufferedImage.TYPE_INT_RGB);
             for (int y = 0; y < puffer.getHeight(); y++) {
