@@ -221,7 +221,7 @@ public class InhaltseinheitenWindow {
                 table.getSelectionModel().getSelectedItem(), onAbschnitteGeaendert, onSeiteAuswaehlen));
 
         VBox leftBox = new VBox(8, lblListe, table, Dialogbausteine.aktionsleiste(btnAbschnitte));
-        leftBox.setPadding(new Insets(10));
+        leftBox.setPadding(new Insets(10, 12, 12, 12));
         VBox.setVgrow(table, Priority.ALWAYS);
 
         Label lblBearbeitungMitte = new Label("Details");
@@ -471,7 +471,7 @@ public class InhaltseinheitenWindow {
         Dialogbausteine.aktion(btnSpeichern, Symbole.Linie.SAVE, true);
         Dialogbausteine.aktion(btnLoeschen, Symbole.Linie.TRASH_2, false);
         Dialogbausteine.aktion(btnOCR, Symbole.Linie.FILE_TEXT, false);
-        var buttonBox = Dialogbausteine.aktionsleiste(btnOCR, btnNeu, btnLoeschen, btnSpeichern);
+        var buttonBox = Dialogbausteine.bearbeitungsleiste(btnOCR, btnNeu, btnLoeschen, btnSpeichern);
 
         VBox rightBox = new VBox(
                 6,

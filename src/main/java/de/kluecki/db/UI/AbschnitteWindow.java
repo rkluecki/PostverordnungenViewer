@@ -146,7 +146,7 @@ public final class AbschnitteWindow {
         Dialogbausteine.aktion(nachOben, Symbole.Linie.CHEVRON_UP, false);
         Dialogbausteine.aktion(nachUnten, Symbole.Linie.CHEVRON_DOWN, false);
         VBox links = new VBox(8, liste, tabelle, Dialogbausteine.aktionsleiste(nachOben, nachUnten));
-        links.setPadding(new Insets(10));
+        links.setPadding(new Insets(10, 12, 12, 12));
         VBox.setVgrow(tabelle, Priority.ALWAYS);
 
         SplitPane mitte = new SplitPane(links, baueFormular());
@@ -251,7 +251,7 @@ public final class AbschnitteWindow {
         Dialogbausteine.aktion(loeschen, Symbole.Linie.TRASH_2, false);
         Dialogbausteine.aktion(speichern, Symbole.Linie.SAVE, true);
         return new BorderPane(rollen, navigation.leiste(), null,
-                Dialogbausteine.aktionsleiste(neu, loeschen, speichern), null);
+                Dialogbausteine.bearbeitungsleiste(neu, loeschen, speichern), null);
     }
 
     private static Label feld(String text, javafx.scene.Node ziel) {

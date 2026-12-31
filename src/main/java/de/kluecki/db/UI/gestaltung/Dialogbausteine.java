@@ -45,6 +45,13 @@ public final class Dialogbausteine {
         }
     }
 
+    public static FlowPane bearbeitungsleiste(Node... elemente) {
+        var leiste = aktionsleiste(elemente);
+        leiste.setVgap(8);
+        leiste.setPadding(new javafx.geometry.Insets(8, 12, 12, 12));
+        return leiste;
+    }
+
     public static FlowPane aktionsleiste(Node... elemente) {
         var leiste = new FlowPane(8, 6, elemente);
         leiste.setAlignment(Pos.CENTER_RIGHT);
