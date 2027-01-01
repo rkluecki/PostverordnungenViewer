@@ -30,6 +30,10 @@ final class Explorersteuerung implements AutoCloseable {
 
     /** Lesende Datenquelle; wird im Hintergrund aufgerufen. */
     interface Quellen {
+        default List<Heft> hefte(int bandId) throws Exception {
+            throw new IllegalStateException("Heftliste nicht verfügbar.");
+        }
+
         List<HeftEintrag> hefteintraege(int heftId) throws Exception;
 
         List<InhaltTabellenEintrag> inhalte(int heftEintragId) throws Exception;
@@ -68,7 +72,8 @@ final class Explorersteuerung implements AutoCloseable {
      * ORD-SUCHE.02: Ziel eines Suchtreffers über stabile IDs. Bei Inhaltseinheit und Abschnitt werden die Ebenen
      * nacheinander geladen und gewählt; gesprungen wird erst am Ziel.
      */
-    private record Suchauswahl(int heftId, int heftEintragId, Integer inhaltId, Integer abschnittId, Runnable fehlt) {
+    private record Suchauswahl(int heftId, int heftEintragId, Integer inhaltId, Integer abschnittId,
+                               Runnable fehlt, boolean struktur) {
         boolean tiefer() {
             return inhaltId != null;
         }
@@ -87,6 +92,10 @@ final class Explorersteuerung implements AutoCloseable {
     private final TableView<InhaltTabellenEintrag> abschnitte;
     private final ComboBox<String> typfilter;
     private final Quellen quellen;
+
+    Quellen quellen() {
+        return quellen;
+    }
     private final Dokument dokument;
     private final List<HeftEintrag> eintragsliste = new ArrayList<>();
     private final Ladecache<HeftEintrag> heftCache = new Ladecache<>();
@@ -95,6 +104,7 @@ final class Explorersteuerung implements AutoCloseable {
     private final Leseauftraege eintraegeLader = new Leseauftraege(Platform::runLater, "Hefteinträge");
     private final Leseauftraege inhalteLader = new Leseauftraege(Platform::runLater, "Inhaltseinheiten");
     private final Leseauftraege abschnitteLader = new Leseauftraege(Platform::runLater, "Abschnitte");
+    private final Leseauftraege zielPruefung = new Leseauftraege(Platform::runLater, "Strukturziel");
     private Suchauswahl gesuchterTreffer;
     private Vorgang vorgang = Vorgang.NUTZER;
     /** ORD-NAV-04 (R2): Zeilenwahl über das Kontextmenü „Begrenzen“ springt nicht selbst. */
@@ -216,7 +226,7 @@ final class Explorersteuerung implements AutoCloseable {
     }
 
     private boolean steuert(QuellenAuswahl.Ursprung ursprung) {
-        return !sprungUnterdrueckt && (gesuchterTreffer == null || !gesuchterTreffer.tiefer())
+        return !sprungUnterdrueckt && (gesuchterTreffer == null || (!gesuchterTreffer.tiefer() && !gesuchterTreffer.struktur()))
                 && QuellenAuswahl.steuertDokument(vorgang == Vorgang.NUTZER, synchron.get(), ursprung);
     }
 
@@ -348,6 +358,7 @@ final class Explorersteuerung implements AutoCloseable {
                 heftCache.merke(id, liste);
                 zeigeGeladeneHefteintraege(liste);
             }, fehler -> {
+                if (gesuchterTreffer != null && gesuchterTreffer.struktur()) gesuchterTreffer.fehlt().run();
                 gesuchterTreffer = null;
                 Listenzustand.setze(eintraege, Listenzustand.fehler("Hefteinträge konnten nicht geladen werden.",
                         () -> ladeHefteintraege(heft)));
@@ -367,6 +378,7 @@ final class Explorersteuerung implements AutoCloseable {
 
     /** Inhaltseinheiten des gewählten Hefteintrags nach einer Bearbeitung neu laden. */
     void ladeInhalteNeu(HeftEintrag heftEintrag) {
+        zielPruefung.verwerfe();
         if (heftEintrag == null) return;
         int id = heftEintrag.getHeftEintragID();
         inhaltCache.verwerfe(id);
@@ -390,6 +402,7 @@ final class Explorersteuerung implements AutoCloseable {
 
     /** ORD-040.2: Abschnitte einer Inhaltseinheit nach einer Bearbeitung neu laden; Begrenzung wie bei R9/R10. */
     void ladeAbschnitteNeu(int inhaltseinheitId) {
+        zielPruefung.verwerfe();
         abschnittCache.verwerfe(inhaltseinheitId);
         var bezug = begrenzung.bezug();
         if (bezug != null && bezug.ebene() == QuellenAuswahl.Ebene.ABSCHNITT
@@ -512,6 +525,7 @@ final class Explorersteuerung implements AutoCloseable {
      * @throws Exception Lesefehler; der Zwischenspeicher ist dann verworfen
      */
     void ladeNachSpeicherung(int heftId, int eintragId) throws Exception {
+        zielPruefung.verwerfe();
         heftCache.verwerfe(heftId);
         if (!Objects.equals(auswahl.heft(), heftId)) return;
         eintraegeLader.verwerfe();
@@ -615,6 +629,99 @@ final class Explorersteuerung implements AutoCloseable {
 
     // ---------------------------------------------------------------- Aufrufe des Hauptfensters
 
+    record Strukturziel(int band, int heft, Integer eintrag, Integer inhalt, Integer abschnitt) {
+        Strukturziel kind(int id) {
+            if (eintrag == null) return new Strukturziel(band, heft, id, null, null);
+            if (inhalt == null) return new Strukturziel(band, heft, eintrag, id, null);
+            return new Strukturziel(band, heft, eintrag, inhalt, id);
+        }
+    }
+
+    void zurStrukturseite(Strukturziel ziel, Runnable fehlt) {
+        zielPruefung.verwerfe();
+        if (geschlossen || !Objects.equals(auswahl.band(), ziel.band())) {
+            fehlt.run();
+            return;
+        }
+        // Erst den ganzen ID-Pfad samt Zielseite prüfen. Die bestehende Auswahl
+        // bleibt auch bei fehlenden Zeilen oder Lesefehlern unangetastet.
+        Heft gefunden = hefte.getItems().stream().filter(h -> h.getHeftID() == ziel.heft()).findFirst().orElse(null);
+        if (gefunden == null) {
+            fehlt.run();
+            return;
+        }
+        Integer seite = gefunden.getSeiteVon();
+        if (ziel.eintrag() != null) {
+            var liste = pruefliste(heftCache, ziel.heft(), quellen::hefteintraege, ziel, fehlt);
+            if (liste == null) return;
+            var eintrag = liste.stream().filter(e -> e.getHeftEintragID() == ziel.eintrag()).findFirst().orElse(null);
+            if (eintrag == null) { fehlt.run(); return; }
+            seite = eintrag.getSeiteVon();
+            if (ziel.inhalt() != null) {
+                var zeilen = pruefliste(inhaltCache, ziel.eintrag(), quellen::inhalte, ziel, fehlt);
+                if (zeilen == null) return;
+                var inhalt = zeilen.stream().filter(i -> ziel.inhalt().equals(i.getInhaltseinheitId())).findFirst().orElse(null);
+                if (inhalt == null) { fehlt.run(); return; }
+                seite = inhalt.getSeiteVon();
+                if (ziel.abschnitt() != null) {
+                    var teile = pruefliste(abschnittCache, ziel.inhalt(), quellen::abschnitte, ziel, fehlt);
+                    if (teile == null) return;
+                    seite = teile.stream().filter(a -> ziel.abschnitt().equals(a.getInhaltseinheitId()))
+                            .findFirst().map(InhaltTabellenEintrag::getSeiteVon).orElse(null);
+                }
+            }
+        }
+        if (seite == null || seite < 1 || seite > dokument.seitenzahl()) {
+            fehlt.run();
+            return;
+        }
+        if (ziel.eintrag() != null) {
+            waehlePfad(new Suchauswahl(ziel.heft(), ziel.eintrag(), ziel.inhalt(), ziel.abschnitt(), fehlt, true));
+            return;
+        }
+        gesuchterTreffer = null;
+        for (Heft heft : hefte.getItems()) {
+            if (heft.getHeftID() != ziel.heft()) continue;
+            sprungUnterdrueckt = true;
+            try {
+                hefte.getSelectionModel().select(heft);
+                hefte.scrollTo(heft);
+                eintraege.getSelectionModel().clearSelection();
+                auswahl.bestaetige(QuellenAuswahl.Ebene.HEFT);
+            } finally {
+                sprungUnterdrueckt = false;
+            }
+            zeigeStrukturziel(heft.getSeiteVon(), fehlt);
+            return;
+        }
+        fehlt.run();
+    }
+
+    private interface Pruefleser<T> { List<T> lade(int id) throws Exception; }
+
+    private <T> List<T> pruefliste(Ladecache<T> cache, int id, Pruefleser<T> leser,
+                                    Strukturziel ziel, Runnable fehlt) {
+        var liste = cache.vorhanden(id);
+        if (liste == null) {
+            zielPruefung.lade(pruefe -> List.copyOf(leser.lade(id)), gelesen -> {
+                cache.merke(id, gelesen);
+                zurStrukturseite(ziel, fehlt);
+            }, fehler -> fehlt.run());
+        }
+        return liste;
+    }
+
+    private void zeigeStrukturziel(Integer seite, Runnable fehlt) {
+        if (seite == null || seite < 1 || seite > dokument.seitenzahl()) {
+            fehlt.run();
+            return;
+        }
+        springeZuSeite(seite);
+        auswahl.sperreSeitenabgleich();
+        dokument.auswahlGeaendert();
+        dokument.aktiviereAnsicht();
+    }
+
     /** „Im Hauptfenster öffnen“: ausdrücklicher Sprung zur gewählten tiefsten Ebene. */
     void zumDokument() {
         var abschnitt = abschnitte.getSelectionModel().getSelectedItem();
@@ -654,7 +761,13 @@ final class Explorersteuerung implements AutoCloseable {
      *              nächsthöhere gefundene Ebene gewählt
      */
     void waehleSuchtreffer(int heftId, int heftEintragId, Integer inhaltId, Integer abschnittId, Runnable fehlt) {
-        gesuchterTreffer = new Suchauswahl(heftId, heftEintragId, inhaltId, abschnittId, fehlt);
+        waehlePfad(new Suchauswahl(heftId, heftEintragId, inhaltId, abschnittId, fehlt, false));
+    }
+
+    private void waehlePfad(Suchauswahl ziel) {
+        zielPruefung.verwerfe();
+        gesuchterTreffer = ziel;
+        int heftId = ziel.heftId();
         for (Heft heft : hefte.getItems()) {
             if (heft.getHeftID() == heftId) {
                 hefte.getSelectionModel().select(heft);
@@ -664,9 +777,13 @@ final class Explorersteuerung implements AutoCloseable {
         }
         if (!Objects.equals(auswahl.heft(), heftId)) {
             gesuchterTreffer = null;
-            fehlt.run();
+            ziel.fehlt().run();
         } else if (gesuchterTreffer != null && !eintraegeLader.laedt()) {
-            waehleGesuchtenHeftEintrag();
+            if (ziel.struktur() && eintragsliste.isEmpty()) {
+                // Nach einem früheren Lesefehler ist dasselbe Heft noch ausgewählt.
+                // Dadurch fehlt der Auswahlwechsel, der sonst die geprüfte Liste übernimmt.
+                zeigeGeladeneHefteintraege(heftCache.vorhanden(heftId));
+            } else waehleGesuchtenHeftEintrag();
         }
     }
 
@@ -690,10 +807,18 @@ final class Explorersteuerung implements AutoCloseable {
             if (aktuell != null && aktuell.getHeftEintragID() == treffer.heftEintragId()) {
                 auswahl.bestaetige(QuellenAuswahl.Ebene.HEFTEINTRAG);
                 if (treffer.tiefer()) {
-                    if (!inhalteLader.laedt()) waehleGesuchtenInhalt();
+                    if (!inhalteLader.laedt()) {
+                        if (treffer.struktur() && inhalte.getItems().isEmpty()) {
+                            zeigeGeladeneInhalte(inhaltCache.vorhanden(treffer.heftEintragId()), null);
+                        } else waehleGesuchtenInhalt();
+                    }
                     return;
                 }
                 inhalte.getSelectionModel().clearSelection();   // ORD-SUCHE.02a: Ziel ist der Hefteintrag selbst
+                if (treffer.struktur()) {
+                    beendeTreffersuche(aktuell.getSeiteVon(), false);
+                    return;
+                }
                 springeZuSeite(aktuell.getSeiteVon());
                 auswahl.sperreSeitenabgleich();
                 dokument.auswahlGeaendert();
@@ -702,6 +827,7 @@ final class Explorersteuerung implements AutoCloseable {
                     if (eintrag.getHeftEintragID() == treffer.heftEintragId()) {
                         eintraege.getSelectionModel().select(eintrag);
                         eintraege.scrollTo(eintrag);
+                        if (treffer.struktur() && !treffer.tiefer()) beendeTreffersuche(eintrag.getSeiteVon(), false);
                         break;
                     }
                 }
@@ -728,7 +854,9 @@ final class Explorersteuerung implements AutoCloseable {
             abschnitte.getSelectionModel().clearSelection();
             beendeTreffersuche(zeile.getSeiteVon(), false);
         } else if (bereitsGewaehlt && !abschnitteLader.laedt()) {
-            waehleGesuchtenAbschnitt();
+            if (treffer.struktur() && abschnitte.getItems().isEmpty()) {
+                zeigeGeladeneAbschnitte(abschnittCache.vorhanden(treffer.inhaltId()), null);
+            } else waehleGesuchtenAbschnitt();
         }
     }
 
@@ -755,6 +883,10 @@ final class Explorersteuerung implements AutoCloseable {
     private void beendeTreffersuche(Integer seite, boolean fehlt) {
         Suchauswahl treffer = gesuchterTreffer;
         gesuchterTreffer = null;
+        if (treffer.struktur()) {
+            zeigeStrukturziel(fehlt ? null : seite, treffer.fehlt());
+            return;
+        }
         if (seite != null) springeZuSeite(seite);
         auswahl.sperreSeitenabgleich();
         dokument.auswahlGeaendert();
@@ -813,6 +945,7 @@ final class Explorersteuerung implements AutoCloseable {
      * R9/R10: Eine Begrenzung auf ein Heft folgt seinem gespeicherten Bereich oder entfällt mit dem Heft.
      */
     void ladeHefteNeu(List<Heft> liste, boolean auswahlBehalten) {
+        zielPruefung.verwerfe();
         Integer gewaehlt = auswahl.heft();
         Heft bleibt = !auswahlBehalten || gewaehlt == null ? null
                 : liste.stream().filter(h -> h.getHeftID() == gewaehlt).findFirst().orElse(null);
@@ -829,6 +962,20 @@ final class Explorersteuerung implements AutoCloseable {
                     heft == null ? null : QuellenAuswahl.Bereich.aus(heft.getSeiteVon(), heft.getSeiteBis()));
         }
         dokument.auswahlGeaendert();
+    }
+
+    /**
+     * ORD-VIS-01g.1 (N1): Eine Änderung des Seitenmappings kann die Bereiche aller Ebenen des Bandes verschieben.
+     * Alle Zwischenspeicher verfallen, das Heft wird ohne Seitensprung abgewählt. Eine Begrenzung auf ein Heft
+     * folgt dem neuen Bereich (R9); auf tieferen Ebenen entfällt sie, weil ihr Bereich nicht mehr gesichert ist.
+     */
+    void seitenbereicheGeaendert(List<Heft> liste) {
+        heftCache.leere();
+        inhaltCache.leere();
+        abschnittCache.leere();
+        var bezug = begrenzung.bezug();
+        if (bezug != null && bezug.ebene() != QuellenAuswahl.Ebene.HEFT) hebeBegrenzungAuf();
+        ladeHefteNeu(liste, false);
     }
 
     // ---------------------------------------------------------------- Navigationsbegrenzung (ORD-NAV-04)
@@ -1027,6 +1174,7 @@ final class Explorersteuerung implements AutoCloseable {
 
     /** Bandwechsel: Listen, Zwischenspeicher und laufende Leseaufträge verwerfen. */
     void leere() {
+        zielPruefung.verwerfe();
         begrenzung.hebeAuf(Navigationsbegrenzung.Grund.BANDWECHSEL);   // R13
         heftCache.leere();
         inhaltCache.leere();
@@ -1075,11 +1223,12 @@ final class Explorersteuerung implements AutoCloseable {
 
     /** Läuft noch ein Leseauftrag für Hefteinträge, Inhaltseinheiten oder Abschnitte? */
     boolean laedt() {
-        return eintraegeLader.laedt() || inhalteLader.laedt() || abschnitteLader.laedt();
+        return zielPruefung.laedt() || eintraegeLader.laedt() || inhalteLader.laedt() || abschnitteLader.laedt();
     }
 
     @Override
     public void close() {
+        zielPruefung.close();
         if (geschlossen) return;
         geschlossen = true;
         synchron.removeListener(synchronListener);

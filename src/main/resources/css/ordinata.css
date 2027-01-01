@@ -1219,3 +1219,37 @@
     -fx-text-fill: -ord-dunkelgruen;
     -fx-padding: 0 4 0 4;
 }
+
+/* ORD-VIS-01b */
+.label.struktur-kopf {
+    -fx-background-color: -ord-dunkelgruen;
+    -fx-text-fill: -ord-elfenbein;
+    -fx-font-size: 18px;
+    -fx-font-weight: bold;
+    -fx-graphic-text-gap: 12;
+    -fx-padding: 14 26;
+}
+.struktur-flaeche > .viewport { -fx-background-color: -ord-creme; }
+.struktur-karte {
+    -fx-background-color: -ord-rahmen, -ord-elfenbein;
+    -fx-background-insets: 0, 1;
+    -fx-background-radius: 12, 11;
+    -fx-padding: 0 0 13 0;
+    -fx-effect: dropshadow(gaussian, derive(-ord-creme-dunkel,-6%), 7, 0, 1, 3);
+}
+.struktur-karte > .struktur-leiste {
+    -fx-background-color: -ord-auswahl-inaktiv;
+    -fx-background-radius: 11 11 0 0;
+    -fx-padding: 8 12;
+    -fx-min-height: 50;
+}
+.struktur-karte .button {
+    -fx-padding: 5;
+    -fx-background-radius: 14;
+    -fx-min-width: 28;
+    -fx-min-height: 28;
+}
+.struktur-karte .struktur-art { -fx-font-weight: bold; -fx-text-fill: -ord-dunkelgruen; }
+.struktur-karte .struktur-titel { -fx-padding: 3 14; -fx-font-size: 15px; }
+.struktur-karte .struktur-meta { -fx-padding: 0 14; -fx-text-fill: -ord-text-gedaempft; }
+.struktur-linien { -fx-stroke: -ord-archivgruen; -fx-stroke-width: 2; -fx-fill: transparent; }

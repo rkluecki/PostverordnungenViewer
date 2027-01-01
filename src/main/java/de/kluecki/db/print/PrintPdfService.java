@@ -142,8 +142,27 @@ public class PrintPdfService {
             new java.util.concurrent.atomic.AtomicBoolean(false);
 
     /** Fortschrittsrueckmeldung je fertiggestellter Position (1-basiert). */
-    interface Fortschritt {
+    public interface Fortschritt {
         void melde(int erledigt, int gesamt);
+    }
+
+    /** Füllt das Dokument im Exportthread und meldet die Anzahl fehlender Seitenbilder. */
+    @FunctionalInterface
+    public interface PdfInhalt {
+        int zeichne(PDDocument dokument, Fortschritt fortschritt,
+                    java.util.function.BooleanSupplier abgebrochen) throws IOException;
+    }
+
+    public void exportiereStruktur(String name, PdfInhalt inhalt, java.util.function.BooleanSupplier aktuell) {
+        if (exportBereitsAktiv()) return;
+        var dialog = new FileChooser();
+        dialog.setTitle("Quellenstruktur als PDF speichern");
+        dialog.getExtensionFilters().add(new FileChooser.ExtensionFilter("PDF-Dateien", "*.pdf"));
+        dialog.setInitialFileName(createSafeFileName(name) + ".pdf");
+        setzeExportStartordner(dialog);
+        File ziel = dialog.showSaveDialog(owner);
+        if (ziel == null || !istErlaubtesExportziel(ziel)) return;
+        starteExport(ziel, inhalt, true, aktuell);
     }
 
     /** Ergebnis eines vollstaendig geschriebenen PDFs. */
@@ -167,6 +186,13 @@ public class PrintPdfService {
      */
     void starteExport(File ziel, int anzahl, PdfExportQualitaet qualitaet,
                                      java.util.function.IntFunction<Image> seitenbild) {
+        starteExport(ziel, bilder(anzahl, qualitaet, i -> {
+            Image bild = seitenbild.apply(i);
+            return bild == null ? null : SwingFXUtils.fromFXImage(bild, null);
+        }), false, () -> true);
+    }
+
+    private void starteExport(File ziel, PdfInhalt inhalt, boolean struktur, java.util.function.BooleanSupplier aktuell) {
         if (!EXPORT_LAEUFT.compareAndSet(false, true)) {
             exportBereitsAktiv();
             return;
@@ -176,19 +202,16 @@ public class PrintPdfService {
             @Override
             protected ExportErgebnis call() throws Exception {
                 updateMessage("Seiten werden vorbereitet …");
-                return schreibePdfAtomar(ziel.toPath(), anzahl, qualitaet,
-                        i -> {
-                            Image bild = seitenbild.apply(i);
-                            return bild == null ? null : SwingFXUtils.fromFXImage(bild, null);
-                        },
+                return schreibePdfAtomar(ziel.toPath(), inhalt,
                         (erledigt, gesamt) -> {
                             updateProgress(erledigt, gesamt);
-                            updateMessage("Seite " + erledigt + " von " + gesamt);
+                            updateMessage(struktur ? "Quellenstruktur wird erstellt … " + Math.round(100.0 * erledigt / gesamt) + " %"
+                                    : "Seite " + erledigt + " von " + gesamt);
                         },
                         () -> {
                             updateMessage("PDF wird gespeichert …");
                             updateProgress(-1, -1);
-                        }, abbruch, abbruch::istAngefordert);
+                        }, abbruch, () -> abbruch.istAngefordert() || !aktuell.getAsBoolean());
             }
         };
 
@@ -295,12 +318,30 @@ public class PrintPdfService {
                                             java.util.function.IntFunction<BufferedImage> seitenbild,
                                             Fortschritt fortschritt,
                                             java.util.function.BooleanSupplier abgebrochen) throws IOException {
-        return schreibePdfAtomar(ziel, anzahl, qualitaet, seitenbild, fortschritt,
+        return schreibePdfAtomar(ziel, bilder(anzahl, qualitaet, seitenbild), fortschritt,
                 () -> {}, new ExportAbbruch(), abgebrochen);
     }
 
-    private static ExportErgebnis schreibePdfAtomar(java.nio.file.Path ziel, int anzahl, PdfExportQualitaet qualitaet,
-                                                    java.util.function.IntFunction<BufferedImage> seitenbild,
+    private static PdfInhalt bilder(int anzahl, PdfExportQualitaet qualitaet,
+                                    java.util.function.IntFunction<BufferedImage> seitenbild) {
+        return (document, fortschritt, abgebrochen) -> {
+            int fehlend = 0;
+            for (int i = 0; i < anzahl; i++) {
+                pruefeAbbruch(abgebrochen);
+                BufferedImage bild = seitenbild.apply(i);
+                pruefeAbbruch(abgebrochen);
+                if (bild == null) fehlend++;
+                else fuegeSeiteHinzu(document, bild, qualitaet);
+                fortschritt.melde(i + 1, anzahl);
+            }
+            if (document.getNumberOfPages() == 0) {
+                throw new IOException("Keine Seitenbilder gefunden - es wurde kein PDF erstellt.");
+            }
+            return fehlend;
+        };
+    }
+
+    private static ExportErgebnis schreibePdfAtomar(java.nio.file.Path ziel, PdfInhalt inhalt,
                                                     Fortschritt fortschritt, Runnable speicherungBeginnt,
                                                     ExportAbbruch abbruch,
                                                     java.util.function.BooleanSupplier abgebrochen) throws IOException {
@@ -310,25 +351,14 @@ public class PrintPdfService {
                 ziel.getFileName() + ".", ".teil");
         boolean fertig = false;
         try {
-            int fehlend = 0;
+            int fehlend;
             int seiten;
             var cache = MemoryUsageSetting.setupMixed(PDF_CACHE_BYTES).setTempDir(temp.getParent().toFile());
             try (PDDocument document = new PDDocument(cache.streamCache)) {
-                for (int i = 0; i < anzahl; i++) {
-                    pruefeAbbruch(abgebrochen);
-                    BufferedImage bild = seitenbild.apply(i);
-                    pruefeAbbruch(abgebrochen);
-                    if (bild == null) {
-                        fehlend++;
-                    } else {
-                        fuegeSeiteHinzu(document, bild, qualitaet);
-                    }
-                    fortschritt.melde(i + 1, anzahl);
-                }
+                pruefeAbbruch(abgebrochen);
+                fehlend = inhalt.zeichne(document, fortschritt, abgebrochen);
                 seiten = document.getNumberOfPages();
-                if (seiten == 0) {
-                    throw new IOException("Keine Seitenbilder gefunden - es wurde kein PDF erstellt.");
-                }
+                if (seiten == 0) throw new IOException("Keine PDF-Seiten erstellt.");
                 pruefeAbbruch(abgebrochen);
                 speicherungBeginnt.run();
                 document.save(temp.toFile());

@@ -121,6 +121,7 @@ public class PostverordnungenApp extends Application {
     private final javafx.beans.property.BooleanProperty explorerSynchron = new javafx.beans.property.SimpleBooleanProperty(true);
     /** ORD-R04b.6: Auswahlverdrahtung des Quellenexplorers (Typfilter, Rückwärtssynchronisierung, Laden). */
     private Explorersteuerung explorerSteuerung;
+    private final Quellenstruktur quellenstruktur = new Quellenstruktur();
     private Dokumentansichten dokumentansichten;
 
     private TableView<Heft> heftListView;
@@ -389,7 +390,7 @@ public class PostverordnungenApp extends Application {
 
         BorderPane documentPane = createDocumentPane(imageToolbar, createImageNavigationBar());
 
-        Quellenexplorer explorer = createNavigationPane(() -> explorerFenster.wechsle(ExplorerFenster.Modus.AUSGEBLENDET));
+        Quellenexplorer explorer = createNavigationPane(stage, () -> explorerFenster.wechsle(ExplorerFenster.Modus.AUSGEBLENDET));
         explorerFenster = new ExplorerFenster(stage, documentPane, explorer);
         recherche = new Recherchearbeitsplatz(stage, rechercheKontext(), Recherchearbeitsplatz.Suchdienst.produktiv());
         ocrArbeitsplatz = new OcrArbeitsplatz(stage,
@@ -405,6 +406,11 @@ public class PostverordnungenApp extends Application {
                 }, null);
         explorerSteuerung = new Explorersteuerung(quellenAuswahl, explorerSynchron, heftListView, tblHeftEintraege,
                 lstInhalteDetail, tblAbschnitte, cmbTypFilter, new Explorersteuerung.Quellen() {
+                    @Override
+                    public List<Heft> hefte(int bandId) throws Exception {
+                        return heftRepository.ladeHefte(bandId);
+                    }
+
                     @Override
                     public List<HeftEintrag> hefteintraege(int heftId) {
                         return heftEintragRepository.findByHeft(heftId);
@@ -2085,7 +2091,7 @@ public class PostverordnungenApp extends Application {
         return false;
     }
 
-    private Quellenexplorer createNavigationPane(Runnable schliessen) {
+    private Quellenexplorer createNavigationPane(Stage haupt, Runnable schliessen) {
         cmbTypFilter = new ComboBox<>();
 
         cmbTypFilter.getItems().add("Alle");
@@ -2106,11 +2112,13 @@ public class PostverordnungenApp extends Application {
             }
 
             InhaltseinheitenWindow.open(heftEintrag, () -> {
+                quellenstruktur.geaendert();
                 suchgrundleiste.leere();
                 explorerSteuerung.ladeInhalteNeu(heftEintrag);
                 updateOutputButtons();
             }, this::ladeAbschnitteNachBearbeitung,
-                    seite -> springe(seite - 1, Navigationsbegrenzung.Sprungart.SPRUNG_VON_AUSSEN));   // W6: K6, R6
+                    seite -> springe(seite - 1, Navigationsbegrenzung.Sprungart.SPRUNG_VON_AUSSEN),
+                    quellenstruktur::geaendert);
         });
 
         btnAbschnitte = new Button("Bearbeiten");
@@ -2122,7 +2130,8 @@ public class PostverordnungenApp extends Application {
             if (heftEintrag == null || inhalt == null) return;
             AbschnitteWindow.open(btnAbschnitte.getScene().getWindow(), heftEintrag, inhalt,
                     this::ladeAbschnitteNachBearbeitung,
-                    seite -> springe(seite - 1, Navigationsbegrenzung.Sprungart.SPRUNG_VON_AUSSEN));
+                    seite -> springe(seite - 1, Navigationsbegrenzung.Sprungart.SPRUNG_VON_AUSSEN),
+                    quellenstruktur::geaendert);
         });
 
         heftListView.setFixedCellSize(28);
@@ -2132,8 +2141,24 @@ public class PostverordnungenApp extends Application {
         Symbole.beschrifte(zumDokument, Linie.BOOK_OPEN, zumDokument.getText());
         zumDokument.setMinWidth(Region.USE_PREF_SIZE);
         zumDokument.setOnAction(e -> explorerSteuerung.zumDokument());
+        Button struktur = new Button("Quellenstruktur");
+        Symbole.beschrifte(struktur, Linie.BOOK_OPEN_TEXT, struktur.getText());
+        struktur.disableProperty().bind(javafx.beans.binding.Bindings.isEmpty(heftListView.getItems())
+                .and(quellenstruktur.geschlossen()));
+        struktur.setOnAction(e -> {
+            var band = aktuellerBandNavigationEintrag;
+            String quelle = aktuellesGebiet;
+            if (band != null && band.getTitel() != null && !band.getTitel().isBlank()
+                    && !band.getTitel().equals(bandtitel(band))) {
+                quelle = quelle == null || quelle.isBlank() ? band.getTitel() : quelle + " · " + band.getTitel();
+            }
+            quellenstruktur.oeffnen(haupt, quelle, band == null ? aktuellesBand : bandtitel(band),
+                    band == null ? null : band.getQuelleId(),
+                    List.copyOf(heftListView.getItems()), () -> heftListView.getSelectionModel().getSelectedItem(),
+                    explorerSteuerung.quellen(), explorerSteuerung::zurStrukturseite);
+        });
         return new Quellenexplorer(heftListView, tblHeftEintraege, lstInhalteDetail, tblAbschnitte,
-                cmbTypFilter, btnInhaltseinheiten, btnAbschnitte, schliessen, synchronisieren, zumDokument);
+                cmbTypFilter, btnInhaltseinheiten, btnAbschnitte, schliessen, struktur, synchronisieren, zumDokument);
     }
 
 
@@ -2234,6 +2259,7 @@ public class PostverordnungenApp extends Application {
 
 
     private void ladeAbschnitteNachBearbeitung(int inhaltseinheitId) {
+        quellenstruktur.geaendert();
         suchgrundleiste.leere();
         explorerSteuerung.ladeAbschnitteNeu(inhaltseinheitId);
     }
@@ -2533,6 +2559,7 @@ public class PostverordnungenApp extends Application {
 
         try {
             heftRepository.delete(heft.getHeftID());
+            quellenstruktur.geaendert();
 
             int bandId = ermittleBandId(aktuellesGebiet, aktuellesBand);
             // ORD-NAV-04 Schritt 5 (U4, R10): Neuladen über die Explorersteuerung
@@ -2544,6 +2571,7 @@ public class PostverordnungenApp extends Application {
 
         } catch (Exception e) {
             SchreibfehlerAnzeige.zeige(null, "Heft löschen", e);
+            if (SpeicherAusgang.von(e) != SpeicherAusgang.NICHT_GESPEICHERT) quellenstruktur.geaendert();
         }
     }
 
@@ -4516,6 +4544,33 @@ public class PostverordnungenApp extends Application {
 
     //  ****************************************************************************************
 
+    /** ORD-VIS-01g.1 (N1): schreibt das Seitenmapping und erneuert danach Explorer und Quellenstruktur. */
+    private <T> T schreibeMapping(int bandId, de.kluecki.db.repository.Seitenbereichsplan plan,
+                                  java.util.function.Supplier<T> schreiben) {
+        return mitAktualisierung(!plan.aenderungen().isEmpty(), schreiben, () -> {
+            quellenstruktur.geaendert();
+            if (!java.util.Objects.equals(quellenAuswahl.band(), bandId)) return;
+            try {
+                explorerSteuerung.seitenbereicheGeaendert(heftRepository.ladeHefte(bandId));
+            } catch (Exception fehler) {
+                Lesefehler.melde("Hefte nach Änderung des Seitenmappings", fehler);
+            }
+        });
+    }
+
+    /** Aktualisiert nur bei betroffenen Seitenbereichen, auch bei ungeklärtem Speicherausgang. */
+    static <T> T mitAktualisierung(boolean betroffen, java.util.function.Supplier<T> schreiben, Runnable aktualisieren) {
+        boolean veraltet = betroffen;
+        try {
+            return schreiben.get();
+        } catch (RuntimeException fehler) {
+            veraltet = betroffen && SpeicherAusgang.von(fehler) != SpeicherAusgang.NICHT_GESPEICHERT;
+            throw fehler;
+        } finally {
+            if (veraltet) aktualisieren.run();
+        }
+    }
+
     private void oeffneSeitenmappingDialog() {
         if (!schreibenErlaubt(Schreibeinstieg.SEITENMAPPING_BEARBEITEN)) {
             return;
@@ -4585,7 +4640,7 @@ public class PostverordnungenApp extends Application {
                         if (!dateinamen.equals(aktuelleDateinamen.get())) {
                             throw new IllegalStateException("Die Bildordnerliste hat sich geändert. Bitte neu öffnen.");
                         }
-                        int ergaenzt = seitenMappingRepository.synchronisiereMappingMitDateiliste(bandId, dateinamen, plan.hash());
+                        int ergaenzt = schreibeMapping(bandId, plan, () -> seitenMappingRepository.synchronisiereMappingMitDateiliste(bandId, dateinamen, plan.hash()));
                         zeigeStatusKurz(ergaenzt + " Seitenmapping-Einträge ergänzt.");
                     }
                 }
@@ -4841,8 +4896,10 @@ public class PostverordnungenApp extends Application {
                 if (!dateinamenAktuell.equals(aktuelleDateinamen.get())) {
                     throw new IllegalStateException("Die Bildordnerliste hat sich geändert. Bitte neu öffnen.");
                 }
-                SeitenMappingRepository.Bereinigung erg = seitenMappingRepository.bereinigeMapping(
-                        bandId, verwaisteDateinamen, dateinamenAktuell, false, plan.hash());
+                var ordnerstand = dateinamenAktuell;
+                SeitenMappingRepository.Bereinigung erg = schreibeMapping(bandId, plan,
+                        () -> seitenMappingRepository.bereinigeMapping(
+                                bandId, verwaisteDateinamen, ordnerstand, false, plan.hash()));
                 zeigeInfo.accept(erg.geloescht() + " Einträge gelöscht");
             } catch (RuntimeException ex) {
                 SchreibfehlerAnzeige.zeige(null, "Verwaiste löschen", ex);
@@ -4881,7 +4938,9 @@ public class PostverordnungenApp extends Application {
                 if (!dateinamenAktuell.equals(aktuelleDateinamen.get())) {
                     throw new IllegalStateException("Die Bildordnerliste hat sich geändert. Bitte neu öffnen.");
                 }
-                anzahl = seitenMappingRepository.synchronisiereBildIndexNachDateinamen(bandId, dateinamenAktuell, plan.hash());
+                var ordnerstand = dateinamenAktuell;
+                anzahl = schreibeMapping(bandId, plan, () -> seitenMappingRepository.synchronisiereBildIndexNachDateinamen(
+                        bandId, ordnerstand, plan.hash()));
             } catch (RuntimeException ex) {
                 SchreibfehlerAnzeige.zeige(null, "BildIndex neu aufbauen", ex);
                 return;
@@ -4935,8 +4994,10 @@ public class PostverordnungenApp extends Application {
                 if (!dateinamenAktuell.equals(aktuelleDateinamen.get())) {
                     throw new IllegalStateException("Die Bildordnerliste hat sich geändert. Bitte neu öffnen.");
                 }
-                SeitenMappingRepository.Bereinigung erg = seitenMappingRepository.bereinigeMapping(
-                        bandId, verwaisteDateinamen, dateinamenAktuell, true, plan.hash());
+                var ordnerstand = dateinamenAktuell;
+                SeitenMappingRepository.Bereinigung erg = schreibeMapping(bandId, plan,
+                        () -> seitenMappingRepository.bereinigeMapping(
+                                bandId, verwaisteDateinamen, ordnerstand, true, plan.hash()));
                 geloescht = erg.geloescht();
                 neuIndex = erg.neuIndiziert();
             } catch (RuntimeException ex) {
@@ -5183,7 +5244,9 @@ public class PostverordnungenApp extends Application {
 
             try {
                 heftEintragRepository.insert(eintrag);
+                quellenstruktur.geaendert();
             } catch (Exception speicherFehler) {
+                if (SpeicherAusgang.von(speicherFehler) != SpeicherAusgang.NICHT_GESPEICHERT) quellenstruktur.geaendert();
                 SchreibfehlerAnzeige.zeige(null, "HeftEintrag anlegen", speicherFehler);
                 SpeicherAusgang ausgang = SpeicherAusgang.von(speicherFehler);
                 if (ausgang == SpeicherAusgang.NICHT_GESPEICHERT) {
@@ -5424,6 +5487,7 @@ public class PostverordnungenApp extends Application {
             eintrag.setSeiteVon(altVon);
             eintrag.setSeiteBis(altBis);
         }, () -> heftEintragRepository.update(eintrag));
+        if (erg.ausgang() != SpeicherAusgang.NICHT_GESPEICHERT) quellenstruktur.geaendert();
 
         if (erg.fehler() != null) {
             SchreibfehlerAnzeige.zeige(null, "Hefteintrag ändern", erg.fehler());
@@ -5768,12 +5832,14 @@ public class PostverordnungenApp extends Application {
         try {
             heftRepository.insert(heft, bestaetigung);   // D1 erneut im Schreibvorgang unter Sperre
         } catch (Exception e) {
+            if (SpeicherAusgang.von(e) != SpeicherAusgang.NICHT_GESPEICHERT) quellenstruktur.geaendert();
             // ORD-SEC-02b (ORD-005): keine stille Fehlerunterdrueckung; bei UNKLAR keine Anzeige als gespeichert
             SchreibfehlerAnzeige.zeige(null, "Heft anlegen", e);
             return SpeicherAusgang.von(e);
         }
 
         try {
+            quellenstruktur.geaendert();
             int naechsteSeite = heft.getSeiteBis() + 1;
 
             int bandIdReload = ermittleBandId(aktuellesGebiet, aktuellesBand);
@@ -5842,6 +5908,7 @@ public class PostverordnungenApp extends Application {
             heft.setSeiteVon(altVon);
             heft.setSeiteBis(altBis);
         }, () -> heftRepository.update(heft, bestaetigung));
+        if (erg.ausgang() != SpeicherAusgang.NICHT_GESPEICHERT) quellenstruktur.geaendert();
 
         if (erg.fehler() != null) {
             SchreibfehlerAnzeige.zeige(null, "Heft ändern", erg.fehler());

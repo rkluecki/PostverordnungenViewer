@@ -8,7 +8,10 @@ import java.util.Optional;
  * Themen-IDs (ID-Protokoll ORD-R10.4.5a.3). Die einzige Stelle, an der IDs stehen; keine Titelvergleiche.
  */
 public enum Hilfeziel {
-    H01(10, Gruppe.GRUNDLAGEN), H02(11, Gruppe.GRUNDLAGEN), H03(12, Gruppe.GRUNDLAGEN), H04(13, Gruppe.GRUNDLAGEN),
+    H01(10, Gruppe.GRUNDLAGEN), H02(11, Gruppe.GRUNDLAGEN), H03(12, Gruppe.GRUNDLAGEN),
+    /** ORD-189: mit dem Programm ausgeliefertes Thema ohne Datensatz in den Hilfetabellen. */
+    H03_1(de.kluecki.db.repository.Programmhilfe.QUELLENSTRUKTUR, Gruppe.GRUNDLAGEN),
+    H04(13, Gruppe.GRUNDLAGEN),
     H05(14, Gruppe.OCR), H06(15, Gruppe.OCR), H07(9, Gruppe.OCR), H08_1(16, Gruppe.OCR), H08_2(17, Gruppe.OCR),
     H08_3(18, Gruppe.OCR), H09(19, Gruppe.OCR), H10(20, Gruppe.OCR),
     H11_1(1, Gruppe.ERFASSUNG), H11_2(3, Gruppe.ERFASSUNG), H11_3(5, Gruppe.ERFASSUNG), H11_4(21, Gruppe.ERFASSUNG),

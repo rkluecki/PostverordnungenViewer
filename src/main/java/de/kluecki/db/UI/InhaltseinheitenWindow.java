@@ -31,6 +31,7 @@ import de.kluecki.db.model.Inhaltstyp;
 
 /** Erfassung der Inhaltseinheiten. ORD-040.2: jedes Fenster hat eigene Felder, kein gemeinsamer statischer Zustand. */
 public class InhaltseinheitenWindow {
+    private Runnable beiUnklar = () -> {};
 
     private final TextField txtNr = new TextField();
     private final TextField txtTitel = new TextField();
@@ -41,7 +42,14 @@ public class InhaltseinheitenWindow {
 
     public static void open(HeftEintrag heftEintrag, Runnable onChanged, IntConsumer onAbschnitteGeaendert,
                             IntConsumer onSeiteAuswaehlen) {
-        Stage stage = new InhaltseinheitenWindow().baue(heftEintrag, new InhaltstypRepository().findAllInhaltstypen(),
+        open(heftEintrag, onChanged, onAbschnitteGeaendert, onSeiteAuswaehlen, () -> {});
+    }
+
+    public static void open(HeftEintrag heftEintrag, Runnable onChanged, IntConsumer onAbschnitteGeaendert,
+                            IntConsumer onSeiteAuswaehlen, Runnable beiUnklar) {
+        var fenster = new InhaltseinheitenWindow();
+        fenster.beiUnklar = beiUnklar;
+        Stage stage = fenster.baue(heftEintrag, new InhaltstypRepository().findAllInhaltstypen(),
                 () -> new InhaltseinheitRepository().findByHeftEintragId(heftEintrag.getHeftEintragID()),
                 onChanged, onAbschnitteGeaendert, onSeiteAuswaehlen);
         if (stage != null) stage.showAndWait();
@@ -218,7 +226,7 @@ public class InhaltseinheitenWindow {
                 () -> !hatIdentitaet(table.getSelectionModel().getSelectedItem()),
                 table.getSelectionModel().selectedItemProperty()));
         btnAbschnitte.setOnAction(e -> AbschnitteWindow.open(stage, heftEintrag,
-                table.getSelectionModel().getSelectedItem(), onAbschnitteGeaendert, onSeiteAuswaehlen));
+                table.getSelectionModel().getSelectedItem(), onAbschnitteGeaendert, onSeiteAuswaehlen, beiUnklar));
 
         VBox leftBox = new VBox(8, lblListe, table, Dialogbausteine.aktionsleiste(btnAbschnitte));
         leftBox.setPadding(new Insets(10, 12, 12, 12));
@@ -359,6 +367,7 @@ public class InhaltseinheitenWindow {
                 SchreibfehlerAnzeige.zeige(table.getScene() != null ? table.getScene().getWindow() : null,
                         "Inhaltseintrag speichern", schreibfehler);
                 if (!SchreibfehlerAnzeige.istGespeichert(schreibfehler)) {
+                    if (SpeicherAusgang.von(schreibfehler) == SpeicherAusgang.UNKLAR) beiUnklar.run();
                     return;
                 }
             }
@@ -445,6 +454,7 @@ public class InhaltseinheitenWindow {
                     SchreibfehlerAnzeige.zeige(table.getScene() != null ? table.getScene().getWindow() : null,
                             "Inhaltseintrag löschen", schreibfehler);
                     if (!SchreibfehlerAnzeige.istGespeichert(schreibfehler)) {
+                        if (SpeicherAusgang.von(schreibfehler) == SpeicherAusgang.UNKLAR) beiUnklar.run();
                         return;
                     }
                 }

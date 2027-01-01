@@ -102,6 +102,7 @@ public final class AbschnitteWindow {
     /** Programmgesteuerte Auswahl: kein Schutzdialog, kein Seitensprung. */
     private boolean intern;
     private boolean geladen;
+    private Runnable beiUnklar = () -> {};
 
     /**
      * @param geaendert erhält nach jeder gespeicherten Änderung die ID der Inhaltseinheit
@@ -109,8 +110,14 @@ public final class AbschnitteWindow {
      */
     public static void open(Window besitzer, HeftEintrag heftEintrag, InhaltTabellenEintrag eltern,
                             IntConsumer geaendert, IntConsumer seiteAuswaehlen) {
-        new AbschnitteWindow(besitzer, heftEintrag, eltern, produktiv(), geaendert, seiteAuswaehlen)
-                .stage.showAndWait();
+        open(besitzer, heftEintrag, eltern, geaendert, seiteAuswaehlen, () -> {});
+    }
+
+    public static void open(Window besitzer, HeftEintrag heftEintrag, InhaltTabellenEintrag eltern,
+                            IntConsumer geaendert, IntConsumer seiteAuswaehlen, Runnable beiUnklar) {
+        var fenster = new AbschnitteWindow(besitzer, heftEintrag, eltern, produktiv(), geaendert, seiteAuswaehlen);
+        fenster.beiUnklar = beiUnklar;
+        fenster.stage.showAndWait();
     }
 
     AbschnitteWindow(Window besitzer, HeftEintrag heftEintrag, InhaltTabellenEintrag eltern, Dienst dienst,
@@ -428,7 +435,10 @@ public final class AbschnitteWindow {
             aenderung.run();
         } catch (RuntimeException fehler) {
             SchreibfehlerAnzeige.zeige(stage, vorgang, fehler);
-            if (!SchreibfehlerAnzeige.istGespeichert(fehler)) return false;
+            if (!SchreibfehlerAnzeige.istGespeichert(fehler)) {
+                if (SpeicherAusgang.von(fehler) == SpeicherAusgang.UNKLAR) beiUnklar.run();
+                return false;
+            }
         }
         lade(auswahlId);
         if (geaendert != null) geaendert.accept(elternId);

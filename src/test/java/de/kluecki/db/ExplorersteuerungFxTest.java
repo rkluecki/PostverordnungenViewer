@@ -1182,6 +1182,162 @@ class ExplorersteuerungFxTest {
     }
 
     @Test
+    void lesefehlerBeiZielpruefungUndWiederholungImGleichenHeft() throws Throwable {
+        Runnable fehler = () -> { throw new IllegalStateException("Testlesefehler"); };
+        var meldungen = new java.util.concurrent.atomic.AtomicInteger();
+        var ziel = new Explorersteuerung.Strukturziel(7, 1, 11, null, null);
+        vorRueckgabe.set(fehler);
+        aufFx(() -> hefte.getSelectionModel().selectFirst());
+        warteBis(() -> !steuerung.laedt());
+        vorRueckgabe.set(fehler);
+        aufFx(() -> steuerung.zurStrukturseite(ziel, meldungen::incrementAndGet));
+        warteBis(() -> !steuerung.laedt());
+        aufFx(() -> {
+            assertEquals(1, meldungen.get());
+            assertEquals(1, auswahl.heft());
+            assertNull(auswahl.heftEintrag());
+            steuerung.zurStrukturseite(ziel, meldungen::incrementAndGet);
+        });
+        warteBis(() -> !steuerung.laedt());
+        aufFx(() -> {
+            assertEquals(1, meldungen.get());
+            assertEquals(11, auswahl.heftEintrag());
+            assertEquals(2, seite);
+        });
+    }
+
+    @Test
+    void falscheStrukturzieleErhaltenAuswahlUndBegrenzung() throws Throwable {
+        waehleI2MitAbschnitten();
+        aufFx(() -> {
+            waehle(abschnitte, 202);
+            assertTrue(steuerung.schalteBegrenzung());
+            int vorher = seite;
+            int fokus = aktivierungen;
+            var fehler = new java.util.concurrent.atomic.AtomicInteger();
+            eintragsbestand.get(1).setSeiteVon(21);
+            var heft = new Explorersteuerung.Strukturziel(7, 1, null, null, null);
+            steuerung.zurStrukturseite(heft.kind(12), fehler::incrementAndGet);
+            steuerung.zurStrukturseite(heft.kind(11).kind(102).kind(999), fehler::incrementAndGet);
+            steuerung.zurStrukturseite(heft.kind(555), fehler::incrementAndGet);
+            assertEquals(3, fehler.get());
+            assertEquals(vorher, seite);
+            assertEquals(fokus, aktivierungen);
+            assertEquals(1, auswahl.heft());
+            assertEquals(11, auswahl.heftEintrag());
+            assertEquals(102, auswahl.inhalt());
+            assertEquals(202, auswahl.abschnitt());
+            assertTrue(steuerung.begrenzung().betrifft(ABSCHNITT, 202));
+        });
+    }
+
+    // ORD-VIS-01g.1 (N1): neue Seitenbereiche nach einer Änderung des Seitenmappings
+    @Test
+    void seitenmappingErneuertBereicheAllerEbenen() throws Throwable {
+        waehleI2MitAbschnitten();
+        int vorher = seitenspruenge;
+        aufFx(() -> {
+            waehle(abschnitte, 202);
+            assertTrue(steuerung.schalteBegrenzung());
+        });
+        int nachWahl = seitenspruenge;
+        assertTrue(nachWahl >= vorher);
+        eintragsbestand = List.of(eintrag(11, "Verordnung A", "Verordnung", 7, 10));
+        inhaltsbestand = Map.of(11, List.of(inhalt(102, "I2", 8, 10)));
+        abschnittsbestand.put(102, List.of(abschnitt(202, "2", "A2", 9, 10)));
+        aufFx(() -> {
+            Heft heft = new Heft();
+            heft.setHeftID(1);
+            heft.setHeftNummer("1");
+            heft.setSeiteVon(6);
+            heft.setSeiteBis(20);
+            steuerung.seitenbereicheGeaendert(List.of(heft));
+            assertFalse(steuerung.begrenzung().aktiv(), "Begrenzung mit altem Abschnittsbereich entfällt");
+            assertNull(auswahl.heft());
+            assertEquals(nachWahl, seitenspruenge, "kein Seitensprung");
+            steuerung.zurStrukturseite(new Explorersteuerung.Strukturziel(7, 1, 11, 102, 202), () -> fail());
+        });
+        warteBis(() -> !steuerung.laedt());
+        aufFx(() -> {
+            assertEquals(202, auswahl.abschnitt());
+            assertEquals(9, seite, "Sprung nutzt den neuen Bereich");
+        });
+    }
+
+    @Test
+    void seitenmappingAktualisiertNurBeiMoeglicherBereichsaenderung() {
+        var anzahl = new java.util.concurrent.atomic.AtomicInteger();
+        assertEquals(3, PostverordnungenApp.mitAktualisierung(true, () -> 3, anzahl::incrementAndGet));
+        assertEquals(1, anzahl.get(), "gespeichert");
+        PostverordnungenApp.mitAktualisierung(false, () -> 3, anzahl::incrementAndGet);
+        assertEquals(1, anzahl.get(), "ohne betroffene Bereiche");
+        assertThrows(de.kluecki.ordinata.security.SicherheitsAusnahme.class, () -> PostverordnungenApp.mitAktualisierung(
+                true, () -> { throw new de.kluecki.ordinata.security.SicherheitsAusnahme(
+                        de.kluecki.ordinata.security.SicherheitsAusnahme.Art.values()[0], "gesperrt"); }, anzahl::incrementAndGet));
+        assertEquals(1, anzahl.get(), "nachweislich nicht gespeichert");
+        assertThrows(IllegalStateException.class, () -> PostverordnungenApp.mitAktualisierung(
+                true, () -> { throw new IllegalStateException("ungeklärt"); }, anzahl::incrementAndGet));
+        assertEquals(2, anzahl.get(), "ungeklärter Ausgang");
+    }
+
+    @Test
+    void strukturSprungPrueftBandSeiteUndAbschnittsgrenze() throws Throwable {
+        waehleI2MitAbschnitten();
+        aufFx(() -> {
+            waehle(abschnitte, 202);
+            assertTrue(steuerung.schalteBegrenzung());
+            int vorher = aktivierungen;
+            var fehler = new java.util.concurrent.atomic.AtomicInteger();
+            steuerung.zurStrukturseite(new Explorersteuerung.Strukturziel(8, 1, 11, 102, 202), fehler::incrementAndGet);
+            steuerung.zurStrukturseite(new Explorersteuerung.Strukturziel(7, 1, 11, 102, 999), fehler::incrementAndGet);
+            assertEquals(2, fehler.get());
+            assertEquals(vorher, aktivierungen);
+            var inhalt = new Explorersteuerung.Strukturziel(7, 1, 11, 102, null);
+            steuerung.zurStrukturseite(inhalt.kind(202), () -> fail());
+            assertEquals(4, seite);
+            assertTrue(steuerung.begrenzung().betrifft(ABSCHNITT, 202));
+            steuerung.zurStrukturseite(inhalt, () -> fail());
+            assertNull(auswahl.abschnitt());
+            assertEquals(3, seite);
+            assertFalse(steuerung.begrenzung().aktiv());
+            assertEquals(vorher + 2, aktivierungen);
+        });
+    }
+
+    @Test
+    void strukturWaehltExaktenAbschnittAuchBeiGleicherStartseite() throws Throwable {
+        abschnittsbestand.put(102, List.of(abschnitt(201, "1", "A1", 3, null), abschnitt(202, "2", "A2", 3, 5)));
+        var heft = new Explorersteuerung.Strukturziel(7, 1, null, null, null);
+        var eintrag = heft.kind(11);
+        var inhalt = eintrag.kind(102);
+        aufFx(() -> {
+            synchron.set(false);
+            steuerung.zurStrukturseite(inhalt.kind(202), () -> fail());
+        });
+        warteBis(() -> !steuerung.laedt());
+        aufFx(() -> {
+            assertEquals(1, auswahl.heft());
+            assertEquals(11, auswahl.heftEintrag());
+            assertEquals(102, auswahl.inhalt());
+            assertEquals(202, auswahl.abschnitt());
+            assertEquals(202, abschnitte.getSelectionModel().getSelectedItem().getInhaltseinheitId());
+            assertEquals(3, seite);
+            synchron.set(true);
+            steuerung.zurStrukturseite(inhalt.kind(201), () -> fail());
+            assertEquals(201, auswahl.abschnitt());
+            assertEquals(201, abschnitte.getSelectionModel().getSelectedItem().getInhaltseinheitId());
+            steuerung.zurStrukturseite(eintrag, () -> fail());
+            assertEquals(11, auswahl.heftEintrag());
+            assertNull(auswahl.inhalt());
+            assertNull(auswahl.abschnitt());
+            steuerung.zurStrukturseite(heft, () -> fail());
+            assertEquals(1, auswahl.heft());
+            assertNull(auswahl.heftEintrag());
+            assertEquals(1, seite);
+        });
+    }
+
+    @Test
     void doppelklickBehaeltAbschnittsgrenzeNurBeiPassendemSprungziel() throws Throwable {
         waehleI2MitAbschnitten();
         aufFx(() -> {

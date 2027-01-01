@@ -1,0 +1,14 @@
+1. Wählen Sie Gebiet und Band und öffnen Sie im Quellenexplorer „Quellenstruktur“. Ein eigenes Fenster zeigt die erfasste Gliederung als Karten: Band, Heft, Hefteintrag, Inhaltseinheit und Abschnitt.
+   - INFO: Das Diagramm zeigt Ihre Erfassung, nicht den vollständigen Inhalt der Quelle. Fehlt ein Zweig, ist er noch nicht erfasst.
+2. Wählen Sie „Aktuelles Heft“ oder „Gesamter Band“. Im gesamten Band sind die Hefte zunächst eingeklappt.
+3. Öffnen und schließen Sie einen Zweig mit dem Pfeil auf der Karte. „Alle aufklappen“ und „Alle zuklappen“ wirken auf die ganze Ansicht.
+   - INFO: Ein umfangreicher Band braucht beim vollständigen Aufklappen etwas Zeit. Die Anzeige nennt das gerade geladene Heft.
+4. Vergrößern und verkleinern Sie mit den Lupentasten oder mit Strg+Mausrad. „Anpassen“ zeigt das ganze Diagramm, „100 %“ die normale Größe. Mit gedrückter linker Maustaste verschieben Sie den Ausschnitt.
+5. Doppelklicken Sie auf eine Karte. Das Hauptfenster zeigt die Startseite und wählt den Datensatz im Quellenexplorer aus.
+   - TIPP: Der Sprung funktioniert auch bei ausgeschalteter Synchronisierung. Eine Begrenzung bleibt bestehen, wenn die Zielseite darin liegt; sonst wird sie aufgehoben.
+6. Wählen Sie „PDF exportieren“. „Aktuell sichtbare Struktur“ gibt nur die geöffneten Zweige aus, „Vollständig aufgeklappte Struktur“ liest Heft oder Band neu und gibt alles aus.
+   - WICHTIG: Die Seitenangaben sind logische Seiten in Ordinata, nicht die gedruckten Seitenzahlen. Prüfen Sie Zitate am Original.
+   - INFO: Ändern Sie während des Exports Daten, bricht Ordinata ihn ab. Eine vorhandene Datei bleibt dann unverändert.
+7. Nach einer Erfassung oder einer Änderung von Seitenbereichen aktualisiert sich das Fenster selbst. Nach einem Bandwechsel klicken Sie erneut auf „Quellenstruktur“.
+   - INFO: Kann Ordinata den neuen Stand nicht lesen, sind Diagramm und PDF-Export gesperrt. Wählen Sie „Erneut laden“.
+   - INFO: Weiterführend: Benutzerhandbuch, Kapitel 4.

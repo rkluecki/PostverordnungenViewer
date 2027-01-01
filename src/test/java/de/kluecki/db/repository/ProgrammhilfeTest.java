@@ -23,9 +23,23 @@ class ProgrammhilfeTest {
             }
         }
         assertEquals(6, inhalt.stream().mapToInt(x -> x.hinweise().size()).sum());
-        assertEquals(Programmhilfe.ABSCHNITTE, Programmhilfe.thema().getHilfeThemaID());
+        assertEquals(Programmhilfe.ABSCHNITTE, Programmhilfe.themen().getLast().getHilfeThemaID());
         assertEquals(Hilfeziel.H11_6, Hilfeziel.zuThema(Programmhilfe.ABSCHNITTE).orElseThrow());
         assertEquals(Hilfeziel.Gruppe.ERFASSUNG, Hilfeziel.H11_6.gruppe());
-        assertEquals(1, Arrays.stream(Hilfeziel.values()).filter(z -> z.themaId() < 0).count());
+        assertEquals(2, Arrays.stream(Hilfeziel.values()).filter(z -> z.themaId() < 0).count());
+    }
+
+    /** ORD-189 */
+    @Test
+    void quellenstrukturhilfeOhneDatenbankUndEindeutigZugeordnet() {
+        var inhalt = new HilfeRepository().ladeKurzhilfeThema(Programmhilfe.QUELLENSTRUKTUR, () -> { });
+        assertEquals(7, inhalt.size());
+        assertEquals(7, inhalt.stream().mapToInt(x -> x.hinweise().size()).sum());
+        assertTrue(inhalt.stream().allMatch(x -> x.schritt().getHilfeThemaID() == Programmhilfe.QUELLENSTRUKTUR));
+        assertTrue(inhalt.getFirst().schritt().getText().startsWith("Wählen Sie Gebiet und Band"));
+        assertEquals(Hilfeziel.H03_1, Hilfeziel.zuThema(Programmhilfe.QUELLENSTRUKTUR).orElseThrow());
+        assertEquals("H03.1", Hilfeziel.H03_1.kennung());
+        assertEquals(Hilfeziel.Gruppe.GRUNDLAGEN, Hilfeziel.H03_1.gruppe());
+        assertEquals(Programmhilfe.QUELLENSTRUKTUR, Programmhilfe.themen().getFirst().getHilfeThemaID());
     }
 }

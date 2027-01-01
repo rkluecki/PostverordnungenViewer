@@ -150,6 +150,17 @@ class PdfExportAtomarTest {
     }
 
     @Test
+    void geaenderterDatenstandVerhindertVeroeffentlichung() throws Exception {
+        var stand = new java.util.concurrent.atomic.AtomicLong(1);
+        long start = stand.get();
+        Path ziel = Files.writeString(tmp.resolve("Struktur.pdf"), "Vorher");
+        assertThrows(CancellationException.class, () -> PrintPdfService.schreibePdfAtomar(ziel, 1,
+                i -> bild(), (i, n) -> stand.incrementAndGet(), () -> stand.get() != start));
+        assertEquals("Vorher", Files.readString(ziel));
+        assertEquals(List.of("Struktur.pdf"), inhalt(tmp));
+    }
+
+    @Test
     void atomarerZielwechselErsetztBestehendeDateiErstNachFertigstellung() throws Exception {
         byte[] alt = {1, 2, 3};
         Path ziel = Files.write(tmp.resolve("export.pdf"), alt);
